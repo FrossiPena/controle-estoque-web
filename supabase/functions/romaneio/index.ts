@@ -1,3 +1,7 @@
+// romaneio v1.8 - movimentação de peças: envio remessa/retorno/transferência (origem_cliente_id), retorno/transferência
+//                  montados com as peças que constam na obra de origem; ler_peca confere a posição da peça (fora da
+//                  origem pede CONFIRMO; lida em outro envio aberto é recusada); peca_historico, estoque_locais e
+//                  estoque_local (qualquer usuário logado) pela view estoque.pecas_eventos
 // romaneio v1.7 - dashboard_maquina devolve, por bloco, os grupos da RELAÇÃO e todas as peças com cada ID inventariado ou não
 // romaneio v1.6 - Dashboard "Por máquina" (dashboard_opcoes, dashboard_maquina: qualquer usuário logado, mesmo sem papel)
 //                  e Composição da máquina (composicao_listar/composicao_salvar: lança máxima, qtd e subdivisão por linha)
@@ -16,8 +20,10 @@ import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
 import { calcularDashboard, lancaMaxima, chaveInv } from "../_shared/dashboard.mjs";
+import { posicaoAtual, historico, pecasNoLocal, resumoLocais, origemConfere, itensDasPecas, pecaRastreavel, chavePeca,
+         localObra } from "../_shared/movimentacao.mjs";
 
-const VERSION = "romaneio-v1.7";
+const VERSION = "romaneio-v1.8";
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -107,8 +113,60 @@ function lerCfg(p: Record<string, unknown>) {
     telescopagem: c.telescopagem === true || txt(c.telescopagem).toLowerCase() === "sim",
     lastro_t: num(c.lastro_t),
   };
+  // Retorno/transferência: a lista vem da obra de origem (sem configurador): basta o GT
+  if (tipoEnvio(p) !== "remessa") { if (!cfg.gt) throw new Recusa("informe o GT"); return cfg; }
   if (!cfg.modelo || !cfg.gt || cfg.lanca_m == null) throw new Recusa("informe GT, modelo e lança");
   return cfg;
+}
+const TIPOS_ENVIO = ["remessa", "retorno", "transferencia"];
+function tipoEnvio(p: Record<string, unknown>) {
+  const t = txt(p.tipo) || "remessa";
+  if (!TIPOS_ENVIO.includes(t)) throw new Recusa("tipo de envio inválido");
+  return t;
+}
+
+// ---------- Movimentação (posição pela view estoque.pecas_eventos; regra em _shared/movimentacao.mjs) ----------
+const COLS_EVENTO = "fonte, seq, codigo9, id_individual, data, tipo, conta, local_tipo, local_id, local_nome, codigo, detalhe, usuario";
+async function eventosDaPeca(tx: Tx, c9: string, id: string) {
+  return await tx`select ${tx.unsafe(COLS_EVENTO)} from estoque.pecas_eventos where codigo9 = ${c9} and id_individual = ${id}`;
+}
+// Todos os eventos (para locais/peças de um local): poucas colunas, sem detalhe
+async function todosEventos(tx: Tx) {
+  return await tx`select fonte, seq, codigo9, id_individual, data, tipo, conta, local_tipo, local_id, local_nome
+                  from estoque.pecas_eventos`;
+}
+// Várias peças físicas → Código C, GT e descrição (mesma regra do identificarPeca: AJUSTE mais recente vale mais)
+async function identificarVarias(tx: Tx, pares: Array<{ codigo9: string; id_individual: string }>) {
+  const out = new Map<string, { codigo: string; gt: string; descricao: string; codigoExib: string }>();
+  const c9s = [...new Set(pares.map(p => normCod(p.codigo9)))];
+  if (!c9s.length) return out;
+  const quer = new Set(pares.map(p => chavePeca(p.codigo9, p.id_individual)));
+  const mcs = await tx`select codigo9_norm, id_norm, chave_c, codigo_c, gt, descricao from estoque.machinecards where codigo9_norm = any(${c9s})`;
+  for (const mc of mcs) {
+    const k = chavePeca(mc.codigo9_norm, mc.id_norm);
+    if (quer.has(k) && !out.has(k)) out.set(k, { codigo: chaveCodigo(mc.chave_c || mc.codigo_c), gt: txt(mc.gt), descricao: txt(mc.descricao), codigoExib: "" });
+  }
+  const ajs = await tx`select gt, posicao, codigo_c_novo, descricao, c9_novo, id_novo from estoque.ajustes
+                       where estoque.norm_cod(c9_novo) = any(${c9s}) order by id`;
+  for (const aj of ajs) {
+    const k = chavePeca(aj.c9_novo, aj.id_novo);
+    if (quer.has(k)) out.set(k, { codigo: chaveCodigo(aj.codigo_c_novo || aj.posicao), gt: txt(aj.gt), descricao: txt(aj.descricao), codigoExib: "" });
+  }
+  const pcs = await pecasPorCodigo(tx, [...new Set([...out.values()].map(v => v.codigo).filter(Boolean))]);
+  for (const v of out.values()) {
+    const pc = pcs[v.codigo];
+    v.codigoExib = pc?.codigo_exibicao || v.codigo;
+    if (!v.descricao && pc?.descricao) v.descricao = pc.descricao;
+  }
+  return out;
+}
+// Peças que constam na obra (posição atual), identificadas; com gt, só as daquele GT
+async function pecasDaObra(tx: Tx, obraId: number, gt: string | null) {
+  const pos = pecasNoLocal(await todosEventos(tx), localObra(obraId));
+  const ident = await identificarVarias(tx, pos);
+  return pos.map(p => ({ codigo9: p.codigo9, id_individual: p.id_individual, desde: p.posicao?.data,
+                         ...(ident.get(chavePeca(p.codigo9, p.id_individual)) || { codigo: "", gt: "", descricao: "", codigoExib: "" }) }))
+            .filter(p => !gt || normNome(p.gt) === normNome(gt));
 }
 
 // Peça física → Código C: AJUSTE (peça nova) vale mais que a MachineCards
@@ -142,7 +200,8 @@ const EM_CARGA = ["planejado", "iniciado"];
 const ROTULO: Record<string, string> = { planejado: "planejado", iniciado: "iniciado", conferido: "conferido",
   aguardando_nota: "aguardando nota", concluido: "concluído", sinistrado: "sinistrado", excluido: "excluído" };
 async function romaneioPorId(tx: Tx, id: number) {
-  const [r] = await tx`select r.*, e.gt, e.modelo, e.status as envio_status from estoque.romaneios r
+  const [r] = await tx`select r.*, e.gt, e.modelo, e.status as envio_status, e.tipo as envio_tipo, e.origem_cliente_id,
+                              e.origem from estoque.romaneios r
                        join estoque.envios e on e.id = r.envio_id where r.id = ${id} for update of r`;
   if (!r) throw new Recusa("romaneio não encontrado");
   return r;
@@ -248,6 +307,19 @@ const MODOS: Record<string, Modo> = {
   async previa(tx, p) {
     const cfg = lerCfg(p);
     let itens = p.itens as Array<Record<string, unknown>> | undefined, avisos: string[] = [];
+    const tipo = tipoEnvio(p);
+    let pecasOrigem: number | undefined;
+    if (!Array.isArray(itens) && tipo !== "remessa") {
+      // Retorno/transferência: as peças que constam na obra de origem (do GT, ou todas com so_gt=false)
+      const origem = txt(p.origem_cliente_id) ? int(p.origem_cliente_id) : 0;
+      if (!origem) throw new Recusa("escolha a obra de origem");
+      const pecas = await pecasDaObra(tx, origem, p.so_gt === false ? null : cfg.gt);
+      pecasOrigem = pecas.length;
+      itens = itensDasPecas(pecas);
+      const semCodigo = pecas.filter(x => !x.codigo).length;
+      if (semCodigo) avisos.push(`${semCodigo} peça(s) da obra sem Código C na MachineCards/AJUSTE: ficaram fora da lista`);
+      if (!pecas.length) avisos.push("Nenhuma peça consta nesta obra (só constam as lidas em romaneio concluído). Acrescente na conferência.");
+    }
     if (!Array.isArray(itens)) {
       const dados = await dadosConfigurador(tx, cfg.modelo);
       if (!dados.aba) avisos.push(`Modelo ${cfg.modelo} sem aba na RELAÇÃO do Supabase (carga inicial feita?)`);
@@ -260,20 +332,34 @@ const MODOS: Record<string, Modo> = {
     const d = distribuirVeiculos(itens, pecas, await frota(tx));
     // Peso e comprimento por peça: a tela recalcula os veículos quando o usuário arrasta uma peça
     const medidas = Object.fromEntries(Object.entries(pecas).map(([k, v]) => [k, { comp_m: v.comp_m, peso_kg: v.peso_kg }]));
-    return { cfg, itens, avisos, veiculos: d.veiculos, avisosDistribuicao: d.avisos, pecas: medidas, frota: await frota(tx) };
+    return { cfg, tipo, pecasOrigem, itens, avisos, veiculos: d.veiculos, avisosDistribuicao: d.avisos, pecas: medidas, frota: await frota(tx) };
   },
 
   async salvar_envio(tx, p, c) {
     exigir(c, "expedicao");
     const cfg = lerCfg(p);
+    const tipo = tipoEnvio(p);
     const cliente = txt(p.cliente);
     if (!cliente) throw new Recusa("informe o cliente");
     const veiculos = p.veiculos as Array<Record<string, unknown>>;
     if (!Array.isArray(veiculos) || !veiculos.length) throw new Recusa("gere a prévia antes de salvar");
-    const [cli] = p.cliente_id ? await tx`select id from estoque.clientes where id = ${int(p.cliente_id)}`
+    // Retorno: destino é a Real (sem obra de destino); transferência: destino é a obra escolhida
+    const [cli] = tipo === "retorno" ? [] : p.cliente_id ? await tx`select id from estoque.clientes where id = ${int(p.cliente_id)}`
                                : await tx`select id from estoque.clientes where lower(nome) = lower(${cliente}) limit 1`;
+    let origem: { id: number; nome: string } | null = null;
+    if (tipo !== "remessa") {
+      [origem] = txt(p.origem_cliente_id) ? await tx`select id, nome from estoque.clientes where id = ${int(p.origem_cliente_id)}` : [];
+      if (!origem) throw new Recusa("escolha a obra de origem");
+      if (tipo === "transferencia" && cli && cli.id === origem.id) throw new Recusa("origem e destino são a mesma obra");
+    }
+    if (!cfg.modelo) {
+      const [v] = await tx`select modelo from estoque.validacao where lower(gt) = lower(${cfg.gt}) limit 1`;
+      cfg.modelo = txt(v?.modelo);
+    }
     const [e] = await tx`insert into estoque.envios ${tx({
-      cliente_id: cli?.id ?? null, cliente, endereco_envio: txt(p.endereco_envio) || null, obra: txt(p.obra) || null,
+      tipo, origem_cliente_id: origem?.id ?? null, origem: origem?.nome ?? null,
+      cliente_id: cli?.id ?? null, cliente, endereco_envio: txt(p.endereco_envio) || null,
+      obra: tipo === "retorno" ? "Real Guindastes" : txt(p.obra) || null,
       gt: cfg.gt, modelo: cfg.modelo, lanca_m: cfg.lanca_m, altura_m: cfg.altura_m, base: cfg.base,
       telescopagem: cfg.telescopagem, lastro_t: cfg.lastro_t, obs: txt(p.obs) || null, criado_por: c.usuario,
     })} returning id`;
@@ -290,14 +376,14 @@ const MODOS: Record<string, Modo> = {
           { codigo_exibicao: it.codigoExib, descricao: it.descricao, forro: it.forro, filha: it.filha }, "plano");
       }
     }
-    await log(tx, c, "envio criado", e.id, null, { cfg, veiculos: n });
+    await log(tx, c, "envio criado", e.id, null, { cfg, tipo, origem: origem?.nome, veiculos: n });
     return { id: e.id, romaneios: n };
   },
 
   async envios(tx, p) {
     const todos = p.todos === true;
     const rows = await tx`
-      select e.id, e.cliente, e.obra, e.gt, e.modelo, e.status, e.criado_em, e.criado_por,
+      select e.id, e.cliente, e.obra, e.gt, e.modelo, e.status, e.criado_em, e.criado_por, e.tipo, e.origem,
              (select count(*)::int from estoque.romaneios r where r.envio_id = e.id and r.numero <> 0) as romaneios,
              (select count(*)::int from estoque.romaneios r where r.envio_id = e.id and r.numero <> 0 and r.status <> 'excluido') as validos,
              (select coalesce(sum(i.qtd), 0)::int from estoque.romaneio_itens i join estoque.romaneios r on r.id = i.romaneio_id
@@ -345,7 +431,7 @@ const MODOS: Record<string, Modo> = {
   async romaneio(tx, p) {
     const id = int(p.id);
     const [r] = await tx`select r.*, e.cliente, e.obra, e.gt, e.modelo, e.endereco_envio, e.lanca_m, e.altura_m, e.base,
-                                e.lastro_t from estoque.romaneios r join estoque.envios e on e.id = r.envio_id where r.id = ${id}`;
+                                e.lastro_t, e.tipo as envio_tipo, e.origem from estoque.romaneios r join estoque.envios e on e.id = r.envio_id where r.id = ${id}`;
     if (!r) throw new Recusa("romaneio não encontrado");
     const lidos = await lidosPorCodigo(tx, id);
     const itens = (await tx`select i.*, pc.peso_kg, pc.comp_m from estoque.romaneio_itens i
@@ -391,6 +477,28 @@ const MODOS: Record<string, Modo> = {
     if (peca.gt && normNome(peca.gt) !== normNome(r.gt) && !confirmo) {
       throw new Recusa(`peça cadastrada no ${peca.gt}, não no ${r.gt}`, { outroGt: peca.gt, pedeConfirmo: true, descricao: peca.descricao });
     }
+    // Movimentação: a peça não pode estar em outro envio em andamento e deve estar na origem deste envio
+    let foraDaOrigem: string | null = null;
+    if (pecaRastreavel(c9, id)) {
+      const [outro] = await tx`select l.envio_id, x.numero, x.status from estoque.romaneio_leituras l
+                               join estoque.romaneios x on x.id = l.romaneio_id
+                               where l.codigo9 = ${c9} and l.id_individual = ${id} and l.envio_id <> ${r.envio_id}
+                                 and x.status in ('planejado', 'iniciado', 'conferido', 'aguardando_nota') limit 1`;
+      if (outro) {
+        throw new Recusa(`peça já está no envio #${outro.envio_id} (romaneio ${outro.numero}, ${ROTULO[outro.status]})`,
+          { outroEnvio: outro.envio_id, descricao: peca.descricao });
+      }
+      const pos = posicaoAtual(await eventosDaPeca(tx, c9, id));
+      const conf = origemConfere(pos, { tipo: r.envio_tipo, origem_cliente_id: r.origem_cliente_id });
+      if (!conf.ok) {
+        foraDaOrigem = conf.onde;
+        if (!confirmo) {
+          const saida = r.envio_tipo === "remessa" ? "Real Guindastes" : (r.origem || "a obra de origem");
+          throw new Recusa(`peça consta em ${conf.onde}, não em ${saida}`,
+            { foraDaOrigem: conf.onde, desde: pos.posicao?.data ?? null, pedeConfirmo: true, descricao: peca.descricao });
+        }
+      }
+    }
 
     // Posição prevista: o próprio código ou a posição de que é compatível
     const candidatos = await posicaoDoCodigo(tx, r.modelo, peca.codigo);
@@ -431,8 +539,8 @@ const MODOS: Record<string, Modo> = {
       manual: p.manual === true, fora_do_plano: fora, usuario: c.usuario, obs: peca.viaAjuste ? "via AJUSTE" : null,
     })}`;
     if (r.status === "planejado") await tx`update estoque.romaneios set status = 'iniciado' where id = ${r.id}`;
-    if (fora || peca.gt && normNome(peca.gt) !== normNome(r.gt)) {
-      await log(tx, c, "leitura com CONFIRMO", r.envio_id, r.id, { codigo9: c9, id, codigo: peca.codigo, gt: peca.gt, fora });
+    if (fora || foraDaOrigem || peca.gt && normNome(peca.gt) !== normNome(r.gt)) {
+      await log(tx, c, "leitura com CONFIRMO", r.envio_id, r.id, { codigo9: c9, id, codigo: peca.codigo, gt: peca.gt, fora, foraDaOrigem });
     }
     return { codigo: codigoPrevisto, descricao: peca.descricao, fora, movidoDe };
   },
@@ -608,6 +716,39 @@ const MODOS: Record<string, Modo> = {
     return { excluidos: alvo.length, envio };
   },
 
+  // ---------- Movimentação (leitura: qualquer usuário logado, mesmo sem papel) ----------
+  // Posição atual, "em trânsito" e linha do tempo de uma peça física
+  async peca_historico(tx, p) {
+    const c9 = normCod(p.codigo9), id = normCod(p.id_individual);
+    if (!c9) throw new Recusa("informe o código 9");
+    if (!pecaRastreavel(c9, id)) {
+      return { rastreavel: false, motivo: id === "0" || !id ? "peça sem ID individual: não dá para saber qual é" : "código de acessório (viga)" };
+    }
+    const eventos = await eventosDaPeca(tx, c9, id);
+    const { posicao, emTransito } = posicaoAtual(eventos);
+    const peca = (await identificarVarias(tx, [{ codigo9: c9, id_individual: id }])).get(chavePeca(c9, id)) || null;
+    return { rastreavel: true, codigo9: c9, id_individual: id, peca, posicao, emTransito, historico: historico(eventos) };
+  },
+
+  // Locais (pátios, Real sem pátio, obras, sinistro) com a quantidade de peças
+  async estoque_locais(tx) {
+    return resumoLocais(await todosEventos(tx));
+  },
+
+  // Peças de um local, identificadas (GT, Código C, descrição) e com a data desde quando estão lá
+  async estoque_local(tx, p) {
+    const local = txt(p.local_id);
+    if (!local) throw new Recusa("escolha o local");
+    const pos = pecasNoLocal(await todosEventos(tx), local);
+    const ident = await identificarVarias(tx, pos);
+    const pecas = pos.map(x => ({ codigo9: x.codigo9, id_individual: x.id_individual, desde: x.posicao?.data,
+                                  local_nome: x.posicao?.local_nome, emTransito: x.emTransito ? x.emTransito.local_nome : null,
+                                  ...(ident.get(chavePeca(x.codigo9, x.id_individual)) || { codigo: "", gt: "", descricao: "", codigoExib: "" }) }))
+      .sort((a, b) => a.gt.localeCompare(b.gt, "pt-BR", { numeric: true }) || a.descricao.localeCompare(b.descricao, "pt-BR")
+                      || a.codigo9.localeCompare(b.codigo9) || a.id_individual.localeCompare(b.id_individual, "pt-BR", { numeric: true }));
+    return { local_id: local, local_nome: pos[0]?.posicao?.local_nome || local, pecas };
+  },
+
   // ---------- Dashboard (leitura: qualquer usuário logado, mesmo sem papel) ----------
   async dashboard_opcoes(tx) {
     const modelos = (await tx`select aba, lancas, lanca_max from estoque.relacao_abas order by aba`)
@@ -778,7 +919,7 @@ const MODOS: Record<string, Modo> = {
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
                         "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina"];
+const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "peca_historico", "estoque_locais", "estoque_local"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });

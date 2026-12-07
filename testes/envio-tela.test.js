@@ -48,15 +48,20 @@ const servidor = http.createServer((req, res) => {
                 { id: 2, tipo: "obra", pai_id: 1, nome: "Mina Norte", endereco_envio: "Estrada da Mina, km 5" }], transportadoras: [{ id: 3, nome: "Cat Log" }, { id: 4, nome: "Transcarga" }], motoristas: [], placas: [] }),
     previa: (p) => {
       const cfg = { ...p.cfg, lanca_m: Number(p.cfg.lanca_m), altura_m: p.cfg.altura_m == null ? null : Number(p.cfg.altura_m) };
-      const r = p.itens ? { itens: p.itens.filter(i => i.qtd > 0), avisos: [] } : montarLista(cfg, { relacaoItens, regras, pecas });
+      S.ultimaPrevia = p;
+      // Retorno/transferência: as peças que constam na obra de origem
+      const daObra = p.tipo && p.tipo !== "remessa" && !p.itens;
+      const r = p.itens ? { itens: p.itens.filter(i => i.qtd > 0), avisos: [] }
+        : daObra ? { itens: [{ codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", qtd: 2 }], avisos: [] }
+        : montarLista(cfg, { relacaoItens, regras, pecas });
       const d = distribuirVeiculos(r.itens, pecas, frota);
       const medidas = Object.fromEntries(Object.entries(pecas).map(([k, v]) => [k, { comp_m: v.comp_m, peso_kg: v.peso_kg }]));
-      return { cfg, itens: r.itens, avisos: r.avisos, veiculos: d.veiculos, avisosDistribuicao: d.avisos, pecas: medidas, frota };
+      return { cfg, tipo: p.tipo, pecasOrigem: daObra ? 2 : undefined, itens: r.itens, avisos: r.avisos, veiculos: d.veiculos, avisosDistribuicao: d.avisos, pecas: medidas, frota };
     },
     salvar_envio: (p) => {
       const id = S.envios.length + 1;
       S.ultimoEnvio = p;
-      S.envios.push({ id, cliente: p.cliente, obra: p.obra, gt: p.cfg.gt, modelo: p.cfg.modelo, lanca_m: p.cfg.lanca_m, status: "aberto", criado_por: "real", criado_em: new Date().toISOString() });
+      S.envios.push({ id, tipo: p.tipo, origem: p.origem_cliente_id ? "Mina Norte" : null, cliente: p.cliente, obra: p.tipo === "retorno" ? "Real Guindastes" : p.obra, gt: p.cfg.gt, modelo: p.cfg.modelo, lanca_m: p.cfg.lanca_m, status: "aberto", criado_por: "real", criado_em: new Date().toISOString() });
       p.veiculos.forEach((v, k) => S.roms.push({ id: S.roms.length + 1, envio_id: id, numero: k + 1, veiculo: v.tipo, status: "planejado",
         itens: v.itens.map(i => ({ codigo: i.codigo, codigo_exibicao: i.codigoExib, descricao: i.descricao, qtd: i.qtd, forro: i.forro, filha: i.filha, origem: "plano" })) }));
       return { id, romaneios: p.veiculos.length };
@@ -140,6 +145,23 @@ const servidor = http.createServer((req, res) => {
                { id: 8, tipo: "obra", pai_id: 7, nome: "Obra Sul", cidade: "Betim", uf: "MG", ativo: true }] }) : ({ colunas: ["codigo", "codigo_exibicao", "descricao", "peso_kg", "pendencias"], podeEditar: true, total: 1,
       linhas: [{ codigo: "C051023611111", codigo_exibicao: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", peso_kg: 3100, pendencias: "peso_kg diferente entre abas" }] }),
     cad_salvar: (p) => { S.cad.push(p); return {}; },
+    // Movimentação: peça 222/2 foi para a Mina Norte e voltou; 111/1 está na obra
+    peca_historico: (p) => p.id_individual === "0" ? { rastreavel: false, motivo: "peça sem ID individual: não dá para saber qual é" } : ({
+      rastreavel: true, codigo9: p.codigo9, id_individual: p.id_individual,
+      peca: { codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", gt: "GT-10" },
+      posicao: { tipo: "remessa", data: "2026-11-20T13:00:00Z", local_tipo: "obra", local_id: "obra:2", local_nome: "Mina Norte" },
+      emTransito: null,
+      historico: [
+        { tipo: "remessa", data: "2026-11-20T13:00:00Z", local_nome: "Mina Norte", usuario: "real",
+          detalhe: { envio_id: 1, numero: 1, nota_fiscal: "4567", origem: "Real Guindastes", destino: "Mina Norte" } },
+        { tipo: "inventario", data: "2026-11-01T10:00:00Z", local_nome: "Real Guindastes · Pátio 3", usuario: "real",
+          detalhe: { num_inv: "5", patio: "3", rua: "B", andar: "1" } }] }),
+    estoque_locais: () => ({ emTransito: 1, locais: [
+      { local_id: "patio:3", local_tipo: "patio", local_nome: "Real Guindastes · Pátio 3", pecas: 5 },
+      { local_id: "obra:2", local_tipo: "obra", local_nome: "Mina Norte", pecas: 2 }] }),
+    estoque_local: (p) => ({ local_id: p.local_id, local_nome: "Mina Norte", pecas: [
+      { codigo9: "222", id_individual: "2", gt: "GT-10", codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", desde: "2026-11-20T13:00:00Z" },
+      { codigo9: "111", id_individual: "1", gt: "GT-10", codigo: "C051023611111", codigoExib: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", desde: "2026-11-20T13:00:00Z", emTransito: "Obra B" }] }),
     cad_excluir: (p) => { S.cad.push({ excluir: p }); return { acao: "desativado (já usado em envio/cadastro)" }; },
   };
 
@@ -519,6 +541,56 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(S.cad[S.cad.length - 1].dados.cpf, "111.444.777-35");
     console.log("ok - Motorista: transportadora pelo nome com sugestões");
 
+    // E2) Movimentação: envio de retorno com a lista da obra; histórico no Consultar ítem; Estoque por local
+    await page.evaluate(() => showScreen("envio"));
+    await page.waitForSelector("#env-btn-novo");
+    await page.click("#env-btn-novo");
+    assert.ok(await page.isHidden("#env-origem-bloco"), "remessa: sem origem");
+    await page.selectOption("#env-tipo", "retorno");
+    assert.ok(await page.isVisible("#env-origem-bloco"));
+    assert.ok(await page.isHidden("#env-config-bloco"), "retorno: sem configurador");
+    assert.ok(await page.isHidden("#env-destino-bloco"), "retorno: destino é a Real");
+    assert.ok(await page.isVisible("#env-destino-real"));
+    assert.match((await page.locator("#env-origem option").allInnerTexts()).join("|"), /Mina Norte · S11D/);
+    await page.selectOption("#env-gt", "GT-10");
+    await page.click("#env-btn-previa");
+    await page.waitForFunction(() => /Escolha a obra de origem/.test(document.getElementById("env-status").textContent));
+    await page.selectOption("#env-origem", "2");
+    await page.click("#env-btn-previa");
+    await page.waitForSelector("#env-previa:not([hidden])");
+    assert.strictEqual(S.ultimaPrevia.tipo, "retorno"); assert.strictEqual(String(S.ultimaPrevia.origem_cliente_id), "2");
+    assert.strictEqual(S.ultimaPrevia.so_gt, true);
+    assert.match(await texto("#env-status"), /2 peça\(s\) constam na obra de origem/);
+    assert.match(await texto("#env-itens"), /LANÇA 2/);
+    await page.click("#env-btn-salvar");
+    await page.waitForSelector("#env-detalhe:not([hidden])");
+    assert.strictEqual(S.ultimoEnvio.tipo, "retorno"); assert.strictEqual(S.ultimoEnvio.cliente, "S11D", "cliente = o da obra de origem");
+    assert.strictEqual(S.ultimoEnvio.cliente_id, null); assert.strictEqual(String(S.ultimoEnvio.origem_cliente_id), "2");
+    assert.match(await texto("#env-det-info"), /Retorno: Mina Norte → Real/);
+    console.log("ok - Envio de retorno: origem, lista da obra, sem configurador, destino Real");
+
+    await page.evaluate(() => { showScreen("consulta"); mostrarResultadoConsulta(); carregarHistoricoPeca("222", "2"); });
+    await page.waitForFunction(() => /Mina Norte/.test(document.getElementById("mov-corpo").textContent));
+    const hist = await texto("#mov-corpo");
+    assert.match(hist, /Remessa: Real Guindastes → Mina Norte · envio #1 · romaneio 1 · NF 4567/);
+    assert.match(hist, /Inventário nº 5 · Pátio 3 · rua B · andar 1/);
+    await page.evaluate(() => carregarHistoricoPeca("222", "0"));
+    await page.waitForFunction(() => /sem ID individual/.test(document.getElementById("mov-corpo").textContent));
+    await page.evaluate(() => showScreen("estoquelocal"));
+    await page.waitForFunction(() => document.querySelectorAll("#el-locais .env-card").length === 2);
+    assert.match(await texto("#el-status"), /1 peça\(s\) em trânsito/);
+    await page.click("#el-locais .env-card >> text=Mina Norte");
+    await page.waitForFunction(() => document.querySelectorAll("#el-pecas .el-peca").length === 2);
+    assert.match(await texto("#el-pecas"), /em trânsito para Obra B/);
+    await page.fill("#el-busca", "pé");
+    assert.strictEqual(await page.locator("#el-pecas .el-peca").count(), 1, "filtro");
+    await page.fill("#el-busca", "");
+    await page.click("#el-pecas .el-peca >> nth=0");
+    await page.waitForFunction(() => /NF 4567/.test(document.querySelector("#el-pecas .el-hist").textContent));
+    await page.click("#el-voltar");
+    await page.waitForSelector("#el-locais:not([hidden])");
+    console.log("ok - Localização e histórico no Consultar ítem; Estoque por local com peças e histórico");
+
     // F) Usuário sem papel e usuário consulta
     S.papeis = [];
     await page.evaluate(() => showScreen("consulta"));
@@ -527,6 +599,9 @@ const servidor = http.createServer((req, res) => {
     await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });
     assert.ok(await page.locator('.nav button[data-screen="envio"]').isHidden());
     assert.ok(await page.locator('.nav button[data-screen="cadastros"]').isHidden());
+    assert.ok(await page.locator('.nav button[data-screen="estoquelocal"]').isHidden());
+    await page.evaluate(() => { showScreen("consulta"); mostrarResultadoConsulta(); });
+    assert.ok(await page.locator("#cons-mov").isHidden(), "consulta não vê o histórico (Supabase)");
     console.log("ok - sem papel: aviso; consulta: menu sem Envio de grua e Cadastros");
 
     assert.deepStrictEqual(erros, []);

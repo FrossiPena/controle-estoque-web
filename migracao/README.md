@@ -3,7 +3,9 @@
 O app continua usando os Apps Scripts como hoje. Quando uma gravação dá certo no Google, o app manda o mesmo registro
 para a função `espelho` do Supabase, com o **mesmo número de linha**. Se o Supabase falhar, o app segue normal: a
 falha aparece no Debug e no rodapé ("Supabase: N falhas"). Fotos continuam no Drive (o Supabase guarda só o link).
-Liga/desliga: `ESPELHO_SUPABASE` no topo do `app.js`.
+Liga/desliga: `ESPELHO_SUPABASE` no topo do `app.js`. Religado na v6.8.0: a posição das peças (movimentação) usa o
+inventário da `movimentacoes` do Supabase. Ao religar, recarregar a Movimentacoes (o que foi registrado com o espelho
+desligado não está no Supabase; ver item 4) e conferir que todo usuário que faz inventário existe no Supabase Auth.
 
 Projetos: `estoque-teste` (testes) e `estoque` (dados reais). Trocar de projeto = trocar `SUPABASE_URL` e
 `SUPABASE_CHAVE` (publishable) no `app.js`.

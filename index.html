@@ -1,13 +1,13 @@
-<!-- index.html - v6.7.1 (Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.8.0 (Estoque por local + movimentação + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.7.1" />
+  <meta name="app-version" content="v6.8.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.7.1" />
+  <link rel="stylesheet" href="style.css?v=6.8.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -83,6 +83,7 @@
       <div class="nav-grupo">
         <div class="nav-titulo">Remessa de grua</div>
         <button type="button" data-screen="envio"><svg class="ico" aria-hidden="true"><use href="#ic-caminhao"/></svg><span class="nav-txt">Envio de grua<small>romaneios</small></span></button>
+        <button type="button" data-screen="estoquelocal"><svg class="ico" aria-hidden="true"><use href="#ic-pino"/></svg><span class="nav-txt">Estoque por local<small>pátios, obras e histórico das peças</small></span></button>
         <button type="button" data-screen="cadastros"><svg class="ico" aria-hidden="true"><use href="#ic-pessoas"/></svg><span class="nav-txt">Cadastros<small>clientes, obras, transportadoras, etc.</small></span></button>
       </div>
       <div class="nav-grupo">
@@ -214,6 +215,15 @@
             </div>
 
             <p id="ult-status" class="secao-info"></p>
+          </div>
+        </details>
+
+        <!-- Posição e histórico da peça física (Supabase; não aparece para o usuário consulta) -->
+        <details class="sanfona" id="cons-mov" open>
+          <summary><svg class="ico" aria-hidden="true"><use href="#ic-caminhao"/></svg><span>Localização e histórico</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+          <div class="sanfona-corpo">
+            <p class="secao-info">Onde a peça está (inventário mais recente ou romaneio concluído) e por onde passou.</p>
+            <div id="mov-corpo"></div>
           </div>
         </details>
 
@@ -472,6 +482,24 @@
       <div id="eq-lista" class="eq-lista"></div>
     </section>
 
+    <!-- Estoque por local (Supabase): posição das peças pela movimentação -->
+    <section class="frame" id="screen-estoquelocal" hidden>
+      <h2>Estoque por local</h2>
+      <p class="secao-info">
+        Posição de cada peça com ID: o inventário mais recente (pátio) ou o último romaneio concluído (obra / Real).
+        Peças com ID 0 não entram (não dá para saber qual é).
+      </p>
+      <div class="env-acoes"><button type="button" id="el-btn-atualizar">Atualizar</button></div>
+      <p id="el-status" class="secao-info"></p>
+      <div id="el-locais"></div>
+      <div id="el-local" hidden>
+        <button type="button" class="env-voltar" id="el-voltar">← Locais</button>
+        <h3 id="el-local-titulo"></h3>
+        <input type="text" id="el-busca" placeholder="Filtrar por GT, código ou descrição" />
+        <div id="el-pecas"></div>
+      </div>
+    </section>
+
     <!-- Dashboard (Supabase) -->
     <section class="frame" id="screen-dashboard" hidden>
       <h2>Dashboard</h2>
@@ -559,6 +587,19 @@
       <div id="env-novo" class="env-painel" hidden>
         <h2>Novo envio</h2>
         <button type="button" class="env-voltar" data-voltar="lista">← Envios</button>
+        <label class="campo-label" for="env-tipo">Tipo de envio</label>
+        <select id="env-tipo">
+          <option value="remessa">Remessa (Real → obra)</option>
+          <option value="retorno">Retorno (obra → Real)</option>
+          <option value="transferencia">Transferência (obra → obra)</option>
+        </select>
+        <div id="env-origem-bloco" hidden>
+          <label class="campo-label" for="env-origem">Obra de origem (onde as peças estão)</label>
+          <select id="env-origem"></select>
+          <label class="env-check"><input type="checkbox" id="env-so-gt" checked /> Só as peças do GT escolhido</label>
+          <p class="secao-info">A lista vem das peças que constam nesta obra (lidas em romaneio concluído).</p>
+        </div>
+        <div id="env-destino-bloco">
         <label class="campo-label" for="env-cliente">Cliente</label>
         <input type="text" id="env-cliente" list="env-clientes" autocomplete="off" />
         <datalist id="env-clientes"></datalist>
@@ -576,8 +617,11 @@
         </div>
         <label class="campo-label" for="env-endereco">Endereço de envio</label>
         <input type="text" id="env-endereco" />
+        </div>
+        <p id="env-destino-real" class="secao-info" hidden>Destino: Real Guindastes (o pátio é definido no próximo inventário).</p>
         <label class="campo-label" for="env-gt">GT</label>
         <select id="env-gt"></select>
+        <div id="env-config-bloco">
         <label class="campo-label" for="env-modelo">Modelo</label>
         <select id="env-modelo"></select>
         <label class="campo-label" for="env-lanca">Lança</label>
@@ -591,6 +635,7 @@
         <p id="env-altura-aviso" class="env-aviso"></p>
         <label class="campo-label" for="env-lastro">Lastro (t)</label>
         <select id="env-lastro"></select>
+        </div>
         <div class="env-acoes"><button type="button" id="env-btn-previa">Gerar romaneios</button></div>
 
         <div id="env-previa" hidden>
@@ -782,7 +827,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.7.1"></script>
+  <script src="app.js?v=6.8.0"></script>
 </body>
 </html>
 

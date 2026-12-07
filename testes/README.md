@@ -45,8 +45,12 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
   prancha só para cabine/mecanismo, peça de 12,42 m na carreta 15 m, filha com o pai, forro, limites de comprimento e peso.
 - `envio-tela.test.js`: telas 6) Envio de grua e 7) Cadastros com Auth e função `romaneio` simulados em memória
   (a prévia usa o configurador de verdade): novo envio → prévia → redistribuir → salvar → leitura ok / mover / fora do
-  envio com CONFIRMO / não encontrada → ajuste → dados da carreta → confirmar; cadastro de peça; sem papel; consulta.
-  O SQL da função não é testado aqui.
+  envio com CONFIRMO / não encontrada → ajuste → dados da carreta → confirmar; cadastro de peça; sem papel; consulta;
+  envio de retorno (origem, lista da obra, sem configurador), "Localização e histórico" no Consultar ítem e tela
+  Estoque por local. O SQL da função não é testado aqui.
+- `movimentacao.test.js`: `supabase/functions/_shared/movimentacao.mjs`: posição = evento mais recente (inventário ×
+  romaneio concluído; empate = romaneio), inventário depois da remessa sobrescreve (retorno esquecido), em trânsito,
+  sinistro, retorno/transferência, origem que confere ou pede CONFIRMO, ID 0 e viga fora, locais e peças por local.
 - `dashboard.test.js`: `supabase/functions/_shared/dashboard.mjs` com dados inventados: lança máxima (informada ou a
   maior), quantidade da composição × da lança, ajuste (substituição e inclusão), compatível, peça só de um GT, todos os
   GTs somados, nenhum inventário, avisos de modelo sem lança/composição.

@@ -58,7 +58,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
 ## Supabase (migração, fase 1: alimentação dupla)
 - Objetivo: sair do Google; o Postgres vira a fonte única no corte. Agora o Google continua sendo o principal e os
   **Apps Scripts não mudam**: o app grava no Apps Script e, só se deu certo, repete no Supabase (`espelhar(modo, dados)`
-  em `app.js`; `ESPELHO_SUPABASE` liga/desliga; publicado desligado desde a v5.20.1 até a carga inicial e os usuários no Auth;
+  em `app.js`; `ESPELHO_SUPABASE` liga/desliga; desligado da v5.20.1 à v6.8.0, religado para a movimentação usar o inventário;
   o `duplo.test.js` liga ao servir o `app.js`). Falha no Supabase não atrapalha: Debug + rodapé ("Supabase: N falhas"); o espelho usa `netFetch(…, semSinal)`
   para não pintar o sinal do topo (amarelo levaria o usuário a registrar de novo).
 - Mesmo número de linha nas duas bases (`id` = linha da Movimentacoes / da AJUSTE). Fotos ficam no Drive (só o link).
@@ -98,6 +98,16 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)
   e `composicao_listar`/`composicao_salvar` (papel cadastro; log em `cadastro_log` tabela "composicao").
   Lê a `movimentacoes` do Supabase: sem a carga inicial da Movimentacoes o dashboard fica perto de 0%.
+- Movimentação de peças (migration `20261208120000_movimentacao.sql`, função `romaneio` v1.8): sem saldo gravado; a
+  posição de cada peça física (código 9 + ID; ID "0" e viga "V." ficam fora) é o evento mais recente da view
+  `estoque.pecas_eventos`: inventário (`movimentacoes`, local "patio:N") ou romaneio concluído (destino do envio:
+  "obra:<cliente_id>"; retorno = "real", pátio a definir no próximo inventário); sinistrado = "sinistro"; conferido/
+  aguardando nota = em trânsito (não muda a posição). Reabrir/excluir romaneio desfaz sozinho; inventário mais novo
+  sobrescreve (retorno esquecido). Regra em `supabase/functions/_shared/movimentacao.mjs` (`posicaoAtual`, `origemConfere`…).
+  Envio: `tipo` remessa (Real → obra, configurador) / retorno (obra → Real) / transferência (obra → obra), com
+  `origem_cliente_id`/`origem`; retorno e transferência montam a lista com as peças que constam na obra de origem.
+  `ler_peca`: peça fora da origem pede CONFIRMO; lida em outro envio em andamento é recusada. Modos `peca_historico`,
+  `estoque_locais`, `estoque_local` (qualquer usuário logado).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Frontend
@@ -137,6 +147,10 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   (`dashboard_maquina`) → `renderMeiaPizza` (SVG) e `renderDetalhesDb` ("+ detalhes": subdivisões, faltantes, fora do
   cálculo); estado `DB`. Abas Por localização / Por tipo de torre / Quantitativo de peças desabilitadas ("em breve").
   Usuário `consulta` não vê (não chama o Supabase).
+- **estoquelocal** (Estoque por local, só Supabase): `carregarEstoqueLocais` (`estoque_locais`) → `abrirEstoqueLocal`
+  (`estoque_local`) → `renderEstoqueLocal` (filtro; tocar na peça mostra o histórico); estado `EL`. No Consultar ítem, bloco
+  "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `renderHistoricoPeca`), escondido para `consulta`.
+  Novo envio: `env-tipo` (`envTipoMudou`, `envPreencherOrigem`, `envRota` = "Retorno: Obra → Real").
 - **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`, credenciais em `localStorage.ce_auth`.
 Estado da tela Equipamento em `EQ` (caches `lancasPorGrua`, `mcPorGt`…); helpers `eqGetJson`, `eqChaveC`, `eqNorm`, `eqEl`.
 Caixas de inventário (Equipamento, Consultar Inventário, Acessórios; cada tela com sua seleção): `buscarInvResumo`,
@@ -153,5 +167,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js` e `dashboard-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tela.test.js` e `movimentacao.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.
