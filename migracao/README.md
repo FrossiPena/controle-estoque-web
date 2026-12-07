@@ -3,8 +3,8 @@
 O app continua usando os Apps Scripts como hoje. Quando uma gravação dá certo no Google, o app manda o mesmo registro
 para a função `espelho` do Supabase, com o **mesmo número de linha**. Se o Supabase falhar, o app segue normal: a
 falha aparece no Debug e no rodapé ("Supabase: N falhas"). Fotos continuam no Drive (o Supabase guarda só o link).
-Liga/desliga: `ESPELHO_SUPABASE` no topo do `app.js`. Religado na v6.8.0: a posição das peças (movimentação) usa o
-inventário da `movimentacoes` do Supabase. Ao religar, recarregar a Movimentacoes (o que foi registrado com o espelho
+Liga/desliga: `ESPELHO_SUPABASE` no topo do `app.js`. Religado na v6.8.0: o dashboard e, na fase 3 da
+movimentação, as divergências de inventário (inventário × saldo do livro) leem a `movimentacoes` do Supabase. Ao religar, recarregar a Movimentacoes (o que foi registrado com o espelho
 desligado não está no Supabase; ver item 4) e conferir que todo usuário que faz inventário existe no Supabase Auth.
 
 Projetos: `estoque-teste` (testes) e `estoque` (dados reais). Trocar de projeto = trocar `SUPABASE_URL` e
@@ -87,3 +87,16 @@ preço, Sapiens, forro, veículo exigido; mesmo código = mesma peça em qualque
 | `clear_lin` | Deletar linha | `apagado_em`/`apagado_por` (a linha não some) |
 | `ajuste` | ajuste gravado | `ajustes` (id = linha da AJUSTE) + compatível na `relacao_itens` |
 | `compat` | + Inserir compatível | `relacao_itens.compatN` + `relacao_compat_log` |
+
+## Movimentação v2 (livro de movimentos) — próximas fases
+Fase 1 (v6.9.0, função `romaneio` v2.0, migration `20261209120000_estoque_livro.sql`): livro, saldo, locais, conferência
+sem ID, pátio no romaneio, concluir/estornar no livro, Estoque por local / Por GT. Antes da carga inicial nada tem saldo:
+o que sai vai de "origem desconhecida" (aparece em Estoque por local como "saíram sem saldo na origem").
+- Fase 2 — carga inicial da planilha "Estoque GRUA elementos.xlsm" (`migracao/estoque-planilha.mjs`, a fazer): "Estoque C.J."
+  → `saldo_inicial` nos pátios (coluna Grua com várias GTs = pool); Saídas em aberto da "Movimentação" → `saldo_inicial`
+  nas obras, por GT; Cód. Liebherr/desenho → `estoque.codigos`. Antes: cadastrar as obras (mapa GT → obra pela aba "Grua").
+  Conferir: em obra por GT = Saídas em aberto; total no pátio = Estoque C.J.
+- Fase 3 — divergências de inventário (inventário × saldo; com ID em outro lugar, sobra; falta só com inventário
+  marcado como completo) e tela para aprovar (gera `ajuste_inventario`) ou descartar; lançamento manual (baixa, troca
+  de pátio, realocação de GT).
+- Fase 4 — dashboard "localizado" (saldo com vínculo à GT) ao lado de "inventariado"; reserva e disponível.

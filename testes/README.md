@@ -46,11 +46,13 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `envio-tela.test.js`: telas 6) Envio de grua e 7) Cadastros com Auth e função `romaneio` simulados em memória
   (a prévia usa o configurador de verdade): novo envio → prévia → redistribuir → salvar → leitura ok / mover / fora do
   envio com CONFIRMO / não encontrada → ajuste → dados da carreta → confirmar; cadastro de peça; sem papel; consulta;
-  envio de retorno (origem, lista da obra, sem configurador), "Localização e histórico" no Consultar ítem e tela
-  Estoque por local. O SQL da função não é testado aqui.
-- `movimentacao.test.js`: `supabase/functions/_shared/movimentacao.mjs`: posição = evento mais recente (inventário ×
-  romaneio concluído; empate = romaneio), inventário depois da remessa sobrescreve (retorno esquecido), em trânsito,
-  sinistro, retorno/transferência, origem que confere ou pede CONFIRMO, ID 0 e viga fora, locais e peças por local.
+  leitura sem ID (código 9 + quantidade), pátio obrigatório para confirmar, avisos do livro ao concluir, envio de
+  retorno (origem, lista da obra, sem configurador), histórico do livro no Consultar ítem e tela Estoque por local
+  (por GT/pool, saldo negativo, aba Por GT). O SQL da função não é testado aqui.
+- `livro.test.js`: `supabase/functions/_shared/livro.mjs` (livro de movimentos): saldo = entradas − saídas; conferência
+  (saldo na origem, além do saldo pede CONFIRMO, código sem controle passa, só outra GT avisa realocação); consumo
+  mesma GT → pool → outra GT → "origem desconhecida" (pátio nunca negativo); peça com ID sai de onde está; remessa,
+  retorno, sinistro; estorno espelhado e sem repetir; leituras sem ID juntas; locais, itens do retorno, linha do tempo.
 - `dashboard.test.js`: `supabase/functions/_shared/dashboard.mjs` com dados inventados: lança máxima (informada ou a
   maior), quantidade da composição × da lança, ajuste (substituição e inclusão), compatível, peça só de um GT, todos os
   GTs somados, nenhum inventário, avisos de modelo sem lança/composição.

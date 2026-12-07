@@ -3,7 +3,7 @@
   "private": true,
   "description": "Testes locais do app (o site em si não usa npm)",
   "scripts": {
-    "test": "node testes/consolidado.test.js && node testes/converter.test.js && node testes/envio.test.js && node testes/configurador.test.js && node testes/dashboard.test.js && node testes/movimentacao.test.js && node testes/envio-tela.test.js && node testes/dashboard-tela.test.js && node testes/navegador.test.js && node testes/duplo.test.js && node testes/foto.test.js",
+    "test": "node testes/consolidado.test.js && node testes/converter.test.js && node testes/envio.test.js && node testes/configurador.test.js && node testes/dashboard.test.js && node testes/livro.test.js && node testes/envio-tela.test.js && node testes/dashboard-tela.test.js && node testes/navegador.test.js && node testes/duplo.test.js && node testes/foto.test.js",
     "test:foto": "node testes/foto.test.js",
     "test:script": "node testes/consolidado.test.js",
     "test:navegador": "node testes/navegador.test.js",
@@ -12,7 +12,7 @@
     "test:envio": "node testes/envio.test.js",
     "test:configurador": "node testes/configurador.test.js",
     "test:envio-tela": "node testes/envio-tela.test.js",
-    "test:movimentacao": "node testes/movimentacao.test.js",
+    "test:livro": "node testes/livro.test.js",
     "test:dashboard": "node testes/dashboard.test.js && node testes/dashboard-tela.test.js"
   },
   "devDependencies": {

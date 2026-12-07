@@ -1,3 +1,7 @@
+// v6.9.0 - Movimentação v2 (Supabase): livro de movimentos por quantidade com vínculo à GT (pool = sem GT). Conferência
+//          aceita peça sem ID (código 9 + quantidade); pátio de saída/descarga no romaneio (obrigatório para confirmar);
+//          concluir/sinistrar lançam no livro, reabrir/excluir estornam. Estoque por local com abas Por local / Por GT;
+//          Consultar ítem mostra onde está a peça e o código e a linha do tempo do livro
 // v6.8.1 - Menu: "Inventário de peças" dividido em "Consultar" (Consultar ítem, Consultar inventário, Equipamento, Acessórios)
 //          e "Inventariar" (Cadastro Acessórios, Inventário ítem)
 // v6.8.0 - Movimentação de peças (Supabase): envio Remessa / Retorno (obra → Real) / Transferência (obra → obra), retorno e
@@ -85,7 +89,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.8.1";
+const APP_VERSION = "v6.9.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -890,7 +894,7 @@ function processarQRCode(qrCodeMessage) {
   // Envio de grua: a leitura vai para o romaneio aberto (conferência), não para a Consulta
   if (CURRENT_SCREEN === "envio" && ENV.view === "romaneio") {
     leituraProcessada = false;
-    lerPecaEnvio(parte0, parte1Limpo, { manual: false });
+    lerPecaEnvio(parte0, parte1Limpo === "0" ? "" : parte1Limpo, { manual: false });
     return;
   }
 
@@ -2818,40 +2822,53 @@ function envOpcao(sel, valor, texto) { const o = document.createElement("option"
 const fmtDataHora = d => { const x = new Date(d); return isNaN(x) ? "—" : x.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }); };
 const fmtData = d => { const x = new Date(d); return isNaN(x) ? "—" : x.toLocaleDateString("pt-BR"); };
 
-// ---------- Movimentação: posição e histórico da peça (Supabase, função romaneio) ----------
-const MOV_TIPO = { inventario: "Inventário", remessa: "Remessa", retorno: "Retorno", transferencia: "Transferência",
-                   sinistro: "Sinistro", em_transito: "Em trânsito" };
-function textoEventoMov(e) {
-  const d = e.detalhe || {};
-  if (e.tipo === "inventario") {
-    return [`Inventário${d.num_inv ? " nº " + d.num_inv : ""}`, `Pátio ${d.patio || "?"}`, d.rua ? "rua " + d.rua : "",
-            d.andar ? "andar " + d.andar : ""].filter(Boolean).join(" · ");
-  }
-  const rota = `${d.origem || "?"} → ${d.destino || "?"}`;
-  const rom = `envio #${d.envio_id} · romaneio ${d.numero}`;
-  if (e.tipo === "sinistro") return `Sinistro (${rom})${d.motivo ? ": " + d.motivo : ""}`;
-  if (e.tipo === "em_transito") return `Em trânsito: ${rota} (${rom}, ${ROM_STATUS[d.status] || d.status})`;
-  return `${MOV_TIPO[e.tipo] || e.tipo}: ${rota} · ${rom}${d.nota_fiscal ? " · NF " + d.nota_fiscal : ""}`;
+// ---------- Movimentação: livro de movimentos e saldo (Supabase, função romaneio) ----------
+const MOV_TIPO = { saldo_inicial: "Saldo inicial", remessa: "Remessa", retorno: "Retorno", transferencia: "Transferência",
+                   troca_patio: "Troca de pátio", realocacao: "Realocação de GT", ajuste_inventario: "Ajuste de inventário",
+                   baixa: "Baixa", sinistro: "Sinistro", estorno: "Estorno" };
+const gtOuPool = g => g || "pool";
+const fmtQtd = q => `${fmtNum(q, 2)} un`;
+function textoLinhaLivro(e) {
+  const rota = [e.de, e.para].filter(Boolean).join(" → ");
+  const gts = e.gt_de !== e.gt_para && e.de && e.para ? `${gtOuPool(e.gt_de)} → ${gtOuPool(e.gt_para)}` : gtOuPool(e.gt_para ?? e.gt_de);
+  return [`${MOV_TIPO[e.tipo] || e.tipo}: ${rota}`, fmtQtd(e.qtd) + (e.id_individual ? ` (ID ${e.id_individual})` : ""), gts,
+          e.nota_fiscal ? "NF " + e.nota_fiscal : "", e.envio_id ? `envio #${e.envio_id}` : "", e.usuario || ""].filter(Boolean).join(" · ")
+    + (e.obs ? ` — ${e.obs}` : "") + (e.estornada ? " (estornada)" : "");
 }
-// j = resposta de peca_historico
-function renderHistoricoPeca(box, j) {
+// Saldo por local de um código: "Pátio 3: 5 (GT-13 2 · pool 3)"
+function textoOnde(linhas) {
+  const por = new Map();
+  linhas.forEach(s => { const x = por.get(s.local_nome) || []; x.push(s); por.set(s.local_nome, x); });
+  return [...por].map(([nome, xs]) => `${nome}: ${fmtNum(xs.reduce((t, s) => t + s.qtd, 0), 2)}` +
+    (xs.length > 1 || xs[0].gt ? ` (${xs.map(s => `${gtOuPool(s.gt)} ${fmtNum(s.qtd, 2)}`).join(" · ")})` : ""));
+}
+// j = resposta de historico_codigo
+function renderHistoricoCodigo(box, j) {
   box.replaceChildren();
   if (!j.ok) { box.appendChild(eqEl("p", "eq-aviso", "Erro: " + j.error)); return; }
-  if (!j.rastreavel) { box.appendChild(eqEl("p", "secao-info", "Sem posição: " + j.motivo + ".")); return; }
-  const pos = j.posicao;
-  const atual = eqEl("div", "mov-atual" + (pos && pos.local_tipo === "sinistro" ? " mov-sinistro" : ""));
-  atual.appendChild(eqEl("strong", "", pos ? pos.local_nome : "Real Guindastes (sem registro)"));
-  atual.appendChild(eqEl("div", "env-sub", pos ? `desde ${fmtDataHora(pos.data)} · ${MOV_TIPO[pos.tipo] || pos.tipo}`
-    : "Nenhum inventário nem romaneio concluído com esta peça."));
+  if (j.peca) box.appendChild(eqEl("p", "secao-info", `${j.peca.descricao || ""} · ${j.peca.codigoExib || j.peca.codigo || ""}`));
+  const atual = eqEl("div", "mov-atual");
+  if (j.id_individual) {
+    const esta = j.onde.filter(s => s.id_individual === j.id_individual && s.qtd > 0);
+    atual.appendChild(eqEl("strong", "", esta.length ? `Esta peça (ID ${j.id_individual}): ${esta.map(s => s.local_nome).join(", ")}`
+      : `Esta peça (ID ${j.id_individual}): sem movimento registrado`));
+    if (esta[0]) atual.appendChild(eqEl("div", "env-sub", `${gtOuPool(esta[0].gt)} · desde ${fmtData(esta[0].desde)}`));
+    if (esta.some(s => s.local_tipo === "sinistro")) atual.classList.add("mov-sinistro");
+  }
+  const pos = j.onde.filter(s => s.qtd > 0), neg = j.onde.filter(s => s.qtd < 0);
+  atual.appendChild(eqEl(j.id_individual ? "div" : "strong", j.id_individual ? "env-sub" : "",
+    pos.length ? (j.id_individual ? "Código (todas as unidades): " : "") + textoOnde(pos).join(" · ")
+               : "Sem saldo registrado deste código (carga inicial ainda não feita ou nunca movimentado)."));
+  if (neg.length) atual.appendChild(eqEl("div", "el-negativo", "Saldo negativo (confira): " + textoOnde(neg).join(" · ")));
   box.appendChild(atual);
-  if (j.emTransito) box.appendChild(eqEl("p", "eq-aviso", textoEventoMov(j.emTransito)));
-  if (j.peca) box.appendChild(eqEl("p", "secao-info", `${j.peca.descricao || ""} · ${j.peca.codigoExib || j.peca.codigo || ""}${j.peca.gt ? " · " + j.peca.gt : ""}`));
+  (j.emTransito || []).forEach(t => box.appendChild(eqEl("p", "eq-aviso",
+    `Em trânsito: ${t.qtd} un${t.id_individual ? " (ID " + t.id_individual + ")" : ""} no envio #${t.envio_id} (romaneio ${t.numero}, ${t.status}) → ${t.destino || "?"}`)));
   if (!j.historico.length) return;
   const ul = eqEl("ul", "mov-historico");
   j.historico.forEach(e => {
-    const li = eqEl("li", "mov-ev mov-ev-" + e.tipo);
+    const li = eqEl("li", "mov-ev mov-ev-" + e.tipo + (e.estornada ? " mov-estornada" : ""));
     li.appendChild(eqEl("span", "mov-data", fmtDataHora(e.data)));
-    li.appendChild(eqEl("span", "", textoEventoMov(e) + (e.usuario ? ` · ${e.usuario}` : "")));
+    li.appendChild(eqEl("span", "", textoLinhaLivro(e)));
     ul.appendChild(li);
   });
   box.appendChild(ul);
@@ -2860,23 +2877,38 @@ async function carregarHistoricoPeca(c9, id) {
   const box = document.getElementById("mov-corpo");
   if (!box || ehUsuarioConsulta()) return;
   box.replaceChildren(eqEl("p", "secao-info", "Buscando a movimentação…"));
-  renderHistoricoPeca(box, await romPost("peca_historico", { codigo9: c9, id_individual: id }));
+  renderHistoricoCodigo(box, await romPost("historico_codigo", { codigo9: c9, id_individual: id }));
 }
 
-// Tela Estoque por local: locais com a quantidade de peças → peças do local → histórico de cada peça
-const EL = { local: null, pecas: [] };
+// Tela Estoque por local: abas Por local (locais → saldo do local por GT) e Por GT (onde estão as peças da GT)
+const EL = { local: null, pecas: [], gts: [], aba: "local", gtPecas: [] };
+function elAba(aba) {
+  EL.aba = aba;
+  envEl("el-aba-local").classList.toggle("ativa", aba === "local");
+  envEl("el-aba-gt").classList.toggle("ativa", aba === "gt");
+  envEl("el-por-local").hidden = aba !== "local";
+  envEl("el-por-gt").hidden = aba !== "gt";
+}
 async function carregarEstoqueLocais() {
   const box = envEl("el-locais"), st = envEl("el-status");
   envEl("el-local").hidden = true; box.hidden = false;
   box.replaceChildren(); st.textContent = "Carregando…";
-  const j = await romPost("estoque_locais");
+  const j = await romPost("saldo_locais");
   if (!j.ok) { st.textContent = "Erro: " + j.error; return; }
-  st.textContent = j.emTransito ? `${j.emTransito} peça(s) em trânsito (romaneio conferido, aguardando a nota).` : "";
-  if (!j.locais.length) { box.appendChild(eqEl("p", "secao-info", "Nenhuma peça com posição ainda.")); return; }
+  st.textContent = [j.emTransito ? `${j.emTransito} unidade(s) em trânsito (romaneio conferido, aguardando a nota).` : "",
+    j.semOrigem > 0 ? `${fmtNum(j.semOrigem, 2)} unidade(s) saíram sem saldo na origem (aguardam carga inicial/inventário).` : ""]
+    .filter(Boolean).join(" ");
+  EL.gts = j.gts || [];
+  const sel = envEl("el-gt"), atual = sel.value;
+  sel.replaceChildren(); envOpcao(sel, "", "Escolha a GT");
+  EL.gts.forEach(g => envOpcao(sel, g));
+  if (EL.gts.includes(atual)) sel.value = atual;
+  if (!j.locais.length) { box.appendChild(eqEl("p", "secao-info", "Nenhum saldo no livro ainda (carga inicial pendente).")); return; }
   j.locais.forEach(l => {
-    const card = eqEl("button", "env-card el-local-" + l.local_tipo); card.type = "button";
-    card.appendChild(eqEl("div", "eq-item-titulo", l.local_nome));
-    card.appendChild(eqEl("div", "env-sub", `${l.pecas} peça(s)`));
+    const card = eqEl("button", "env-card el-local-" + l.tipo); card.type = "button";
+    card.appendChild(eqEl("div", "eq-item-titulo", l.nome));
+    card.appendChild(eqEl("div", "env-sub", `${fmtQtd(l.unidades)} · ${l.codigos} código(s) · ${l.gts} GT/pool`));
+    if (l.negativos) card.appendChild(eqEl("div", "el-negativo", `${l.negativos} saldo(s) negativo(s): confira`));
     card.addEventListener("click", () => abrirEstoqueLocal(l));
     box.appendChild(card);
   });
@@ -2884,35 +2916,62 @@ async function carregarEstoqueLocais() {
 async function abrirEstoqueLocal(l) {
   EL.local = l;
   envEl("el-locais").hidden = true; envEl("el-local").hidden = false;
-  envEl("el-local-titulo").textContent = l.local_nome;
+  envEl("el-local-titulo").textContent = l.nome;
   envEl("el-busca").value = "";
   const box = envEl("el-pecas"); box.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
-  const j = await romPost("estoque_local", { local_id: l.local_id });
+  const j = await romPost("saldo_local", { local_id: l.local_id });
   if (!j.ok) { box.replaceChildren(eqEl("p", "eq-aviso", "Erro: " + j.error)); return; }
   EL.pecas = j.pecas;
   renderEstoqueLocal();
 }
+// Linha de saldo (código + qtd) que abre o histórico ao tocar
+function linhaSaldoEl(p, sub) {
+  const linha = eqEl("button", "env-card el-peca" + (p.qtd < 0 ? " el-negativo" : "")); linha.type = "button";
+  linha.appendChild(eqEl("div", "eq-item-titulo", `${fmtNum(p.qtd, 2)} × ${p.descricao || "sem descrição"} · ${p.codigoExib || p.codigo || "?"}`));
+  linha.appendChild(eqEl("div", "env-sub", `${p.codigo9}${p.id_individual ? " / ID " + p.id_individual : ""} · desde ${fmtData(p.desde)}` +
+    (sub ? " · " + sub : "") + (p.qtd < 0 ? " · saldo negativo: confira" : "")));
+  const hist = eqEl("div", "el-hist"); hist.hidden = true;
+  linha.addEventListener("click", async () => {
+    hist.hidden = !hist.hidden;
+    if (!hist.hidden && !hist.childNodes.length) {
+      hist.appendChild(eqEl("p", "secao-info", "Carregando…"));
+      renderHistoricoCodigo(hist, await romPost("historico_codigo", { codigo9: p.codigo9, id_individual: p.id_individual || "" }));
+    }
+  });
+  return [linha, hist];
+}
+const filtroSaldo = (lista, campoExtra) => {
+  const f = eqNorm(envEl(campoExtra).value);
+  return lista.filter(p => !f || eqNorm(`${p.gt || "pool"} ${p.codigoExib} ${p.codigo} ${p.descricao} ${p.codigo9} ${p.id_individual || ""} ${p.local_nome || ""}`).includes(f));
+};
 function renderEstoqueLocal() {
   const box = envEl("el-pecas"); box.replaceChildren();
-  const f = eqNorm(envEl("el-busca").value);
-  const pecas = EL.pecas.filter(p => !f || eqNorm(`${p.gt} ${p.codigoExib} ${p.codigo} ${p.descricao} ${p.codigo9} ${p.id_individual}`).includes(f));
-  box.appendChild(eqEl("p", "secao-info", `${pecas.length} peça(s)`));
-  let gt = null;
+  const pecas = filtroSaldo(EL.pecas, "el-busca");
+  box.appendChild(eqEl("p", "secao-info", `${pecas.length} linha(s) · ${fmtQtd(pecas.filter(p => p.qtd > 0).reduce((t, p) => t + p.qtd, 0))}`));
+  let gt;
   pecas.forEach(p => {
-    if (p.gt !== gt) { gt = p.gt; box.appendChild(eqEl("h4", "eq-grupo", gt || "Sem GT (fora da MachineCards)")); }
-    const linha = eqEl("button", "env-card el-peca"); linha.type = "button";
-    linha.appendChild(eqEl("div", "eq-item-titulo", `${p.descricao || "sem descrição"} · ${p.codigoExib || p.codigo || "?"}`));
-    linha.appendChild(eqEl("div", "env-sub", `${p.codigo9} / ID ${p.id_individual} · desde ${fmtData(p.desde)}` +
-      (p.emTransito ? ` · em trânsito para ${p.emTransito}` : "")));
-    const hist = eqEl("div", "el-hist"); hist.hidden = true;
-    linha.addEventListener("click", async () => {
-      hist.hidden = !hist.hidden;
-      if (!hist.hidden && !hist.childNodes.length) {
-        hist.appendChild(eqEl("p", "secao-info", "Carregando…"));
-        renderHistoricoPeca(hist, await romPost("peca_historico", { codigo9: p.codigo9, id_individual: p.id_individual }));
-      }
-    });
-    box.append(linha, hist);
+    if (p.gt !== gt) { gt = p.gt; box.appendChild(eqEl("h4", "eq-grupo", gt || "Pool (sem GT)")); }
+    box.append(...linhaSaldoEl(p));
+  });
+}
+async function carregarSaldoGt() {
+  const gt = envEl("el-gt").value, box = envEl("el-gt-pecas");
+  EL.gtPecas = [];
+  if (!gt) { box.replaceChildren(); return; }
+  box.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
+  const j = await romPost("saldo_gt", { gt });
+  if (!j.ok) { box.replaceChildren(eqEl("p", "eq-aviso", "Erro: " + j.error)); return; }
+  EL.gtPecas = j.pecas;
+  renderSaldoGt();
+}
+function renderSaldoGt() {
+  const box = envEl("el-gt-pecas"); box.replaceChildren();
+  const pecas = filtroSaldo(EL.gtPecas, "el-gt-busca");
+  box.appendChild(eqEl("p", "secao-info", `${pecas.length} linha(s) · ${fmtQtd(pecas.filter(p => p.qtd > 0).reduce((t, p) => t + p.qtd, 0))}`));
+  let local;
+  pecas.forEach(p => {
+    if (p.local_nome !== local) { local = p.local_nome; box.appendChild(eqEl("h4", "eq-grupo", local)); }
+    box.append(...linhaSaldoEl(p));
   });
 }
 
@@ -3522,7 +3581,8 @@ async function recarregarRomaneio() {
   envEl("env-rom-titulo").textContent = `Romaneio ${r.numero} · ${r.cliente} – ${r.gt}`;
   envEl("env-rom-info").textContent = `${r.modelo} · ${r.veiculo || "veículo a definir"} · ${ROM_STATUS[r.status] || r.status}` +
     (r.status_por && !ROM_EM_CARGA.includes(r.status) ? ` por ${r.status_por}` : "") +
-    (r.status_motivo ? ` · ${r.status_motivo}` : "") + (r.nota_fiscal ? ` · NF ${r.nota_fiscal}` : "");
+    (r.status_motivo ? ` · ${r.status_motivo}` : "") + (r.nota_fiscal ? ` · NF ${r.nota_fiscal}` : "") +
+    (r.patio_nome ? ` · ${r.patio_nome}` : "");
   renderSituacaoRomaneio(r);
   setTimeout(() => renderHintConfirmar(), 0);
 
@@ -3572,9 +3632,13 @@ async function recarregarRomaneio() {
   const vs = envEl("env-veiculo"); vs.replaceChildren(); envOpcao(vs, "", "A definir");
   (ENV.opcoes?.frota || []).forEach(v => envOpcao(vs, v.nome));
   vs.value = r.veiculo || "";
+  const ps = envEl("env-patio"); ps.replaceChildren(); envOpcao(ps, "", "A definir");
+  (j.patios || []).forEach(x => envOpcao(ps, x.id, x.nome));
+  envEl("env-patio-bloco").hidden = r.envio_tipo === "transferencia";
+  envEl("env-patio-label").textContent = r.envio_tipo === "retorno" ? "Pátio onde a carreta descarrega" : "Pátio de onde a carreta sai";
   const dt = envEl("env-transps"); dt.replaceChildren(); (ENV.opcoes?.transportadoras || []).forEach(t => envOpcao(dt, t.nome));
   const dm = envEl("env-motoristas"); dm.replaceChildren(); (ENV.opcoes?.motoristas || []).forEach(m => envOpcao(dm, m.nome));
-  Object.entries(ENV_CAMPOS_ROM).forEach(([id, k]) => { envEl(id).value = r[k] || ""; envEl(id).disabled = fechado; });
+  Object.entries(ENV_CAMPOS_ROM).forEach(([id, k]) => { envEl(id).value = r[k] == null ? "" : String(r[k]); envEl(id).disabled = fechado; });
   vs.disabled = fechado;
   ["env-btn-dados", "env-btn-confirmar", "env-btn-ler", "env-btn-registrar"].forEach(id => envEl(id).disabled = fechado || !podeConferir);
 
@@ -3583,8 +3647,8 @@ async function recarregarRomaneio() {
   if (!j.leituras.length) lb.appendChild(eqEl("p", "secao-info", "Nenhuma peça conferida ainda."));
   j.leituras.forEach(l => {
     const linha = eqEl("div", "env-item-linha");
-    linha.appendChild(eqEl("span", "", `${l.quando} · ${l.codigo9} / ID ${l.id_individual}${l.manual ? " (digitado)" : ""}` +
-      `${l.fora_do_plano ? " (fora do plano)" : ""} · ${l.usuario}`));
+    linha.appendChild(eqEl("span", "", `${l.quando} · ${textoPeca(l.codigo9, l.id_individual, l.qtd)}${l.manual ? " (digitado)" : ""}` +
+      `${l.fora_do_plano ? " (fora do plano)" : ""}${l.fora_da_origem ? ` (constava em ${l.fora_da_origem})` : ""} · ${l.usuario}`));
     if (!fechado && podeConferir) {
       const b = eqEl("button", "env-mini", "desfazer"); b.type = "button";
       b.addEventListener("click", async () => {
@@ -3600,37 +3664,39 @@ async function recarregarRomaneio() {
   j.historico.forEach(h => hb.appendChild(eqEl("div", "env-sub", `${h.quando} · ${h.usuario} · ${h.acao}`)));
 }
 
-const ENV_CAMPOS_ROM = { "env-transp": "transportadora", "env-motorista": "motorista", "env-cpf": "cpf_motorista",
+const ENV_CAMPOS_ROM = { "env-patio": "patio_id", "env-transp": "transportadora", "env-motorista": "motorista", "env-cpf": "cpf_motorista",
   "env-placa-cavalo": "placa_cavalo", "env-placa-c1": "placa_carreta1", "env-placa-c2": "placa_carreta2",
   "env-nf": "nota_fiscal", "env-resp": "responsavel", "env-obs": "obs" };
 
-// Leitura (QR ou digitada). opcoes: { manual, mover, confirmo }
+// Leitura (QR ou digitada). Sem ID (vazio ou 0): conta pelo código 9, qtd unidades. opcoes: { manual, mover, confirmo, qtd }
+const textoPeca = (c9, id, qtd) => id && !/^0*$/.test(String(id)) ? `${c9} / ID ${id}` : `${c9} (sem ID) × ${qtd || 1}`;
 async function lerPecaEnvio(c9, id, opcoes) {
   const o = opcoes || {};
   const msg = envEl("env-leitura-msg"), acoes = envEl("env-leitura-acoes");
   envEl("env-leitura").hidden = false;
   acoes.replaceChildren();
   msg.className = "";
-  msg.textContent = `Conferindo ${c9} / ID ${id}…`;
-  const j = await romPost("ler_peca", { romaneio_id: ENV.romaneioId, codigo9: c9, id_individual: id,
+  msg.textContent = `Conferindo ${textoPeca(c9, id, o.qtd)}…`;
+  const j = await romPost("ler_peca", { romaneio_id: ENV.romaneioId, codigo9: c9, id_individual: id, qtd: o.qtd || 1,
                                         manual: !!o.manual, mover: !!o.mover, confirmo: o.confirmo || "" });
   const botao = (texto, fn) => { const b = eqEl("button", "", texto); b.type = "button"; b.addEventListener("click", fn); acoes.appendChild(b); };
   if (j.ok) {
     await recarregarRomaneio();   // lista atualizada antes do "OK" (quem lê a tela vê os dois juntos)
     msg.className = "env-msg-ok";
-    msg.textContent = `OK: ${j.descricao || j.codigo}` + (j.fora ? " (fora do plano)" : "") + (j.movidoDe ? " (movida de outro romaneio)" : "");
+    msg.textContent = `OK: ${j.qtd > 1 ? j.qtd + " × " : ""}${j.descricao || j.codigo}` + (j.fora ? " (fora do plano)" : "") +
+      (j.movidoDe ? " (movida de outro romaneio)" : "") + (j.aviso ? ` · ${j.aviso}` : "");
     if (ENV.leitorAtivo) setTimeout(() => { if (ENV.leitorAtivo && ENV.view === "romaneio") iniciarLeitor("env-qr"); }, 900);
     return;
   }
   msg.className = "env-msg-erro";
-  msg.textContent = (j.error || "Não conferida.") + (j.foraDaOrigem && j.desde ? ` desde ${fmtDataHora(j.desde)}` : "");
+  msg.textContent = j.error || "Não conferida.";
   if (j.pedeMover) botao("Mover para este romaneio", () => lerPecaEnvio(c9, id, { ...o, mover: true }));
   if (j.pedeConfirmo) {
     const inp = document.createElement("input"); inp.placeholder = "Digite CONFIRMO"; inp.className = "env-confirmo";
     acoes.appendChild(inp);
     botao("Incluir mesmo assim", () => lerPecaEnvio(c9, id, { ...o, confirmo: inp.value }));
   }
-  if (j.naoEncontrada) {
+  if (j.naoEncontrada && !j.semId) {
     botao("Registrar ajuste", () => { ENV.leitorAtivo = false; abrirAjuste(c9, id, []); AJ.voltar = "envio"; });
   }
   botao("Continuar lendo", () => { envEl("env-leitura").hidden = true; if (ENV.leitorAtivo) iniciarLeitor("env-qr"); });
@@ -3682,7 +3748,7 @@ function renderSituacaoRomaneio(r) {
     const nf = document.createElement("input"); nf.id = "env-nf-concluir"; nf.placeholder = "Número da nota fiscal"; nf.value = r.nota_fiscal || "";
     linha.appendChild(nf);
     botao("env-btn-concluir", "Concluir (nota emitida)", () => acao("concluir", { nota_fiscal: nf.value },
-      j => "Romaneio concluído." + (j.envioConcluido ? " Envio concluído." : "")));
+      j => "Romaneio concluído." + (j.envioConcluido ? " Envio concluído." : "") + (j.avisos?.length ? " Estoque: " + j.avisos.join("; ") : "")));
   }
   if (!["sinistrado", "excluido"].includes(r.status) && envPode("expedicao")) {
     const mot = document.createElement("input"); mot.id = "env-sinistro-motivo"; mot.placeholder = "O que aconteceu (sinistro)";
@@ -3723,6 +3789,7 @@ function pendenciasConfirmar(j) {
   if (!r.placa_cavalo) falta.push("placa do cavalo");
   if (!r.motorista) falta.push("motorista");
   if (!r.transportadora) falta.push("transportadora");
+  if (r.envio_tipo !== "transferencia" && r.patio_id == null) falta.push(r.envio_tipo === "retorno" ? "pátio de descarga" : "pátio de saída");
   if (!j.fotos.length) falta.push("ao menos uma foto");
   return falta;
 }
@@ -3737,7 +3804,7 @@ function renderHintConfirmar(extra) {
   const ul = document.createElement("ul");
   falta.forEach(f => ul.appendChild(eqEl("li", "", f)));
   box.appendChild(ul);
-  const naoSalvo = Object.entries(ENV_CAMPOS_ROM).some(([id, k]) => (envEl(id).value || "") !== (ENV.rom.romaneio[k] || ""));
+  const naoSalvo = Object.entries(ENV_CAMPOS_ROM).some(([id, k]) => (envEl(id).value || "") !== String(ENV.rom.romaneio[k] ?? ""));
   if (naoSalvo) box.appendChild(eqEl("p", "", "Há dados da carreta digitados e não salvos: toque em \"Salvar dados\" antes."));
 }
 
@@ -4083,9 +4150,14 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   envEl("env-modelo")?.addEventListener("change", envModeloMudou);
   envEl("env-tipo")?.addEventListener("change", envTipoMudou);
-  envEl("el-btn-atualizar")?.addEventListener("click", () => EL.local && !envEl("el-local").hidden ? abrirEstoqueLocal(EL.local) : carregarEstoqueLocais());
+  envEl("el-btn-atualizar")?.addEventListener("click", () => EL.aba === "gt" ? carregarSaldoGt()
+    : EL.local && !envEl("el-local").hidden ? abrirEstoqueLocal(EL.local) : carregarEstoqueLocais());
   envEl("el-voltar")?.addEventListener("click", carregarEstoqueLocais);
   envEl("el-busca")?.addEventListener("input", renderEstoqueLocal);
+  envEl("el-aba-local")?.addEventListener("click", () => elAba("local"));
+  envEl("el-aba-gt")?.addEventListener("click", () => elAba("gt"));
+  envEl("el-gt")?.addEventListener("change", carregarSaldoGt);
+  envEl("el-gt-busca")?.addEventListener("input", renderSaldoGt);
   envEl("env-origem")?.addEventListener("change", () => { ENV.previa = null; envEl("env-previa").hidden = true; });
   envEl("env-base")?.addEventListener("change", envBaseMudou);
   envEl("env-telesc")?.addEventListener("change", envBaseMudou);
@@ -4110,10 +4182,13 @@ window.addEventListener("DOMContentLoaded", () => {
   envEl("env-btn-parar")?.addEventListener("click", () => { ENV.leitorAtivo = false; pararLeitor(); });
   envEl("env-btn-registrar")?.addEventListener("click", () => {
     const c9 = envEl("env-c9").value.trim(), id = envEl("env-id").value.trim();
-    if (!c9 || !id) { envStatus("Digite código 9 e ID."); return; }
-    lerPecaEnvio(c9, id, { manual: true });
-    envEl("env-c9").value = ""; envEl("env-id").value = "";
+    const qtd = Math.floor(Number(envEl("env-qtd").value) || 1);
+    if (!c9) { envStatus("Digite o código 9 (e o ID, se a peça tiver)."); return; }
+    lerPecaEnvio(c9, id, { manual: true, qtd: id && id !== "0" ? 1 : qtd });
+    envEl("env-c9").value = ""; envEl("env-id").value = ""; envEl("env-qtd").value = "1";
   });
+  envEl("env-id")?.addEventListener("input", () => { const comId = !!envEl("env-id").value.trim().replace(/^0+$/, "");
+    envEl("env-qtd").disabled = comId; if (comId) envEl("env-qtd").value = "1"; });
   envEl("env-btn-dados")?.addEventListener("click", salvarDadosRomaneio);
   envEl("env-btn-confirmar")?.addEventListener("click", confirmarRomaneio);
   envEl("env-just")?.addEventListener("input", () => renderHintConfirmar());

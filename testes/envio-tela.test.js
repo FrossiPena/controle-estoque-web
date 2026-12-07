@@ -39,7 +39,7 @@ const servidor = http.createServer((req, res) => {
 
   // ---------- Estado da função simulada ----------
   const S = { papeis: ["admin"], usuario: "real", envios: [], roms: [], leituras: [], fotos: 0, chamadas: [], cad: [] };
-  const lidos = (rid, cod) => S.leituras.filter(l => l.romaneio_id === rid && l.codigo === cod).length;
+  const lidos = (rid, cod) => S.leituras.filter(l => l.romaneio_id === rid && l.codigo === cod).reduce((t, l) => t + (l.qtd || 1), 0);
   const MODOS = {
     me: () => ({ usuario: S.usuario, papeis: S.papeis }),
     opcoes: () => ({ modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
@@ -90,7 +90,9 @@ const servidor = http.createServer((req, res) => {
     },
     romaneio: (p) => {
       const r = S.roms.find(x => x.id === p.id), e = S.envios.find(x => x.id === r.envio_id);
-      return { romaneio: { ...r, cliente: e.cliente, gt: e.gt, modelo: e.modelo },
+      return { romaneio: { ...r, cliente: e.cliente, gt: e.gt, modelo: e.modelo, envio_tipo: e.tipo || "remessa",
+                           patio_nome: r.patio_id ? `Real · Pátio ${r.patio_id}` : null },
+        patios: [1, 2, 3, 4].map(n => ({ id: n, nome: `Real · Pátio ${n}`, numero: String(n) })),
         itens: r.itens.map(i => ({ ...i, lidos: lidos(r.id, i.codigo) })),
         leituras: S.leituras.filter(l => l.romaneio_id === r.id).map((l, k) => ({ id: k + 1, quando: "12/11 10:00", usuario: "real", ...l })),
         fotos: S.fotoFake ? [{ id: 1, url: "data:," }] : [], outros: S.roms.filter(x => x.envio_id === r.envio_id && x.id !== r.id && x.numero !== 0).map(x => ({ id: x.id, numero: x.numero, veiculo: x.veiculo, status: x.status })),
@@ -99,6 +101,13 @@ const servidor = http.createServer((req, res) => {
     },
     ler_peca: (p) => {
       const r = S.roms.find(x => x.id === p.romaneio_id);
+      if (!p.id_individual) {   // sem ID: código 9 + quantidade
+        if (p.codigo9 !== "555") return { ok: false, error: "código 9 sem Código C", naoEncontrada: true, semId: true };
+        if (!r.itens.some(i => i.codigo === "C555")) r.itens.push({ codigo: "C555", codigo_exibicao: "C555", descricao: "PINO SEM ID", qtd: 0, origem: "manual" });
+        r.itens.find(i => i.codigo === "C555").qtd += p.qtd;
+        S.leituras.push({ romaneio_id: r.id, codigo9: p.codigo9, id_individual: null, qtd: p.qtd, codigo: "C555", manual: p.manual });
+        return { codigo: "C555", descricao: "PINO SEM ID", qtd: p.qtd, aviso: "saldo só da GT-99: será realocada para GT-10" };
+      }
       if (S.leituras.some(l => l.codigo9 === p.codigo9 && l.id_individual === p.id_individual)) return { ok: false, error: "já conferida", duplicada: true };
       const cod = fisicas[`${p.codigo9}|${p.id_individual}`];
       if (!cod) return { ok: false, error: "peça não encontrada na MachineCards nem nos ajustes", naoEncontrada: true };
@@ -118,7 +127,7 @@ const servidor = http.createServer((req, res) => {
     editar_romaneio: (p) => { Object.assign(S.roms.find(x => x.id === p.id), p); return {}; },
     solicitar_nota: (p) => { const r = S.roms.find(x => x.id === p.id); if (r.status !== "conferido") return { ok: false, error: "não conferido" }; r.status = "aguardando_nota"; return {}; },
     concluir: (p) => { const r = S.roms.find(x => x.id === p.id); if (!p.nota_fiscal) return { ok: false, error: "informe o número da nota fiscal" };
-      r.status = "concluido"; r.nota_fiscal = p.nota_fiscal; return { envioConcluido: false }; },
+      r.status = "concluido"; r.nota_fiscal = p.nota_fiscal; return { envioConcluido: false, avisos: ["1 unidade(s) sem saldo na origem"] }; },
     excluir_envio: (p) => {
       if (p.escopo === "geral" && p.confirmo !== "EXCLUIR") return { ok: false, error: "digite EXCLUIR" };
       const alvo = S.roms.filter(r => r.envio_id === p.envio_id && r.status !== "excluido" && (p.escopo === "geral" || r.status === "planejado"));
@@ -131,6 +140,7 @@ const servidor = http.createServer((req, res) => {
       const faltas = r.itens.filter(i => lidos(r.id, i.codigo) < i.qtd).map(i => i.descricao);
       if (faltas.length && !p.justificativa) return { ok: false, error: "há peças não conferidas: justifique ou confira", faltas };
       if (!r.placa_cavalo) return { ok: false, error: "falta preencher: placa do cavalo" };
+      if (!r.patio_id) return { ok: false, error: "falta preencher: pátio de saída" };
       r.status = "conferido"; r.justificativa = p.justificativa;
       return { faltas };
     },
@@ -145,23 +155,30 @@ const servidor = http.createServer((req, res) => {
                { id: 8, tipo: "obra", pai_id: 7, nome: "Obra Sul", cidade: "Betim", uf: "MG", ativo: true }] }) : ({ colunas: ["codigo", "codigo_exibicao", "descricao", "peso_kg", "pendencias"], podeEditar: true, total: 1,
       linhas: [{ codigo: "C051023611111", codigo_exibicao: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", peso_kg: 3100, pendencias: "peso_kg diferente entre abas" }] }),
     cad_salvar: (p) => { S.cad.push(p); return {}; },
-    // Movimentação: peça 222/2 foi para a Mina Norte e voltou; 111/1 está na obra
-    peca_historico: (p) => p.id_individual === "0" ? { rastreavel: false, motivo: "peça sem ID individual: não dá para saber qual é" } : ({
-      rastreavel: true, codigo9: p.codigo9, id_individual: p.id_individual,
-      peca: { codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", gt: "GT-10" },
-      posicao: { tipo: "remessa", data: "2026-11-20T13:00:00Z", local_tipo: "obra", local_id: "obra:2", local_nome: "Mina Norte" },
-      emTransito: null,
+    // Livro: 222/2 foi na remessa para a Mina Norte (e foi estornada uma vez); 555 sem ID no pátio 3 e na obra
+    historico_codigo: (p) => (S.ultimoHist = p, { codigo9: p.codigo9, id_individual: p.id_individual && p.id_individual !== "0" ? p.id_individual : null,
+      peca: { codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2" },
+      onde: [{ local_id: 5, local_nome: "Mina Norte", local_tipo: "obra", gt: "GT-10", codigo9: p.codigo9, id_individual: "2", qtd: 1, desde: "2026-11-20T13:00:00Z" },
+             { local_id: 3, local_nome: "Real · Pátio 3", local_tipo: "patio", gt: null, codigo9: p.codigo9, id_individual: null, qtd: 4, desde: "2026-11-01T10:00:00Z" },
+             { local_id: 3, local_nome: "Real · Pátio 3", local_tipo: "patio", gt: "GT-10", codigo9: p.codigo9, id_individual: null, qtd: 2, desde: "2026-11-01T10:00:00Z" }],
+      emTransito: [{ envio_id: 2, numero: 1, status: "aguardando nota", destino: "Obra B", qtd: 3, id_individual: null }],
       historico: [
-        { tipo: "remessa", data: "2026-11-20T13:00:00Z", local_nome: "Mina Norte", usuario: "real",
-          detalhe: { envio_id: 1, numero: 1, nota_fiscal: "4567", origem: "Real Guindastes", destino: "Mina Norte" } },
-        { tipo: "inventario", data: "2026-11-01T10:00:00Z", local_nome: "Real Guindastes · Pátio 3", usuario: "real",
-          detalhe: { num_inv: "5", patio: "3", rua: "B", andar: "1" } }] }),
-    estoque_locais: () => ({ emTransito: 1, locais: [
-      { local_id: "patio:3", local_tipo: "patio", local_nome: "Real Guindastes · Pátio 3", pecas: 5 },
-      { local_id: "obra:2", local_tipo: "obra", local_nome: "Mina Norte", pecas: 2 }] }),
-    estoque_local: (p) => ({ local_id: p.local_id, local_nome: "Mina Norte", pecas: [
-      { codigo9: "222", id_individual: "2", gt: "GT-10", codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", desde: "2026-11-20T13:00:00Z" },
-      { codigo9: "111", id_individual: "1", gt: "GT-10", codigo: "C051023611111", codigoExib: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", desde: "2026-11-20T13:00:00Z", emTransito: "Obra B" }] }),
+        { id: 3, tipo: "remessa", data: "2026-11-20T13:00:00Z", de: "Real · Pátio 1", para: "Mina Norte", gt_de: "GT-10", gt_para: "GT-10",
+          qtd: 1, id_individual: "2", envio_id: 1, nota_fiscal: "4567", usuario: "real", estornada: false },
+        { id: 2, tipo: "estorno", data: "2026-11-19T13:00:00Z", de: "Mina Norte", para: "Real · Pátio 1", gt_de: "GT-10", gt_para: "GT-10",
+          qtd: 1, id_individual: "2", envio_id: 1, usuario: "admin", obs: "estorno: reaberto", estornada: false },
+        { id: 1, tipo: "remessa", data: "2026-11-18T13:00:00Z", de: "Real · Pátio 1", para: "Mina Norte", gt_de: "GT-10", gt_para: "GT-10",
+          qtd: 1, id_individual: "2", envio_id: 1, usuario: "real", estornada: true }] }),
+    saldo_locais: () => ({ emTransito: 3, semOrigem: 1, gts: ["GT-10", "GT-99"], locais: [
+      { local_id: 3, tipo: "patio", nome: "Real · Pátio 3", numero: "3", unidades: 6, codigos: 1, gts: 2, negativos: 0 },
+      { local_id: 5, tipo: "obra", nome: "Mina Norte", unidades: 2, codigos: 2, gts: 1, negativos: 1 }] }),
+    saldo_local: (p) => ({ local: { id: p.local_id, tipo: "obra", nome: "Mina Norte" }, pecas: [
+      { codigo9: "222", id_individual: "2", gt: "GT-10", qtd: 1, codigo: "C051001621111", codigoExib: "C051.001-621.111", descricao: "LANÇA 2", desde: "2026-11-20T13:00:00Z" },
+      { codigo9: "111", id_individual: null, gt: "GT-10", qtd: 1, codigo: "C051023611111", codigoExib: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", desde: "2026-11-20T13:00:00Z" },
+      { codigo9: "555", id_individual: null, gt: null, qtd: -2, codigo: "C555", codigoExib: "C555", descricao: "PINO SEM ID", desde: "2026-11-20T13:00:00Z" }] }),
+    saldo_gt: (p) => ({ gt: p.gt, pecas: [
+      { local_nome: "Mina Norte", local_tipo: "obra", codigo9: "222", id_individual: "2", gt: p.gt, qtd: 1, codigoExib: "C051.001-621.111", descricao: "LANÇA 2", desde: "2026-11-20" },
+      { local_nome: "Real · Pátio 3", local_tipo: "patio", codigo9: "555", id_individual: null, gt: p.gt, qtd: 2, codigoExib: "C555", descricao: "PINO SEM ID", desde: "2026-11-01" }] }),
     cad_excluir: (p) => { S.cad.push({ excluir: p }); return { acao: "desativado (já usado em envio/cadastro)" }; },
   };
 
@@ -356,6 +373,21 @@ const servidor = http.createServer((req, res) => {
     await page.click("#env-leitura-acoes >> text=Incluir mesmo assim");
     await page.waitForFunction(() => /OK: PEÇA EXTRA/.test(document.getElementById("env-leitura-msg").textContent));
     assert.match(await texto("#env-rom-itens"), /fora do plano/);
+    // Peça sem ID: código 9 + quantidade (o campo quantidade só vale sem ID)
+    await page.fill("#env-id", "7");
+    assert.ok(await page.isDisabled("#env-qtd"), "com ID a quantidade é 1");
+    await page.fill("#env-id", "");
+    assert.ok(await page.isEnabled("#env-qtd"));
+    await page.fill("#env-c9", "555"); await page.fill("#env-qtd", "2"); await page.click("#env-btn-registrar");
+    await page.waitForFunction(() => /OK: 2 × PINO SEM ID/.test(document.getElementById("env-leitura-msg").textContent));
+    assert.match(await texto("#env-leitura-msg"), /realocada para GT-10/);
+    const lsi = S.leituras[S.leituras.length - 1];
+    assert.deepStrictEqual([lsi.id_individual, lsi.qtd], [null, 2]);
+    assert.match(await texto("#env-leituras"), /555 \(sem ID\) × 2/);
+    assert.strictEqual(await page.inputValue("#env-qtd"), "1", "quantidade volta a 1");
+    await ler("556", "");
+    assert.match(await texto("#env-leitura-msg"), /sem Código C/);
+    assert.strictEqual(await page.locator("#env-leitura-acoes >> text=Registrar ajuste").count(), 0, "sem ID não vai para o ajuste");
     // Não encontrada → Registrar ajuste abre a tela de ajuste e volta para o envio
     await ler("999", "9");
     assert.match(await texto("#env-leitura-msg"), /não encontrada/);
@@ -364,22 +396,26 @@ const servidor = http.createServer((req, res) => {
     assert.match(await texto("#aj-peca"), /999 · ID 9/);
     await page.click("#aj-voltar");
     await page.waitForSelector("#screen-envio:not([hidden])");
-    console.log("ok - conferência: leitura ok, mover de outro romaneio, fora do envio com CONFIRMO, não encontrada → ajuste");
+    console.log("ok - conferência: leitura ok, mover de outro romaneio, fora do envio com CONFIRMO, sem ID por quantidade, não encontrada → ajuste");
 
     // D) Dados da carreta e confirmar
     await page.evaluate(() => { envView("romaneio"); recarregarRomaneio(); });
     await page.waitForSelector("#env-romaneio:not([hidden])");
-    assert.match(await page.locator("#env-confirmar-hint").innerText(), /Para confirmar, falta:[\s\S]*placa do cavalo[\s\S]*motorista/);
+    assert.match(await page.locator("#env-confirmar-hint").innerText(), /Para confirmar, falta:[\s\S]*placa do cavalo[\s\S]*motorista[\s\S]*pátio de saída/);
+    assert.match(await texto("#env-patio-label"), /Pátio de onde a carreta sai/);
     await page.click("#env-btn-confirmar");
     await page.waitForFunction(() => /não confirmado/.test(document.getElementById("env-status").textContent));
     assert.notStrictEqual(await page.getAttribute("#net-status", "data-estado"), "erro", "recusa não é erro de comunicação");
     await page.fill("#env-placa-cavalo", "abc1d23");
     await page.fill("#env-motorista", "Motorista Teste");
     await page.fill("#env-transp", "Cat Log");
+    await page.selectOption("#env-patio", "3");
     S.fotoFake = true;
     await page.click("#env-btn-dados");
     await page.waitForFunction(() => /salvos/.test(document.getElementById("env-status").textContent));
     assert.strictEqual(S.roms.find(r => r.id === rLanca2.id).placa_cavalo, "abc1d23", "placa enviada (a função grava em maiúsculas)");
+    assert.strictEqual(S.roms.find(r => r.id === rLanca2.id).patio_id, "3", "pátio enviado");
+    assert.match(await texto("#env-rom-info"), /Real · Pátio 3/);
     await page.fill("#env-just", "teste");
     assert.ok(await page.isHidden("#env-confirmar-hint"), "com justificativa e dados, nada falta");
     await page.click("#env-btn-confirmar");
@@ -395,6 +431,7 @@ const servidor = http.createServer((req, res) => {
     await page.fill("#env-nf-concluir", "35161");
     await page.click("#env-btn-concluir");
     await page.waitForFunction(() => /Situação: Concluído/.test(document.getElementById("env-situacao").textContent));
+    assert.match(await texto("#env-status"), /Estoque: 1 unidade\(s\) sem saldo/);
     assert.strictEqual(S.roms.find(r => r.id === rLanca2.id).nota_fiscal, "35161");
     // Excluir envio: só planejados, depois geral com EXCLUIR
     await page.click(".env-voltar[data-voltar='detalhe']");
@@ -570,26 +607,52 @@ const servidor = http.createServer((req, res) => {
     console.log("ok - Envio de retorno: origem, lista da obra, sem configurador, destino Real");
 
     await page.evaluate(() => { showScreen("consulta"); mostrarResultadoConsulta(); carregarHistoricoPeca("222", "2"); });
-    await page.waitForFunction(() => /Mina Norte/.test(document.getElementById("mov-corpo").textContent));
+    await page.waitForFunction(() => /Esta peça \(ID 2\): Mina Norte/.test(document.getElementById("mov-corpo").textContent));
     const hist = await texto("#mov-corpo");
-    assert.match(hist, /Remessa: Real Guindastes → Mina Norte · envio #1 · romaneio 1 · NF 4567/);
-    assert.match(hist, /Inventário nº 5 · Pátio 3 · rua B · andar 1/);
+    assert.match(hist, /GT-10 · desde/);
+    assert.match(hist, /Código \(todas as unidades\): Mina Norte: 1 \(GT-10 1\) · Real · Pátio 3: 6 \(pool 4 · GT-10 2\)/);
+    assert.match(hist, /Em trânsito: 3 un no envio #2 \(romaneio 1, aguardando nota\) → Obra B/);
+    assert.match(hist, /Remessa: Real · Pátio 1 → Mina Norte · 1 un \(ID 2\) · GT-10 · NF 4567 · envio #1 · real/);
+    assert.match(hist, /Estorno: Mina Norte → Real · Pátio 1 .* — estorno: reaberto/);
+    assert.strictEqual(await page.locator("#mov-corpo .mov-estornada").count(), 1, "linha estornada riscada");
     await page.evaluate(() => carregarHistoricoPeca("222", "0"));
-    await page.waitForFunction(() => /sem ID individual/.test(document.getElementById("mov-corpo").textContent));
+    await page.waitForFunction(() => /^LANÇA 2/.test(document.getElementById("mov-corpo").textContent) &&
+      !/Esta peça/.test(document.getElementById("mov-corpo").textContent));
+    assert.strictEqual(S.ultimoHist.id_individual, "0", "ID 0 vai como está (a função trata como sem ID)");
+
     await page.evaluate(() => showScreen("estoquelocal"));
     await page.waitForFunction(() => document.querySelectorAll("#el-locais .env-card").length === 2);
-    assert.match(await texto("#el-status"), /1 peça\(s\) em trânsito/);
+    assert.match(await texto("#el-status"), /3 unidade\(s\) em trânsito/);
+    assert.match(await texto("#el-status"), /1 unidade\(s\) saíram sem saldo na origem/);
+    assert.match(await texto("#el-locais"), /Real · Pátio 3\s*6 un · 1 código\(s\) · 2 GT\/pool/);
+    assert.match(await texto("#el-locais"), /1 saldo\(s\) negativo\(s\): confira/);
     await page.click("#el-locais .env-card >> text=Mina Norte");
-    await page.waitForFunction(() => document.querySelectorAll("#el-pecas .el-peca").length === 2);
-    assert.match(await texto("#el-pecas"), /em trânsito para Obra B/);
+    await page.waitForFunction(() => document.querySelectorAll("#el-pecas .el-peca").length === 3);
+    const loc = await texto("#el-pecas");
+    assert.match(loc, /GT-10[\s\S]*Pool \(sem GT\)/, "agrupado por GT, pool no fim");
+    assert.match(loc, /1 × LANÇA 2 · C051.001-621.111\s*222 \/ ID 2/);
+    assert.match(loc, /-2 × PINO SEM ID[\s\S]*saldo negativo: confira/);
     await page.fill("#el-busca", "pé");
     assert.strictEqual(await page.locator("#el-pecas .el-peca").count(), 1, "filtro");
+    await page.fill("#el-busca", "pool");
+    assert.strictEqual(await page.locator("#el-pecas .el-peca").count(), 1, "filtro pelo pool");
     await page.fill("#el-busca", "");
     await page.click("#el-pecas .el-peca >> nth=0");
     await page.waitForFunction(() => /NF 4567/.test(document.querySelector("#el-pecas .el-hist").textContent));
     await page.click("#el-voltar");
     await page.waitForSelector("#el-locais:not([hidden])");
-    console.log("ok - Localização e histórico no Consultar ítem; Estoque por local com peças e histórico");
+    // Por GT
+    await page.click("#el-aba-gt");
+    assert.ok(await page.isHidden("#el-por-local"));
+    assert.deepStrictEqual(await page.locator("#el-gt option").allInnerTexts(), ["Escolha a GT", "GT-10", "GT-99"]);
+    await page.selectOption("#el-gt", "GT-10");
+    await page.waitForFunction(() => document.querySelectorAll("#el-gt-pecas .el-peca").length === 2);
+    assert.match(await texto("#el-gt-pecas"), /Mina Norte[\s\S]*LANÇA 2[\s\S]*Real · Pátio 3[\s\S]*2 × PINO SEM ID/);
+    await page.fill("#el-gt-busca", "pátio");
+    assert.strictEqual(await page.locator("#el-gt-pecas .el-peca").count(), 1);
+    await page.click("#el-aba-local");
+    assert.ok(await page.isVisible("#el-por-local"));
+    console.log("ok - Histórico do livro no Consultar ítem; Estoque por local (GT/pool, negativo) e Por GT");
 
     // F) Usuário sem papel e usuário consulta
     S.papeis = [];

@@ -1,13 +1,13 @@
-<!-- index.html - v6.8.1 (Estoque por local + movimentação + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.9.0 (Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.8.1" />
+  <meta name="app-version" content="v6.9.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.8.1" />
+  <link rel="stylesheet" href="style.css?v=6.9.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -485,21 +485,33 @@
       <div id="eq-lista" class="eq-lista"></div>
     </section>
 
-    <!-- Estoque por local (Supabase): posição das peças pela movimentação -->
+    <!-- Estoque por local (Supabase): saldo do livro de movimentos por local, GT e código -->
     <section class="frame" id="screen-estoquelocal" hidden>
       <h2>Estoque por local</h2>
       <p class="secao-info">
-        Posição de cada peça com ID: o inventário mais recente (pátio) ou o último romaneio concluído (obra / Real).
-        Peças com ID 0 não entram (não dá para saber qual é).
+        Saldo pelo livro de movimentos: carga inicial, romaneios concluídos (remessa, retorno, transferência), sinistros e
+        ajustes. Peça com ID aparece pela unidade; sem ID, pela quantidade do código. GT vazia = pool (sem vínculo).
       </p>
+      <div class="db-abas el-abas" role="tablist">
+        <button type="button" id="el-aba-local" class="db-aba ativa" role="tab">Por local</button>
+        <button type="button" id="el-aba-gt" class="db-aba" role="tab">Por GT</button>
+      </div>
       <div class="env-acoes"><button type="button" id="el-btn-atualizar">Atualizar</button></div>
       <p id="el-status" class="secao-info"></p>
-      <div id="el-locais"></div>
-      <div id="el-local" hidden>
-        <button type="button" class="env-voltar" id="el-voltar">← Locais</button>
-        <h3 id="el-local-titulo"></h3>
-        <input type="text" id="el-busca" placeholder="Filtrar por GT, código ou descrição" />
-        <div id="el-pecas"></div>
+      <div id="el-por-local">
+        <div id="el-locais"></div>
+        <div id="el-local" hidden>
+          <button type="button" class="env-voltar" id="el-voltar">← Locais</button>
+          <h3 id="el-local-titulo"></h3>
+          <input type="text" id="el-busca" placeholder="Filtrar por GT, código ou descrição" />
+          <div id="el-pecas"></div>
+        </div>
+      </div>
+      <div id="el-por-gt" hidden>
+        <label class="campo-label" for="el-gt">GT</label>
+        <select id="el-gt"></select>
+        <input type="text" id="el-gt-busca" placeholder="Filtrar por local, código ou descrição" />
+        <div id="el-gt-pecas"></div>
       </div>
     </section>
 
@@ -705,9 +717,11 @@
         <div id="env-qr" class="qr-reader"></div>
         <div class="env-manual">
           <input type="text" id="env-c9" inputmode="numeric" placeholder="Código 9" />
-          <input type="text" id="env-id" inputmode="numeric" placeholder="ID" />
+          <input type="text" id="env-id" inputmode="numeric" placeholder="ID (vazio = sem ID)" />
+          <input type="number" id="env-qtd" min="1" value="1" title="Quantidade (peça sem ID)" />
           <button type="button" id="env-btn-registrar">Registrar</button>
         </div>
+        <p class="secao-info">Peça sem ID: deixe o ID vazio e informe a quantidade (ou leia o QR uma vez por peça).</p>
         <div id="env-leitura" class="env-leitura" hidden>
           <p id="env-leitura-msg"></p>
           <div id="env-leitura-acoes" class="env-acoes"></div>
@@ -722,6 +736,10 @@
         <div id="env-fotos" class="env-fotos"></div>
 
         <h3>Dados da carreta</h3>
+        <div id="env-patio-bloco">
+          <label class="campo-label" for="env-patio" id="env-patio-label">Pátio</label>
+          <select id="env-patio"></select>
+        </div>
         <label class="campo-label" for="env-veiculo">Veículo</label>
         <select id="env-veiculo"></select>
         <label class="campo-label" for="env-transp">Transportadora</label>
@@ -751,7 +769,7 @@
 
         <div id="env-confirmar-sec">
         <h3>Confirmar romaneio (conferido)</h3>
-        <p class="secao-info">Exige peças conferidas (ou justificativa), placa do cavalo, motorista, transportadora e ao menos uma foto.</p>
+        <p class="secao-info">Exige peças conferidas (ou justificativa), pátio, placa do cavalo, motorista, transportadora e ao menos uma foto.</p>
         <label class="campo-label" for="env-just">Justificativa (se faltar ou sobrar peça)</label>
         <textarea id="env-just" rows="2"></textarea>
         <div class="env-acoes"><button type="button" id="env-btn-confirmar">Confirmar romaneio</button></div>
@@ -830,7 +848,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.8.1"></script>
+  <script src="app.js?v=6.9.0"></script>
 </body>
 </html>
 

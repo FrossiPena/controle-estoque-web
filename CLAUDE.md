@@ -98,16 +98,24 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)
   e `composicao_listar`/`composicao_salvar` (papel cadastro; log em `cadastro_log` tabela "composicao").
   Lê a `movimentacoes` do Supabase: sem a carga inicial da Movimentacoes o dashboard fica perto de 0%.
-- Movimentação de peças (migration `20261208120000_movimentacao.sql`, função `romaneio` v1.8): sem saldo gravado; a
-  posição de cada peça física (código 9 + ID; ID "0" e viga "V." ficam fora) é o evento mais recente da view
-  `estoque.pecas_eventos`: inventário (`movimentacoes`, local "patio:N") ou romaneio concluído (destino do envio:
-  "obra:<cliente_id>"; retorno = "real", pátio a definir no próximo inventário); sinistrado = "sinistro"; conferido/
-  aguardando nota = em trânsito (não muda a posição). Reabrir/excluir romaneio desfaz sozinho; inventário mais novo
-  sobrescreve (retorno esquecido). Regra em `supabase/functions/_shared/movimentacao.mjs` (`posicaoAtual`, `origemConfere`…).
+- Movimentação v2 (migration `20261209120000_estoque_livro.sql`, função `romaneio` v2.0; a view `pecas_eventos` da v6.8.0
+  saiu): livro de movimentos `estoque.livro` (só se acrescentam linhas; correção = `estorno` com `estorno_de`) por código 9,
+  qtd, ID opcional (null = sem ID) e vínculo de GT (`gt_de`/`gt_para`; null = pool). Saldo = view `estoque.saldo` por
+  local/GT/código/ID. `estoque.locais`: pátios 1–4 (`numero` = "loc" do inventário), obras (criadas ao concluir, uma por
+  cliente/obra), sinistro, baixa e "desconhecido" (contrapartida do que saiu sem saldo: antes da carga inicial nenhum
+  pátio fica negativo). Regras puras em `supabase/functions/_shared/livro.mjs`: consumo na origem = a própria peça com ID
+  → mesma GT → pool → outra GT (realocação, avisada) → desconhecido; peça com ID lida longe de onde consta sai de lá.
+  Romaneio tem `patio_id` (saída na remessa, descarga no retorno; obrigatório para confirmar, exceto transferência).
+  Concluir/sinistrar lançam (`lancarRomaneio`, trava `pg_advisory_xact_lock`); reabrir/excluir/sinistrar concluído
+  estornam (`estornarRomaneio`). Leitura com CONFIRMO por saldo vira `estoque.divergencias` (tela na fase 3).
+  `romaneio_leituras`: `id_individual` null + `qtd` (peça sem ID; trava de duplicidade só com ID), `fora_da_origem`.
+  Código 9 → Código C: MachineCards (linha da GT do envio, senão a mais comum) → AJUSTE → `estoque.codigos` (carga da
+  planilha, fase 2). Inventário não mexe no saldo (fase 3: divergências para aprovar). Fases 2–4 no plano/`migracao/README.md`.
   Envio: `tipo` remessa (Real → obra, configurador) / retorno (obra → Real) / transferência (obra → obra), com
   `origem_cliente_id`/`origem`; retorno e transferência montam a lista com as peças que constam na obra de origem.
-  `ler_peca`: peça fora da origem pede CONFIRMO; lida em outro envio em andamento é recusada. Modos `peca_historico`,
-  `estoque_locais`, `estoque_local` (qualquer usuário logado).
+  `ler_peca`: sem ID = código 9 + `qtd`; além do saldo da origem pede CONFIRMO só se a origem já foi contada para o
+  código (`saldo_inicial`/`ajuste_inventario` lá; antes da carga, aceita); peça com ID em outro envio em andamento é
+  recusada. Modos `saldo_locais`, `saldo_local`, `saldo_gt`, `historico_codigo` (qualquer usuário logado).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Frontend
@@ -147,9 +155,11 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   (`dashboard_maquina`) → `renderMeiaPizza` (SVG) e `renderDetalhesDb` ("+ detalhes": subdivisões, faltantes, fora do
   cálculo); estado `DB`. Abas Por localização / Por tipo de torre / Quantitativo de peças desabilitadas ("em breve").
   Usuário `consulta` não vê (não chama o Supabase).
-- **estoquelocal** (Estoque por local, só Supabase): `carregarEstoqueLocais` (`estoque_locais`) → `abrirEstoqueLocal`
-  (`estoque_local`) → `renderEstoqueLocal` (filtro; tocar na peça mostra o histórico); estado `EL`. No Consultar ítem, bloco
-  "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `renderHistoricoPeca`), escondido para `consulta`.
+- **estoquelocal** (Estoque por local, só Supabase): abas `elAba` Por local (`carregarEstoqueLocais` = `saldo_locais` →
+  `abrirEstoqueLocal` = `saldo_local` → `renderEstoqueLocal`, por GT/pool) e Por GT (`carregarSaldoGt` = `saldo_gt` →
+  `renderSaldoGt`); tocar na linha mostra o histórico (`linhaSaldoEl`); estado `EL`. No Consultar ítem, bloco
+  "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `historico_codigo` → `renderHistoricoCodigo`), escondido
+  para `consulta`. Conferência: `env-qtd` (sem ID), `textoPeca`; pátio do romaneio `env-patio` (em `ENV_CAMPOS_ROM`).
   Novo envio: `env-tipo` (`envTipoMudou`, `envPreencherOrigem`, `envRota` = "Retorno: Obra → Real").
 - **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`, credenciais em `localStorage.ce_auth`.
 Estado da tela Equipamento em `EQ` (caches `lancasPorGrua`, `mcPorGt`…); helpers `eqGetJson`, `eqChaveC`, `eqNorm`, `eqEl`.
@@ -167,5 +177,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tela.test.js` e `movimentacao.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tela.test.js` e `livro.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

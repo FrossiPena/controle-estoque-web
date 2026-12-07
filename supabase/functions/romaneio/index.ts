@@ -1,3 +1,8 @@
+// romaneio v2.0 - Movimentação v2: livro de movimentos por quantidade com vínculo à GT (estoque.livro, view estoque.saldo;
+//                  regras em _shared/livro.mjs). Leitura sem ID (código 9 + qtd); saldo conferido na origem (fora dela pede
+//                  CONFIRMO e vira divergência); pátio do romaneio obrigatório para confirmar remessa/retorno; concluir e
+//                  sinistrar lançam no livro; reabrir/excluir estornam. Modos saldo_locais, saldo_local, saldo_gt e
+//                  historico_codigo (qualquer usuário logado) no lugar de estoque_locais/estoque_local/peca_historico.
 // romaneio v1.8 - movimentação de peças: envio remessa/retorno/transferência (origem_cliente_id), retorno/transferência
 //                  montados com as peças que constam na obra de origem; ler_peca confere a posição da peça (fora da
 //                  origem pede CONFIRMO; lida em outro envio aberto é recusada); peca_historico, estoque_locais e
@@ -20,10 +25,10 @@ import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
 import { calcularDashboard, lancaMaxima, chaveInv } from "../_shared/dashboard.mjs";
-import { posicaoAtual, historico, pecasNoLocal, resumoLocais, origemConfere, itensDasPecas, pecaRastreavel, chavePeca,
-         localObra } from "../_shared/movimentacao.mjs";
+import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
+         linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v1.8";
+const VERSION = "romaneio-v2.0";
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -125,48 +130,133 @@ function tipoEnvio(p: Record<string, unknown>) {
   return t;
 }
 
-// ---------- Movimentação (posição pela view estoque.pecas_eventos; regra em _shared/movimentacao.mjs) ----------
-const COLS_EVENTO = "fonte, seq, codigo9, id_individual, data, tipo, conta, local_tipo, local_id, local_nome, codigo, detalhe, usuario";
-async function eventosDaPeca(tx: Tx, c9: string, id: string) {
-  return await tx`select ${tx.unsafe(COLS_EVENTO)} from estoque.pecas_eventos where codigo9 = ${c9} and id_individual = ${id}`;
+// ---------- Livro de movimentos (estoque.livro / view estoque.saldo; regras em _shared/livro.mjs) ----------
+type Local = { id: number; tipo: string; nome: string; numero: string | null; cliente_id: number | null };
+async function locaisTodos(tx: Tx): Promise<Local[]> {
+  return (await tx`select id, tipo, nome, numero, cliente_id from estoque.locais order by id`)
+    .map(l => ({ ...l, id: Number(l.id), cliente_id: l.cliente_id == null ? null : Number(l.cliente_id) })) as Local[];
 }
-// Todos os eventos (para locais/peças de um local): poucas colunas, sem detalhe
-async function todosEventos(tx: Tx) {
-  return await tx`select fonte, seq, codigo9, id_individual, data, tipo, conta, local_tipo, local_id, local_nome
-                  from estoque.pecas_eventos`;
+const nomeDe = (locais: Local[]) => (id: unknown) => locais.find(l => l.id === Number(id))?.nome || `local ${id}`;
+async function localUnico(tx: Tx, tipo: string) {
+  const [l] = await tx`select id from estoque.locais where tipo = ${tipo}`;
+  return Number(l.id);
 }
-// Várias peças físicas → Código C, GT e descrição (mesma regra do identificarPeca: AJUSTE mais recente vale mais)
-async function identificarVarias(tx: Tx, pares: Array<{ codigo9: string; id_individual: string }>) {
-  const out = new Map<string, { codigo: string; gt: string; descricao: string; codigoExib: string }>();
-  const c9s = [...new Set(pares.map(p => normCod(p.codigo9)))];
-  if (!c9s.length) return out;
-  const quer = new Set(pares.map(p => chavePeca(p.codigo9, p.id_individual)));
-  const mcs = await tx`select codigo9_norm, id_norm, chave_c, codigo_c, gt, descricao from estoque.machinecards where codigo9_norm = any(${c9s})`;
-  for (const mc of mcs) {
-    const k = chavePeca(mc.codigo9_norm, mc.id_norm);
-    if (quer.has(k) && !out.has(k)) out.set(k, { codigo: chaveCodigo(mc.chave_c || mc.codigo_c), gt: txt(mc.gt), descricao: txt(mc.descricao), codigoExib: "" });
+async function patios(tx: Tx) {
+  return (await tx`select id, nome, numero from estoque.locais where tipo = 'patio' and ativo order by numero`)
+    .map(l => ({ id: Number(l.id), nome: l.nome, numero: l.numero }));
+}
+// Local de uma obra (cliente/obra do cadastro; sem cadastro, pelo nome). criar=false: null se ainda não existe.
+async function localDaObra(tx: Tx, clienteId: number | null, nome: string, criar: boolean) {
+  const [l] = clienteId ? await tx`select id from estoque.locais where tipo = 'obra' and cliente_id = ${clienteId}`
+                        : await tx`select id from estoque.locais where tipo = 'obra' and cliente_id is null and lower(nome) = lower(${nome})`;
+  if (l) return Number(l.id);
+  if (!criar) return null;
+  let n = nome;
+  if (clienteId) {
+    const [cli] = await tx`select c.nome, p.nome as pai from estoque.clientes c left join estoque.clientes p on p.id = c.pai_id
+                           where c.id = ${clienteId}`;
+    if (cli) n = cli.pai ? `${cli.pai} · ${cli.nome}` : cli.nome;
   }
-  const ajs = await tx`select gt, posicao, codigo_c_novo, descricao, c9_novo, id_novo from estoque.ajustes
+  if (!txt(n)) throw new Recusa("envio sem cliente/obra de destino");
+  const [x] = await tx`insert into estoque.locais ${tx({ tipo: "obra", nome: txt(n), cliente_id: clienteId })} returning id`;
+  return Number(x.id);
+}
+// Origem aceita na conferência e no lançamento: remessa = pátios (o do romaneio primeiro); retorno/transferência = a obra
+async function locaisDeOrigem(tx: Tx, r: Record<string, unknown>) {
+  if (r.envio_tipo === "remessa" || !r.envio_tipo) {
+    const ps = (await patios(tx)).map(x => x.id);
+    const pr = r.patio_id == null ? null : Number(r.patio_id);
+    return pr ? [pr, ...ps.filter(x => x !== pr)] : ps;
+  }
+  const o = await localDaObra(tx, r.origem_cliente_id == null ? null : Number(r.origem_cliente_id), txt(r.origem), false);
+  return o ? [o] : [];
+}
+// Código 9 → Código C: MachineCards (a linha da GT do envio, senão a mais comum) → AJUSTE mais recente → estoque.codigos
+async function identificarCodigos(tx: Tx, codigos9: string[], gt = "") {
+  const out = new Map<string, { codigo: string; codigoExib: string; descricao: string; gt: string }>();
+  const c9s = [...new Set(codigos9.map(normCod).filter(Boolean))];
+  if (!c9s.length) return out;
+  const mcs = await tx`select codigo9_norm, coalesce(nullif(chave_c, ''), codigo_c) as c, gt, descricao, count(*) over
+                         (partition by codigo9_norm, coalesce(nullif(chave_c, ''), codigo_c)) as n
+                       from estoque.machinecards where codigo9_norm = any(${c9s}) and coalesce(codigo_c, chave_c, '') <> ''`;
+  const melhor = new Map<string, Record<string, unknown>>();
+  for (const mc of mcs) {
+    const a = melhor.get(mc.codigo9_norm) as Record<string, unknown> | undefined;
+    const pontos = (x: Record<string, unknown>) => (gt && normNome(x.gt) === normNome(gt) ? 1e6 : 0) + Number(x.n);
+    if (!a || pontos(mc) > pontos(a)) melhor.set(mc.codigo9_norm, mc);
+  }
+  for (const [c9, mc] of melhor) out.set(c9, { codigo: chaveCodigo(mc.c), gt: txt(mc.gt), descricao: txt(mc.descricao), codigoExib: "" });
+  const ajs = await tx`select estoque.norm_cod(c9_novo) as c9, gt, posicao, codigo_c_novo, descricao from estoque.ajustes
                        where estoque.norm_cod(c9_novo) = any(${c9s}) order by id`;
-  for (const aj of ajs) {
-    const k = chavePeca(aj.c9_novo, aj.id_novo);
-    if (quer.has(k)) out.set(k, { codigo: chaveCodigo(aj.codigo_c_novo || aj.posicao), gt: txt(aj.gt), descricao: txt(aj.descricao), codigoExib: "" });
+  for (const aj of ajs) out.set(aj.c9, { codigo: chaveCodigo(aj.codigo_c_novo || aj.posicao), gt: txt(aj.gt), descricao: txt(aj.descricao), codigoExib: "" });
+  const faltam = c9s.filter(x => !out.has(x));
+  if (faltam.length) {
+    for (const k of await tx`select codigo9, codigo_c, descricao from estoque.codigos where codigo9 = any(${faltam})`) {
+      if (txt(k.codigo_c)) out.set(k.codigo9, { codigo: chaveCodigo(k.codigo_c), gt: "", descricao: txt(k.descricao), codigoExib: "" });
+    }
   }
   const pcs = await pecasPorCodigo(tx, [...new Set([...out.values()].map(v => v.codigo).filter(Boolean))]);
   for (const v of out.values()) {
     const pc = pcs[v.codigo];
     v.codigoExib = pc?.codigo_exibicao || v.codigo;
-    if (!v.descricao && pc?.descricao) v.descricao = pc.descricao;
+    if (pc?.descricao) v.descricao = pc.descricao;
   }
   return out;
 }
-// Peças que constam na obra (posição atual), identificadas; com gt, só as daquele GT
-async function pecasDaObra(tx: Tx, obraId: number, gt: string | null) {
-  const pos = pecasNoLocal(await todosEventos(tx), localObra(obraId));
-  const ident = await identificarVarias(tx, pos);
-  return pos.map(p => ({ codigo9: p.codigo9, id_individual: p.id_individual, desde: p.posicao?.data,
-                         ...(ident.get(chavePeca(p.codigo9, p.id_individual)) || { codigo: "", gt: "", descricao: "", codigoExib: "" }) }))
-            .filter(p => !gt || normNome(p.gt) === normNome(gt));
+const linhaSaldo = (s: Record<string, unknown>) => ({ local_id: Number(s.local_id), gt: s.gt ?? null, codigo9: s.codigo9,
+  id_individual: s.id_individual ?? null, qtd: Number(s.qtd), desde: s.desde });
+async function saldosDosCodigos(tx: Tx, c9s: string[]) {
+  return c9s.length ? (await tx`select * from estoque.saldo where codigo9 = any(${c9s})`).map(linhaSaldo) : [];
+}
+// Uma escrita no livro por vez (dois romaneios concluídos juntos não consomem a mesma unidade)
+async function travarLivro(tx: Tx) { await tx`select pg_advisory_xact_lock(hashtext('estoque.livro'))`; }
+
+// Romaneio → livro. destino "envio" (concluir: obra do envio ou pátio do retorno) ou "sinistro".
+async function lancarRomaneio(tx: Tx, c: Ctx, r: Record<string, unknown>, destino: "envio" | "sinistro") {
+  await travarLivro(tx);
+  const [e] = await tx`select * from estoque.envios where id = ${r.envio_id as number}`;
+  const leituras = (await tx`select codigo9, id_individual, qtd, codigo, fora_da_origem from estoque.romaneio_leituras
+                             where romaneio_id = ${r.id as number} order by id`).map(l => ({ ...l, qtd: Number(l.qtd) }));
+  if (!leituras.length) return { linhas: 0, avisos: [] as string[] };
+  const locais = await locaisTodos(tx);
+  const tipoEnv = txt(e.tipo) || "remessa";
+  let localPara: number;
+  if (destino === "sinistro") localPara = await localUnico(tx, "sinistro");
+  else if (tipoEnv === "retorno") {
+    if (r.patio_id == null) throw new Recusa("informe o pátio onde a carreta descarrega", { pedePatio: true });
+    localPara = Number(r.patio_id);
+  } else localPara = (await localDaObra(tx, e.cliente_id == null ? null : Number(e.cliente_id), txt(e.obra) || txt(e.cliente), true))!;
+  let locaisOrigem = await locaisDeOrigem(tx, { ...r, envio_tipo: tipoEnv, origem_cliente_id: e.origem_cliente_id, origem: e.origem });
+  if (!locaisOrigem.length && tipoEnv !== "remessa") {
+    locaisOrigem = [(await localDaObra(tx, e.origem_cliente_id == null ? null : Number(e.origem_cliente_id), txt(e.origem), true))!];
+  }
+  const saldos = await saldosDosCodigos(tx, [...new Set(leituras.map(l => l.codigo9))]);
+  const { linhas, avisos } = lancamentosRomaneio({
+    leituras, saldos, locaisOrigem, localPara, gtPara: txt(e.gt) || null, localDesconhecido: await localUnico(tx, "desconhecido"),
+    base: { tipo: destino === "sinistro" ? "sinistro" : tipoEnv, envio_id: e.id, romaneio_id: r.id,
+            nota_fiscal: txt(r.nota_fiscal) || null, usuario: c.usuario, data: new Date() },
+    nomeLocal: nomeDe(locais),
+  });
+  for (const l of linhas) await tx`insert into estoque.livro ${tx(l as Record<string, unknown>)}`;
+  // Leitura com CONFIRMO (o saldo dizia outro lugar): divergência para alguém conferir
+  for (const l of leituras.filter(x => txt(x.fora_da_origem))) {
+    await tx`insert into estoque.divergencias ${tx({ origem: "conferencia", tipo: "fora_da_origem", envio_id: e.id,
+      romaneio_id: r.id, local_id: locaisOrigem[0] ?? null, gt: txt(e.gt) || null, codigo9: l.codigo9,
+      id_individual: l.id_individual ?? null, esperado: null, contado: l.qtd, usuario: c.usuario,
+      detalhe: tx.json({ constava: l.fora_da_origem, destino: nomeDe(locais)(localPara) }) })}`;
+  }
+  await log(tx, c, destino === "sinistro" ? "livro: sinistro" : "livro: lançado", e.id, r.id as number,
+    { linhas: linhas.length, unidades: linhas.reduce((t, l) => t + Number(l.qtd), 0), para: nomeDe(locais)(localPara), avisos });
+  return { linhas: linhas.length, avisos };
+}
+// Estorna o que o romaneio lançou e ainda vale (reabrir, excluir, sinistrar depois de concluído)
+async function estornarRomaneio(tx: Tx, c: Ctx, r: Record<string, unknown>, motivo: string) {
+  await travarLivro(tx);
+  const linhas = await tx`select * from estoque.livro where romaneio_id = ${r.id as number} order by id`;
+  const novas = estornos(linhas, { usuario: c.usuario, data: new Date(), obs: `estorno: ${motivo}` });
+  for (const l of novas) await tx`insert into estoque.livro ${tx(l as Record<string, unknown>)}`;
+  if (novas.length) await log(tx, c, "livro: estornado", r.envio_id as number, r.id as number, { linhas: novas.length, motivo });
+  return novas.length;
 }
 
 // Peça física → Código C: AJUSTE (peça nova) vale mais que a MachineCards
@@ -191,7 +281,7 @@ async function posicaoDoCodigo(tx: Tx, modelo: string, codigo: string) {
 }
 
 async function lidosPorCodigo(tx: Tx, romaneioId: number) {
-  const rows = await tx`select codigo, count(*)::int n from estoque.romaneio_leituras where romaneio_id = ${romaneioId} group by codigo`;
+  const rows = await tx`select codigo, sum(qtd)::int n from estoque.romaneio_leituras where romaneio_id = ${romaneioId} group by codigo`;
   return Object.fromEntries(rows.map(r => [r.codigo, r.n]));
 }
 
@@ -300,6 +390,7 @@ const MODOS: Record<string, Modo> = {
       motoristas: await tx`select id, nome, cpf, celular, transportadora_id, placa_cavalo, placa_carreta1, placa_carreta2
                            from estoque.motoristas where ativo order by nome`,
       placas: await tx`select placa, tipo from estoque.placas where ativo order by placa`,
+      patios: await patios(tx),
     };
   },
 
@@ -310,15 +401,18 @@ const MODOS: Record<string, Modo> = {
     const tipo = tipoEnvio(p);
     let pecasOrigem: number | undefined;
     if (!Array.isArray(itens) && tipo !== "remessa") {
-      // Retorno/transferência: as peças que constam na obra de origem (do GT, ou todas com so_gt=false)
+      // Retorno/transferência: o saldo da obra de origem na GT do envio (ou de todas as GTs com so_gt=false)
       const origem = txt(p.origem_cliente_id) ? int(p.origem_cliente_id) : 0;
       if (!origem) throw new Recusa("escolha a obra de origem");
-      const pecas = await pecasDaObra(tx, origem, p.so_gt === false ? null : cfg.gt);
-      pecasOrigem = pecas.length;
-      itens = itensDasPecas(pecas);
-      const semCodigo = pecas.filter(x => !x.codigo).length;
-      if (semCodigo) avisos.push(`${semCodigo} peça(s) da obra sem Código C na MachineCards/AJUSTE: ficaram fora da lista`);
-      if (!pecas.length) avisos.push("Nenhuma peça consta nesta obra (só constam as lidas em romaneio concluído). Acrescente na conferência.");
+      const local = await localDaObra(tx, origem, "", false);
+      const saldo = local ? (await tx`select * from estoque.saldo where local_id = ${local}`).map(linhaSaldo)
+        .filter(x => p.so_gt === false || normGt(x.gt) === normGt(cfg.gt)) : [];
+      const ident = await identificarCodigos(tx, saldo.map(x => String(x.codigo9)), cfg.gt);
+      const r = itensDoSaldo(saldo, ident);
+      itens = r.itens;
+      pecasOrigem = saldo.filter(x => x.qtd > 0).reduce((t, x) => t + x.qtd, 0);
+      if (r.semCodigo) avisos.push(`${r.semCodigo} unidade(s) da obra sem Código C (MachineCards/AJUSTE/códigos): ficaram fora da lista`);
+      if (!pecasOrigem) avisos.push("Nada consta nesta obra (só constam remessas concluídas e a carga inicial). Acrescente na conferência.");
     }
     if (!Array.isArray(itens)) {
       const dados = await dadosConfigurador(tx, cfg.modelo);
@@ -391,7 +485,7 @@ const MODOS: Record<string, Modo> = {
              (select count(*)::int from estoque.romaneios r where r.envio_id = e.id and r.status in ('conferido','aguardando_nota','concluido')) as confirmados,
              (select coalesce(sum(i.qtd), 0)::int from estoque.romaneio_itens i join estoque.romaneios r on r.id = i.romaneio_id
                where r.envio_id = e.id and r.status <> 'excluido') as previstas,
-             (select count(*)::int from estoque.romaneio_leituras l where l.envio_id = e.id) as lidas,
+             (select coalesce(sum(l.qtd), 0)::int from estoque.romaneio_leituras l where l.envio_id = e.id) as lidas,
              (select coalesce(json_object_agg(x.status, x.n), '{}'::json) from
                (select r.status, count(*)::int n from estoque.romaneios r where r.envio_id = e.id and r.numero <> 0 group by r.status) x) as por_status
       from estoque.envios e where ${todos} or e.status = 'aberto' order by e.cliente, e.gt, e.criado_em desc`;
@@ -405,7 +499,7 @@ const MODOS: Record<string, Modo> = {
     const romaneios = await tx`
       select r.id, r.numero, r.veiculo, r.comp_util_m, r.carga_max_kg, r.status, r.placa_cavalo, r.motorista,
              (select coalesce(sum(i.qtd), 0)::int from estoque.romaneio_itens i where i.romaneio_id = r.id) as previstas,
-             (select count(*)::int from estoque.romaneio_leituras l where l.romaneio_id = r.id) as lidas,
+             (select coalesce(sum(l.qtd), 0)::int from estoque.romaneio_leituras l where l.romaneio_id = r.id) as lidas,
              (select coalesce(sum(i.qtd * coalesce(pc.peso_kg, 0)), 0) from estoque.romaneio_itens i
                left join estoque.pecas pc on pc.codigo = i.codigo where i.romaneio_id = r.id) as peso_kg,
              (select coalesce(sum(i.qtd * coalesce(pc.comp_m, 0)), 0) from estoque.romaneio_itens i
@@ -416,7 +510,7 @@ const MODOS: Record<string, Modo> = {
     if (p.detalhe === true) {
       const itens = await tx`select i.romaneio_id, i.codigo, i.codigo_exibicao, i.descricao, i.qtd, i.forro, i.filha,
                                     pc.peso_kg, pc.comp_m,
-                                    (select count(*)::int from estoque.romaneio_leituras l
+                                    (select coalesce(sum(l.qtd), 0)::int from estoque.romaneio_leituras l
                                       where l.romaneio_id = i.romaneio_id and l.codigo = i.codigo) as lidos
                              from estoque.romaneio_itens i join estoque.romaneios r on r.id = i.romaneio_id
                              left join estoque.pecas pc on pc.codigo = i.codigo
@@ -439,7 +533,7 @@ const MODOS: Record<string, Modo> = {
                             order by i.forro, i.filha, i.id`)
       .map(i => ({ ...i, qtd: Number(i.qtd), peso_kg: i.peso_kg == null ? null : Number(i.peso_kg),
                    comp_m: i.comp_m == null ? null : Number(i.comp_m), lidos: lidos[i.codigo] || 0 }));
-    const leituras = await tx`select id, codigo9, id_individual, codigo, manual, fora_do_plano, usuario,
+    const leituras = await tx`select id, codigo9, id_individual, qtd::int as qtd, codigo, manual, fora_do_plano, fora_da_origem, usuario,
                                      to_char(criado_em at time zone ${TZ}, 'DD/MM HH24:MI') as quando
                               from estoque.romaneio_leituras where romaneio_id = ${id} order by id desc`;
     const fotosRows = await tx`select id, caminho, usuario from estoque.romaneio_fotos where romaneio_id = ${id} order by id`;
@@ -457,29 +551,40 @@ const MODOS: Record<string, Modo> = {
                                            where romaneio_id = ${limbo.id} and qtd > 0 order by id`).map(i => ({ ...i, qtd: Number(i.qtd) }));
     const historico = await tx`select acao, usuario, detalhe, to_char(criado_em at time zone ${TZ}, 'DD/MM HH24:MI') as quando
                                from estoque.romaneio_log where romaneio_id = ${id} order by id desc limit 50`;
-    return { romaneio: r, itens, leituras, fotos, outros, limbo, historico };
+    const [pt] = r.patio_id == null ? [] : await tx`select nome from estoque.locais where id = ${r.patio_id}`;
+    return { romaneio: { ...r, patio_nome: pt?.nome ?? null }, itens, leituras, fotos, outros, limbo, historico,
+             patios: await patios(tx) };
   },
 
-  // Conferência: código 9 + ID (QR ou digitado)
+  // Conferência: código 9 + ID (QR ou digitado) ou só código 9 + quantidade (peça sem ID)
   async ler_peca(tx, p, c) {
     exigir(c, "operacional", "expedicao");
     const r = await romaneioAberto(tx, int(p.romaneio_id));
     naoLimbo(r);
-    const c9 = normCod(p.codigo9), id = normCod(p.id_individual);
-    if (!c9 || !id) throw new Recusa("informe código 9 e ID");
-    const [dup] = await tx`select l.romaneio_id, x.numero from estoque.romaneio_leituras l join estoque.romaneios x on x.id = l.romaneio_id
-                           where l.envio_id = ${r.envio_id} and l.codigo9 = ${c9} and l.id_individual = ${id}`;
-    if (dup) throw new Recusa(`esta peça já foi conferida no romaneio ${dup.numero}`, { duplicada: true, numero: dup.numero });
-
-    const peca = await identificarPeca(tx, c9, id);
-    if (!peca) throw new Recusa("peça não encontrada na MachineCards nem nos ajustes", { naoEncontrada: true, codigo9: c9, id_individual: id });
+    const c9 = normCod(p.codigo9), id = idOuNulo(p.id_individual);
+    const q = id ? 1 : Math.floor(Number(txt(p.qtd).replace(",", ".")) || 1);
+    if (!c9) throw new Recusa("informe o código 9");
+    if (q < 1 || q > 999) throw new Recusa("quantidade inválida");
+    if (id) {
+      const [dup] = await tx`select l.romaneio_id, x.numero from estoque.romaneio_leituras l join estoque.romaneios x on x.id = l.romaneio_id
+                             where l.envio_id = ${r.envio_id} and l.codigo9 = ${c9} and l.id_individual = ${id}`;
+      if (dup) throw new Recusa(`esta peça já foi conferida no romaneio ${dup.numero}`, { duplicada: true, numero: dup.numero });
+    }
     const confirmo = txt(p.confirmo).toUpperCase() === "CONFIRMO";
-    if (peca.gt && normNome(peca.gt) !== normNome(r.gt) && !confirmo) {
+
+    // Identificação: peça com ID pela MachineCards/AJUSTE; sem ID (ou ID desconhecido), pelo código 9
+    let peca = id ? await identificarPeca(tx, c9, id) : null;
+    if (!peca && id) throw new Recusa("peça não encontrada na MachineCards nem nos ajustes", { naoEncontrada: true, codigo9: c9, id_individual: id });
+    if (!peca) {
+      const ic = (await identificarCodigos(tx, [c9], r.gt)).get(c9);
+      if (!ic?.codigo) throw new Recusa("código 9 sem Código C (MachineCards, AJUSTE ou cadastro de códigos)", { naoEncontrada: true, semId: true, codigo9: c9 });
+      peca = { codigo: ic.codigo, gt: "", descricao: ic.descricao, viaAjuste: false };
+    }
+    if (id && peca.gt && normNome(peca.gt) !== normNome(r.gt) && !confirmo) {
       throw new Recusa(`peça cadastrada no ${peca.gt}, não no ${r.gt}`, { outroGt: peca.gt, pedeConfirmo: true, descricao: peca.descricao });
     }
-    // Movimentação: a peça não pode estar em outro envio em andamento e deve estar na origem deste envio
-    let foraDaOrigem: string | null = null;
-    if (pecaRastreavel(c9, id)) {
+    // Peça com ID não pode estar em outro envio em andamento
+    if (id) {
       const [outro] = await tx`select l.envio_id, x.numero, x.status from estoque.romaneio_leituras l
                                join estoque.romaneios x on x.id = l.romaneio_id
                                where l.codigo9 = ${c9} and l.id_individual = ${id} and l.envio_id <> ${r.envio_id}
@@ -488,61 +593,78 @@ const MODOS: Record<string, Modo> = {
         throw new Recusa(`peça já está no envio #${outro.envio_id} (romaneio ${outro.numero}, ${ROTULO[outro.status]})`,
           { outroEnvio: outro.envio_id, descricao: peca.descricao });
       }
-      const pos = posicaoAtual(await eventosDaPeca(tx, c9, id));
-      const conf = origemConfere(pos, { tipo: r.envio_tipo, origem_cliente_id: r.origem_cliente_id });
-      if (!conf.ok) {
-        foraDaOrigem = conf.onde;
-        if (!confirmo) {
-          const saida = r.envio_tipo === "remessa" ? "Real Guindastes" : (r.origem || "a obra de origem");
-          throw new Recusa(`peça consta em ${conf.onde}, não em ${saida}`,
-            { foraDaOrigem: conf.onde, desde: pos.posicao?.data ?? null, pedeConfirmo: true, descricao: peca.descricao });
-        }
-      }
     }
+    // Saldo na origem (pátios na remessa; obra de origem no retorno/transferência)
+    const locais = await locaisTodos(tx);
+    const locaisOrigem = await locaisDeOrigem(tx, r);
+    const [{ ja }] = id ? [{ ja: 0 }] : await tx`select coalesce(sum(l.qtd), 0)::int as ja from estoque.romaneio_leituras l
+      join estoque.romaneios x on x.id = l.romaneio_id where l.envio_id = ${r.envio_id} and l.codigo9 = ${c9}
+        and l.id_individual is null and x.status not in ('concluido', 'sinistrado', 'excluido')`;
+    // Sem ID: só cobra o saldo se a origem já foi contada para o código (saldo inicial / ajuste de inventário)
+    const [{ contada }] = id ? [{ contada: true }] : await tx`select exists(select 1 from estoque.livro where codigo9 = ${c9}
+      and tipo in ('saldo_inicial', 'ajuste_inventario') and (local_para = any(${locaisOrigem}) or local_de = any(${locaisOrigem}))) as contada`;
+    const cf = conferirOrigem({ saldos: await saldosDosCodigos(tx, [c9]), codigo9: c9, id_individual: id, qtd: q,
+                                locaisOrigem, jaLidos: Number(ja), gt: r.gt, origemContada: !!contada });
+    let foraDaOrigem: string | null = null, aviso: string | null = null;
+    if (!cf.ok) {
+      foraDaOrigem = (cf.onde || []).map(nomeDe(locais)).join(", ") || "nenhum local";
+      if (!confirmo) {
+        const saida = r.envio_tipo === "remessa" ? "Real Guindastes" : (r.origem || "a obra de origem");
+        throw new Recusa(id ? `peça consta em ${foraDaOrigem}, não em ${saida}`
+                            : `sem saldo em ${saida} (disponível ${cf.disponivel ?? 0}; consta em ${foraDaOrigem})`,
+          { foraDaOrigem, pedeConfirmo: true, descricao: peca.descricao });
+      }
+    } else if (cf.outraGt?.length) aviso = `saldo só da ${cf.outraGt.join(", ")}: será realocada para ${r.gt}`;
 
     // Posição prevista: o próprio código ou a posição de que é compatível
     const candidatos = await posicaoDoCodigo(tx, r.modelo, peca.codigo);
     const lidosAqui = await lidosPorCodigo(tx, r.id);
-    const itensAqui = await tx`select codigo, qtd from estoque.romaneio_itens where romaneio_id = ${r.id} and codigo = any(${candidatos})`;
-    const livreAqui = itensAqui.find(i => Number(i.qtd) > (lidosAqui[i.codigo] || 0));
-    let codigoPrevisto = livreAqui?.codigo || null, fora = false, movidoDe: number | null = null;
+    const itensAqui = (await tx`select codigo, qtd from estoque.romaneio_itens where romaneio_id = ${r.id} and codigo = any(${candidatos})`)
+      .map(i => ({ codigo: i.codigo as string, livre: Number(i.qtd) - (lidosAqui[i.codigo] || 0) }))
+      .sort((a, b) => b.livre - a.livre);
+    const melhor = itensAqui[0];
+    let codigoPrevisto = melhor && melhor.livre >= q ? melhor.codigo : null, fora = false, movidoDe: number | null = null;
 
-    if (!livreAqui) {
+    if (!codigoPrevisto) {
       // Prevista em outro romaneio do envio com saldo?
       const outros = await tx`select i.romaneio_id, x.numero, i.codigo, i.qtd, i.descricao, i.codigo_exibicao, i.forro, i.filha,
-                                     (select count(*)::int from estoque.romaneio_leituras l
+                                     (select coalesce(sum(l.qtd), 0)::int from estoque.romaneio_leituras l
                                        where l.romaneio_id = i.romaneio_id and l.codigo = i.codigo) as lidos
                               from estoque.romaneio_itens i join estoque.romaneios x on x.id = i.romaneio_id
                               where x.envio_id = ${r.envio_id} and x.id <> ${r.id} and x.status in ('planejado','iniciado')
                                 and i.codigo = any(${candidatos}) order by x.numero`;
-      const comSaldo = outros.find(o => Number(o.qtd) > o.lidos);
+      const comSaldo = (!melhor || melhor.livre <= 0) ? outros.find(o => Number(o.qtd) - o.lidos >= q) : null;
       if (comSaldo) {
         if (p.mover !== true) {
           throw new Recusa(comSaldo.numero === 0 ? "peça está no limbo (sem carreta)" : `peça prevista no romaneio ${comSaldo.numero}`,
             { outroRomaneio: comSaldo.numero, limbo: comSaldo.numero === 0, pedeMover: true, descricao: comSaldo.descricao });
         }
-        await somarItem(tx, comSaldo.romaneio_id, comSaldo.codigo, -1, comSaldo, "movido");
-        await somarItem(tx, r.id, comSaldo.codigo, 1, comSaldo, "movido");
+        await somarItem(tx, comSaldo.romaneio_id, comSaldo.codigo, -q, comSaldo, "movido");
+        await somarItem(tx, r.id, comSaldo.codigo, q, comSaldo, "movido");
         codigoPrevisto = comSaldo.codigo; movidoDe = comSaldo.romaneio_id;
-        await log(tx, c, "item movido na leitura", r.envio_id, r.id, { codigo: comSaldo.codigo, de: comSaldo.numero });
+        await log(tx, c, "item movido na leitura", r.envio_id, r.id, { codigo: comSaldo.codigo, qtd: q, de: comSaldo.numero });
       } else {
         if (!confirmo) {
-          throw new Recusa("peça fora do envio (ou além da quantidade prevista)", { foraDoEnvio: true, pedeConfirmo: true, descricao: peca.descricao });
+          throw new Recusa(q > 1 ? `além da quantidade prevista (cabem ${Math.max(melhor?.livre ?? 0, 0)})` : "peça fora do envio (ou além da quantidade prevista)",
+            { foraDoEnvio: true, pedeConfirmo: true, descricao: peca.descricao });
         }
-        const [pc] = await tx`select codigo_exibicao, descricao from estoque.pecas where codigo = ${peca.codigo}`;
-        await somarItem(tx, r.id, peca.codigo, 1, { codigo_exibicao: pc?.codigo_exibicao, descricao: pc?.descricao || peca.descricao }, "manual");
-        codigoPrevisto = peca.codigo; fora = true;
+        const alvo = melhor?.codigo || peca.codigo;
+        const [pc] = await tx`select codigo_exibicao, descricao from estoque.pecas where codigo = ${alvo}`;
+        await somarItem(tx, r.id, alvo, q - Math.max(melhor?.livre ?? 0, 0),
+          { codigo_exibicao: pc?.codigo_exibicao, descricao: pc?.descricao || peca.descricao }, "manual");
+        codigoPrevisto = alvo; fora = true;
       }
     }
     await tx`insert into estoque.romaneio_leituras ${tx({
-      envio_id: r.envio_id, romaneio_id: r.id, codigo9: c9, id_individual: id, codigo: codigoPrevisto,
-      manual: p.manual === true, fora_do_plano: fora, usuario: c.usuario, obs: peca.viaAjuste ? "via AJUSTE" : null,
+      envio_id: r.envio_id, romaneio_id: r.id, codigo9: c9, id_individual: id, qtd: q, codigo: codigoPrevisto,
+      manual: p.manual === true, fora_do_plano: fora, fora_da_origem: foraDaOrigem, usuario: c.usuario,
+      obs: peca.viaAjuste ? "via AJUSTE" : null,
     })}`;
     if (r.status === "planejado") await tx`update estoque.romaneios set status = 'iniciado' where id = ${r.id}`;
-    if (fora || foraDaOrigem || peca.gt && normNome(peca.gt) !== normNome(r.gt)) {
-      await log(tx, c, "leitura com CONFIRMO", r.envio_id, r.id, { codigo9: c9, id, codigo: peca.codigo, gt: peca.gt, fora, foraDaOrigem });
+    if (fora || foraDaOrigem || id && peca.gt && normNome(peca.gt) !== normNome(r.gt)) {
+      await log(tx, c, "leitura com CONFIRMO", r.envio_id, r.id, { codigo9: c9, id, qtd: q, codigo: peca.codigo, gt: peca.gt, fora, foraDaOrigem });
     }
-    return { codigo: codigoPrevisto, descricao: peca.descricao, fora, movidoDe };
+    return { codigo: codigoPrevisto, descricao: peca.descricao, fora, movidoDe, qtd: q, aviso };
   },
 
   async desfazer_leitura(tx, p, c) {
@@ -551,7 +673,7 @@ const MODOS: Record<string, Modo> = {
     if (!l) throw new Recusa("leitura não encontrada");
     await romaneioAberto(tx, l.romaneio_id);
     await tx`delete from estoque.romaneio_leituras where id = ${l.id}`;
-    await log(tx, c, "leitura desfeita", l.envio_id, l.romaneio_id, { codigo9: l.codigo9, id: l.id_individual });
+    await log(tx, c, "leitura desfeita", l.envio_id, l.romaneio_id, { codigo9: l.codigo9, id: l.id_individual, qtd: Number(l.qtd) });
     return {};
   },
 
@@ -587,6 +709,11 @@ const MODOS: Record<string, Modo> = {
       const [v] = await tx`select nome, comp_util_m, carga_max_kg from estoque.veiculos where nome = ${txt(p.veiculo)}`;
       if (!v) throw new Recusa("veículo não cadastrado");
       Object.assign(d, { veiculo: v.nome, comp_util_m: v.comp_util_m, carga_max_kg: v.carga_max_kg });
+    }
+    if ("patio_id" in p) {
+      const pid = txt(p.patio_id) ? int(p.patio_id) : null;
+      if (pid && !(await patios(tx)).some(x => x.id === pid)) throw new Recusa("pátio inválido");
+      if (pid !== (r.patio_id == null ? null : Number(r.patio_id))) d.patio_id = pid;
     }
     if (!Object.keys(d).length) return {};
     await tx`update estoque.romaneios set ${tx(d)} where id = ${r.id}`;
@@ -651,6 +778,7 @@ const MODOS: Record<string, Modo> = {
     if (!txt(r.placa_cavalo)) pendentes.push("placa do cavalo");
     if (!txt(r.motorista)) pendentes.push("motorista");
     if (!txt(r.transportadora)) pendentes.push("transportadora");
+    if (r.envio_tipo !== "transferencia" && r.patio_id == null) pendentes.push(r.envio_tipo === "retorno" ? "pátio de descarga" : "pátio de saída");
     const [{ n }] = await tx`select count(*)::int n from estoque.romaneio_fotos where romaneio_id = ${r.id}`;
     if (!n) pendentes.push("ao menos uma foto");
     if (pendentes.length) throw new Recusa("falta preencher: " + pendentes.join(", "), { pendentes });
@@ -675,8 +803,16 @@ const MODOS: Record<string, Modo> = {
     if (r.status !== "aguardando_nota") throw new Recusa(`só conclui romaneio aguardando nota (este está ${ROTULO[r.status]})`);
     const nf = txt(p.nota_fiscal) || txt(r.nota_fiscal);
     if (!nf) throw new Recusa("informe o número da nota fiscal");
+    if (r.patio_id == null && txt(p.patio_id)) {
+      const pid = int(p.patio_id);
+      if (!(await patios(tx)).some(x => x.id === pid)) throw new Recusa("pátio inválido");
+      await tx`update estoque.romaneios set patio_id = ${pid} where id = ${r.id}`;
+      r.patio_id = pid;
+    }
+    if (r.envio_tipo !== "transferencia" && r.patio_id == null) throw new Recusa("informe o pátio do romaneio", { pedePatio: true });
     const envio = await mudarStatus(tx, c, r, "concluido", null, { nota_fiscal: nf });
-    return { envioConcluido: envio === "concluido" };
+    const livro = await lancarRomaneio(tx, c, { ...r, nota_fiscal: nf }, "envio");
+    return { envioConcluido: envio === "concluido", avisos: livro.avisos };
   },
 
   async sinistrar(tx, p, c) {
@@ -686,8 +822,10 @@ const MODOS: Record<string, Modo> = {
     if (r.status === "excluido") throw new Recusa("romaneio excluído");
     const motivo = txt(p.motivo);
     if (!motivo) throw new Recusa("descreva o sinistro");
+    if (["concluido", "sinistrado"].includes(r.status)) await estornarRomaneio(tx, c, r, "sinistro");
     await mudarStatus(tx, c, r, "sinistrado", motivo);
-    return {};
+    const livro = await lancarRomaneio(tx, c, r, "sinistro");
+    return { avisos: livro.avisos };
   },
 
   // Volta para iniciado (admin): corrige confirmação, sinistro ou exclusão por engano
@@ -695,8 +833,9 @@ const MODOS: Record<string, Modo> = {
     exigir(c, "admin");
     const r = await romaneioPorId(tx, int(p.id));
     if (EM_CARGA.includes(r.status)) throw new Recusa("romaneio já está aberto");
+    const estornadas = await estornarRomaneio(tx, c, r, txt(p.motivo) || "reaberto");
     await mudarStatus(tx, c, r, "iniciado", txt(p.motivo) || "reaberto", { confirmado_por: null, confirmado_em: null });
-    return {};
+    return { estornadas };
   },
 
   // Excluir envio: escopo "planejados" (só os que nem começaram) ou "geral" (todos, qualquer status; pede EXCLUIR).
@@ -712,41 +851,77 @@ const MODOS: Record<string, Modo> = {
                             and (${escopo} = 'geral' or r.status = 'planejado') for update of r`;
     if (!alvo.length) throw new Recusa(escopo === "planejados" ? "não há romaneio planejado neste envio" : "não há romaneio para excluir");
     let envio = "aberto";
-    for (const r of alvo) envio = await mudarStatus(tx, c, r, "excluido", `${escopo === "geral" ? "exclusão geral" : "planejados"}: ${motivo}`);
+    for (const r of alvo) {
+      await estornarRomaneio(tx, c, r, `envio excluído: ${motivo}`);
+      envio = await mudarStatus(tx, c, r, "excluido", `${escopo === "geral" ? "exclusão geral" : "planejados"}: ${motivo}`);
+    }
     return { excluidos: alvo.length, envio };
   },
 
-  // ---------- Movimentação (leitura: qualquer usuário logado, mesmo sem papel) ----------
-  // Posição atual, "em trânsito" e linha do tempo de uma peça física
-  async peca_historico(tx, p) {
-    const c9 = normCod(p.codigo9), id = normCod(p.id_individual);
+  // ---------- Livro / saldo (leitura: qualquer usuário logado, mesmo sem papel) ----------
+  // Locais com saldo (pátios, obras, sinistro), o que está em trânsito e as GTs com saldo
+  async saldo_locais(tx) {
+    const locais = await locaisTodos(tx);
+    const saldo = (await tx`select * from estoque.saldo`).map(linhaSaldo);
+    const desc = locais.find(l => l.tipo === "desconhecido")?.id;
+    const [{ transito }] = await tx`select coalesce(sum(l.qtd), 0)::int as transito from estoque.romaneio_leituras l
+      join estoque.romaneios r on r.id = l.romaneio_id where r.status in ('conferido', 'aguardando_nota')`;
+    const gts = [...new Set(saldo.filter(s => s.gt && s.qtd > 0).map(s => String(s.gt)))]
+      .sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
+    return { locais: resumoLocais(saldo, locais), emTransito: transito, gts,
+             semOrigem: -saldo.filter(s => s.local_id === desc).reduce((t, s) => t + s.qtd, 0) };
+  },
+
+  // Saldo de um local: por GT (vazio = pool) e código 9, identificado
+  async saldo_local(tx, p) {
+    const id = int(p.local_id);
+    const [l] = await tx`select id, tipo, nome from estoque.locais where id = ${id}`;
+    if (!l) throw new Recusa("local não encontrado");
+    const saldo = (await tx`select * from estoque.saldo where local_id = ${id}`).map(linhaSaldo);
+    const ident = await identificarCodigos(tx, saldo.map(s => String(s.codigo9)));
+    const vazio = { codigo: "", codigoExib: "", descricao: "", gt: "" };
+    const pecas = saldo.map(s => { const i = ident.get(String(s.codigo9)) || vazio;
+        return { ...s, codigo: i.codigo, codigoExib: i.codigoExib, descricao: i.descricao }; })
+      .sort((a, b) => String(a.gt ?? "~").localeCompare(String(b.gt ?? "~"), "pt-BR", { numeric: true })
+                      || a.descricao.localeCompare(b.descricao, "pt-BR") || String(a.codigo9).localeCompare(String(b.codigo9))
+                      || String(a.id_individual ?? "").localeCompare(String(b.id_individual ?? ""), "pt-BR", { numeric: true }));
+    return { local: { id: Number(l.id), tipo: l.tipo, nome: l.nome }, pecas };
+  },
+
+  // Onde estão as peças de uma GT (vínculo), por local e código
+  async saldo_gt(tx, p) {
+    const gt = txt(p.gt);
+    if (!gt) throw new Recusa("informe a GT");
+    const locais = await locaisTodos(tx);
+    const saldo = (await tx`select * from estoque.saldo where upper(replace(coalesce(gt, ''), ' ', '')) = ${normGt(gt)}`)
+      .map(linhaSaldo).filter(s => locais.find(l => l.id === s.local_id)?.tipo !== "desconhecido");
+    const ident = await identificarCodigos(tx, saldo.map(s => String(s.codigo9)), gt);
+    const vazio = { codigo: "", codigoExib: "", descricao: "", gt: "" };
+    const pecas = saldo.map(s => { const i = ident.get(String(s.codigo9)) || vazio; const l = locais.find(x => x.id === s.local_id);
+        return { ...s, local_nome: l?.nome || "", local_tipo: l?.tipo || "", codigo: i.codigo, codigoExib: i.codigoExib, descricao: i.descricao }; })
+      .sort((a, b) => a.local_nome.localeCompare(b.local_nome, "pt-BR", { numeric: true }) || a.descricao.localeCompare(b.descricao, "pt-BR"));
+    return { gt, pecas };
+  },
+
+  // Histórico de um código 9 (ou de uma peça com ID): onde está o saldo, o que está em trânsito e a linha do tempo
+  async historico_codigo(tx, p) {
+    const c9 = normCod(p.codigo9), id = idOuNulo(p.id_individual);
     if (!c9) throw new Recusa("informe o código 9");
-    if (!pecaRastreavel(c9, id)) {
-      return { rastreavel: false, motivo: id === "0" || !id ? "peça sem ID individual: não dá para saber qual é" : "código de acessório (viga)" };
-    }
-    const eventos = await eventosDaPeca(tx, c9, id);
-    const { posicao, emTransito } = posicaoAtual(eventos);
-    const peca = (await identificarVarias(tx, [{ codigo9: c9, id_individual: id }])).get(chavePeca(c9, id)) || null;
-    return { rastreavel: true, codigo9: c9, id_individual: id, peca, posicao, emTransito, historico: historico(eventos) };
-  },
-
-  // Locais (pátios, Real sem pátio, obras, sinistro) com a quantidade de peças
-  async estoque_locais(tx) {
-    return resumoLocais(await todosEventos(tx));
-  },
-
-  // Peças de um local, identificadas (GT, Código C, descrição) e com a data desde quando estão lá
-  async estoque_local(tx, p) {
-    const local = txt(p.local_id);
-    if (!local) throw new Recusa("escolha o local");
-    const pos = pecasNoLocal(await todosEventos(tx), local);
-    const ident = await identificarVarias(tx, pos);
-    const pecas = pos.map(x => ({ codigo9: x.codigo9, id_individual: x.id_individual, desde: x.posicao?.data,
-                                  local_nome: x.posicao?.local_nome, emTransito: x.emTransito ? x.emTransito.local_nome : null,
-                                  ...(ident.get(chavePeca(x.codigo9, x.id_individual)) || { codigo: "", gt: "", descricao: "", codigoExib: "" }) }))
-      .sort((a, b) => a.gt.localeCompare(b.gt, "pt-BR", { numeric: true }) || a.descricao.localeCompare(b.descricao, "pt-BR")
-                      || a.codigo9.localeCompare(b.codigo9) || a.id_individual.localeCompare(b.id_individual, "pt-BR", { numeric: true }));
-    return { local_id: local, local_nome: pos[0]?.posicao?.local_nome || local, pecas };
+    const locais = await locaisTodos(tx), nome = nomeDe(locais);
+    const desc = locais.find(l => l.tipo === "desconhecido")?.id;
+    const saldo = (await tx`select * from estoque.saldo where codigo9 = ${c9}`).map(linhaSaldo).filter(s => s.local_id !== desc);
+    const onde = saldo.map(s => ({ ...s, local_nome: nome(s.local_id), local_tipo: locais.find(l => l.id === s.local_id)?.tipo }));
+    const linhas = await tx`select * from estoque.livro where codigo9 = ${c9} and (${id === null} or id_individual = ${id})
+                            order by data desc, id desc limit 200`;
+    const transito = await tx`select l.envio_id, x.numero, x.status, e.tipo, coalesce(e.obra, e.cliente) as destino, l.id_individual,
+                                     sum(l.qtd)::int as qtd from estoque.romaneio_leituras l
+                              join estoque.romaneios x on x.id = l.romaneio_id join estoque.envios e on e.id = l.envio_id
+                              where l.codigo9 = ${c9} and (${id === null} or l.id_individual = ${id})
+                                and x.status in ('conferido', 'aguardando_nota')
+                              group by l.envio_id, x.numero, x.status, e.tipo, e.obra, e.cliente, l.id_individual`;
+    const peca = (await identificarCodigos(tx, [c9])).get(c9) || null;
+    return { codigo9: c9, id_individual: id, peca, onde, emTransito: transito.map(t => ({ ...t, status: ROTULO[t.status] || t.status })),
+             historico: linhaDoTempo(linhas, nome).reverse() };
   },
 
   // ---------- Dashboard (leitura: qualquer usuário logado, mesmo sem papel) ----------
@@ -919,7 +1094,7 @@ const MODOS: Record<string, Modo> = {
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
                         "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "peca_historico", "estoque_locais", "estoque_local"];
+const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
@@ -933,7 +1108,8 @@ Deno.serve(async (req) => {
     const [r] = await sql`select (select count(*)::int from estoque.envios where status = 'aberto') as envios_abertos,
                                  (select count(*)::int from estoque.pecas) as pecas,
                                  (select count(*)::int from estoque.config_regras) as regras,
-                                 (select count(*)::int from estoque.relacao_itens) as relacao_itens`;
+                                 (select count(*)::int from estoque.relacao_itens) as relacao_itens,
+                                 (select count(*)::int from estoque.livro) as livro`;
     return json(req, { ok: true, version: VERSION, mode: "diag", ...r });
   }
 

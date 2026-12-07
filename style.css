@@ -1,4 +1,4 @@
-/* style_v6.8.1.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.9.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -704,7 +704,13 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .mov-ev-remessa::before, .mov-ev-transferencia::before{ background: #2563eb; }
 .mov-ev-retorno::before, .mov-ev-inventario::before{ background: #16a34a; }
 .mov-ev-sinistro::before{ background: #dc2626; }
-.mov-ev-em_transito::before{ background: #d97706; }
+.mov-ev-em_transito::before, .mov-ev-realocacao::before, .mov-ev-troca_patio::before{ background: #d97706; }
+.mov-ev-saldo_inicial::before, .mov-ev-ajuste_inventario::before{ background: #7c3aed; }
+.mov-ev-estorno::before, .mov-ev-baixa::before{ background: #8a96a8; }
+.mov-estornada{ opacity: .6; text-decoration: line-through; }
+.el-negativo{ color: #b91c1c; }
+.env-card.el-negativo{ border-color: #f2c4c4; background: #fdf2f2; }
+.env-manual #env-qtd{ flex: 0 0 64px; }
 .mov-data{ color: #667; font-size: 12px; }
 .el-local-obra{ border-left: 4px solid #2563eb; }
 .el-local-patio, .el-local-real{ border-left: 4px solid #16a34a; }
