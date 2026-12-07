@@ -1,4 +1,4 @@
-/* style_v6.9.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.10.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -717,3 +717,23 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .el-local-sinistro{ border-left: 4px solid #dc2626; }
 .el-hist{ margin: -4px 0 10px; padding: 8px 10px; border: 1px dashed #d5dbe3; border-radius: 8px; }
 #el-busca{ margin: 6px 0 10px; }
+
+/* Dashboard: abas Torres / Base da grua (barras empilhadas e tabela) */
+.db-tipos-legenda{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; margin: 6px 0; }
+.db-cor{ display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -2px; }
+.db-cor-disponivel{ background: #2e9d57; color: #fff; }
+.db-cor-em_obra{ background: #2f6fd6; color: #fff; }
+.db-cor-reservado{ background: #f2c230; color: #3a2e00; }
+.db-cor-sinistro{ background: #8a8f99; color: #fff; }
+.db-grafico{ margin: 14px 0; }
+.db-grafico-titulo{ font-size: 14px; margin: 0 0 6px; }
+.db-barra-tipo{ display: grid; grid-template-columns: minmax(90px, 34%) 1fr auto; align-items: center; gap: 8px; margin: 4px 0; }
+.db-barra-rotulo{ font-size: 12px; overflow-wrap: anywhere; }
+.db-barra-trilho{ display: flex; height: 20px; background: #eef1f6; border-radius: 4px; overflow: hidden; }
+.db-seg{ display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; min-width: 0;
+  overflow: hidden; white-space: nowrap; }
+.db-barra-total{ font-size: 12px; font-weight: 700; min-width: 24px; text-align: right; }
+.db-tabela-wrap{ overflow-x: auto; margin-top: 6px; }
+.db-tabela{ width: 100%; border-collapse: collapse; font-size: 12px; }
+.db-tabela th, .db-tabela td{ padding: 6px 4px; border-bottom: 1px solid #e3e7ef; text-align: left; vertical-align: top; }
+.db-tabela th:not(:first-child), .db-tabela .db-num{ text-align: right; white-space: nowrap; }

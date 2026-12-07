@@ -92,7 +92,8 @@ preço, Sapiens, forro, veículo exigido; mesmo código = mesma peça em qualque
 Fase 1 (v6.9.0, função `romaneio` v2.0, migration `20261209120000_estoque_livro.sql`): livro, saldo, locais, conferência
 sem ID, pátio no romaneio, concluir/estornar no livro, Estoque por local / Por GT. Antes da carga inicial nada tem saldo:
 o que sai vai de "origem desconhecida" (aparece em Estoque por local como "saíram sem saldo na origem").
-- Fase 2 — carga inicial da planilha "Estoque GRUA elementos.xlsm" (`migracao/estoque-planilha.mjs`, a fazer): "Estoque C.J."
+- Fase 2 — **cancelada** (decisão do usuário, 2026-12-07): o estoque será uma base nova, sem carga de saldo/obras da planilha;
+  ela fica só como referência de classes. Texto antigo: carga inicial da planilha "Estoque GRUA elementos.xlsm" (`migracao/estoque-planilha.mjs`, a fazer): "Estoque C.J."
   → `saldo_inicial` nos pátios (coluna Grua com várias GTs = pool); Saídas em aberto da "Movimentação" → `saldo_inicial`
   nas obras, por GT; Cód. Liebherr/desenho → `estoque.codigos`. Antes: cadastrar as obras (mapa GT → obra pela aba "Grua").
   Conferir: em obra por GT = Saídas em aberto; total no pátio = Estoque C.J.

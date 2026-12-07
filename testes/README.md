@@ -56,7 +56,9 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `dashboard.test.js`: `supabase/functions/_shared/dashboard.mjs` com dados inventados: lança máxima (informada ou a
   maior), quantidade da composição × da lança, ajuste (substituição e inclusão), compatível, peça só de um GT, todos os
   GTs somados, nenhum inventário, avisos de modelo sem lança/composição.
-- `dashboard-tela.test.js`: tela Dashboard (modelo inteiro × um GT, inventários marcados, meia pizza, "+ detalhes",
+- `dashboard-tipos.test.js`: abas Torres/Base da grua (painel pelo grupo da RELAÇÃO, status pátio/obra/trânsito/reservado/
+  sinistro, barras por comprimento × tipo, torre sem tipo).
+- `dashboard-tela.test.js`: abas Torres e Base da grua (barras, aviso, pesquisa) e tela Dashboard (modelo inteiro × um GT, inventários marcados, meia pizza, "+ detalhes",
   abas futuras desabilitadas) e Cadastros → Composição da máquina (salva só o que mudou); consulta não vê.
   O SQL da função não é testado aqui.
 - `foto.test.js`: `reduzirFoto`/`uploadFotoParaLinha` no Chromium e no WebKit (Safari): foto 4032x3024 chega com

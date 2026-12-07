@@ -1,3 +1,5 @@
+// v6.10.0 - Dashboard: abas Torres e Base da grua (barras empilhadas Disponível/Em obra/Reservado/Sinistro pelo saldo do
+//          livro e tabela com pesquisa); peça no painel pelo grupo da RELAÇÃO; tipo e subclasse da torre em Cadastros → Peças
 // v6.9.0 - Movimentação v2 (Supabase): livro de movimentos por quantidade com vínculo à GT (pool = sem GT). Conferência
 //          aceita peça sem ID (código 9 + quantidade); pátio de saída/descarga no romaneio (obrigatório para confirmar);
 //          concluir/sinistrar lançam no livro, reabrir/excluir estornam. Estoque por local com abas Por local / Por GT;
@@ -89,7 +91,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.9.0";
+const APP_VERSION = "v6.10.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -3827,6 +3829,7 @@ const CAD = { tabela: "", colunas: [], linhas: [], podeEditar: false, empresas: 
 const CAD_ROTULOS = { codigo: "Código", codigo_exibicao: "Código (como escrito)", descricao: "Descrição", peso_kg: "Peso (kg)",
   comp_m: "Comprimento (m)", larg_m: "Largura (m)", alt_m: "Altura (m)", preco_padrao: "Preço padrão", valor_unitario: "Valor unitário (NF)",
   sapiens_produto: "Sapiens produto", sapiens_derivacao: "Sapiens derivação", veiculo_exigido: "Veículo exigido",
+  torre_tipo: "Tipo de torre (ex.: 256HC)", torre_subclasse: "Subclasse da torre",
   vai_embaixo: "Vai embaixo (forro)", obs: "Observação", pendencias: "Pendências de cadastro", nome: "Nome",
   comp_util_m: "Comprimento útil (m)", carga_max_kg: "Carga máxima (kg)", padrao: "Veículo padrão", ordem: "Ordem", ativo: "Ativo",
   endereco_envio: "Endereço de envio", cnpj: "CNPJ", cpf: "CPF", transportadora_id: "Transportadora", placa: "Placa",
@@ -3945,6 +3948,9 @@ function editarCadastro(linha, padrao) {
     if (k === "id" && novo) return;
     let inp;
     if (CAD_BOOL.has(k)) { inp = document.createElement("select"); envOpcao(inp, "false", "Não"); envOpcao(inp, "true", "Sim"); inp.value = String(!!linha?.[k]); }
+    else if (k === "torre_subclasse") { inp = document.createElement("select"); envOpcao(inp, "", "—");
+      [["base", "Torre base"], ["telescopagem", "Torre telescopável"], ["torre", "Torre"]].forEach(([v, n]) => envOpcao(inp, v, n));
+      inp.value = linha?.[k] || ""; }
     else if (k === "veiculo_exigido") { inp = document.createElement("select"); envOpcao(inp, "", "Nenhum"); (ENV.opcoes?.frota || []).forEach(v => envOpcao(inp, v.nome)); inp.value = linha?.[k] || ""; }
     else if (k === "pendencias" || k === "obs") { inp = document.createElement("textarea"); inp.rows = 3; inp.value = linha?.[k] ?? ""; }
     else if (k === "tipo" && tabela === "clientes") { inp = document.createElement("select"); envOpcao(inp, "empresa", "Cliente (escritório/empresa)"); envOpcao(inp, "obra", "Obra de um cliente"); inp.value = ini("tipo") || "empresa"; }
@@ -4222,6 +4228,10 @@ window.addEventListener("DOMContentLoaded", () => {
   envEl("cad-btn-novo")?.addEventListener("click", () => editarCadastro(null));
   envEl("db-modelo")?.addEventListener("change", onModeloDb);
   envEl("db-gt")?.addEventListener("change", calcularDashboardUI);
+  envEl("db-aba-maquina")?.addEventListener("click", () => dbAba("maquina"));
+  envEl("db-aba-torres")?.addEventListener("click", () => dbAba("torres"));
+  envEl("db-aba-base")?.addEventListener("click", () => dbAba("base"));
+  envEl("db-tipos-busca")?.addEventListener("input", renderTabelaTipos);
   envEl("db-btn-detalhes")?.addEventListener("click", () => {
     const d = envEl("db-detalhes"); d.hidden = !d.hidden;
     envEl("db-btn-detalhes").textContent = d.hidden ? "+ detalhes" : "− detalhes";
@@ -4234,11 +4244,12 @@ window.addEventListener("DOMContentLoaded", () => {
    O cálculo é o da tela Equipamento, feito na função (supabase/functions/_shared/dashboard.mjs).
 ========================= */
 
-const DB = { opcoes: null, invSel: new Set(), invIniciado: false, seq: 0, ultimo: null };
+const DB = { opcoes: null, invSel: new Set(), invIniciado: false, seq: 0, ultimo: null, aba: "maquina", tipos: null, seqTipos: 0 };
 
 function dbStatus(m) { envEl("db-status").textContent = m || ""; }
 
 async function abrirDashboard() {
+  if (DB.aba !== "maquina") { carregarTiposUI(); return; }
   dbStatus("Conectando ao Supabase…");
   const sel = envEl("db-modelo");
   const j = await romPost("dashboard_opcoes");
@@ -4286,6 +4297,89 @@ async function calcularDashboardUI() {
   const av = envEl("db-avisos"); av.replaceChildren();
   j.avisos.forEach(a => av.appendChild(eqEl("p", "eq-aviso", a)));
   renderDetalhesDb(j);
+}
+
+// ---------- Abas Torres / Base da grua (função "romaneio": dashboard_tipos) ----------
+// Peças pelo grupo da RELAÇÃO; subclasse/tipo da torre no cadastro da peça; quantidades pelo saldo do livro.
+const DB_STATUS = [["disponivel", "Disponível"], ["em_obra", "Em obra"], ["reservado", "Reservado"], ["sinistro", "Sinistro"]];
+
+function dbAba(aba) {
+  DB.aba = aba;
+  ["maquina", "torres", "base"].forEach(a => {
+    const b = envEl("db-aba-" + a);
+    b.classList.toggle("ativa", a === aba);
+    b.setAttribute("aria-selected", String(a === aba));
+  });
+  envEl("db-painel-maquina").hidden = aba !== "maquina";
+  envEl("db-painel-tipos").hidden = aba === "maquina";
+  if (aba === "maquina") { if (!DB.opcoes) abrirDashboard(); return; }
+  carregarTiposUI();
+}
+
+async function carregarTiposUI() {
+  const painel = DB.aba, seq = ++DB.seqTipos;
+  envEl("db-tipos-info").textContent = painel === "torres"
+    ? "Torres pelo grupo TORRE da RELAÇÃO; subclasse e tipo vêm do cadastro da peça (Cadastros → Peças)."
+    : "Carro inferior / base cruciforme, adaptador de torre e chumbador pelos grupos da RELAÇÃO.";
+  envEl("db-tipos-status").textContent = "Carregando…";
+  envEl("db-tipos-graficos").replaceChildren(); envEl("db-tipos-avisos").replaceChildren();
+  envEl("db-tipos-tabela").tBodies[0].replaceChildren();
+  const j = await romPost("dashboard_tipos", { painel });
+  if (seq !== DB.seqTipos) return;
+  if (!j.ok) { envEl("db-tipos-status").textContent = "Erro: " + (j.error || "acesso negado"); return; }
+  DB.tipos = j;
+  envEl("db-tipos-status").textContent = "";
+  const av = envEl("db-tipos-avisos");
+  if (j.livroVazio) av.appendChild(eqEl("p", "eq-aviso", "Sem saldo: o livro de movimentos ainda não tem lançamentos. As quantidades aparecem conforme as peças forem movimentadas."));
+  if (j.semTipo && j.semTipo.length) av.appendChild(eqEl("p", "eq-aviso", `${j.semTipo.length} torre(s) sem subclasse/tipo no cadastro: ${j.semTipo.join(", ")}`));
+  renderGraficosTipos(j);
+  renderTabelaTipos();
+}
+
+// Barras horizontais empilhadas (uma por tipo/comprimento), largura proporcional à maior barra do gráfico
+function renderGraficosTipos(j) {
+  const box = envEl("db-tipos-graficos"); box.replaceChildren();
+  j.graficos.forEach(g => {
+    const sec = eqEl("div", "db-grafico");
+    sec.appendChild(eqEl("h3", "db-grafico-titulo", g.nome));
+    if (!g.barras.length) { sec.appendChild(eqEl("p", "secao-info", "Nenhuma peça com saldo.")); box.appendChild(sec); return; }
+    const max = Math.max(...g.barras.map(b => b.total), 1);
+    g.barras.forEach(b => {
+      const linha = eqEl("div", "db-barra-tipo");
+      linha.appendChild(eqEl("span", "db-barra-rotulo", b.rotulo));
+      const trilho = eqEl("div", "db-barra-trilho");
+      trilho.setAttribute("role", "img");
+      trilho.setAttribute("aria-label", `${b.rotulo}: ` + DB_STATUS.map(([k, n]) => `${n} ${b[k]}`).join(", "));
+      DB_STATUS.forEach(([k, n]) => {
+        if (!b[k]) return;
+        const seg = eqEl("span", "db-seg db-cor-" + k, String(b[k]));
+        seg.style.width = `${(b[k] / max) * 100}%`;
+        seg.title = `${n}: ${b[k]}`;
+        trilho.appendChild(seg);
+      });
+      linha.appendChild(trilho);
+      linha.appendChild(eqEl("span", "db-barra-total", String(b.total)));
+      sec.appendChild(linha);
+    });
+    box.appendChild(sec);
+  });
+}
+
+function renderTabelaTipos() {
+  const tb = envEl("db-tipos-tabela").tBodies[0]; tb.replaceChildren();
+  if (!DB.tipos) return;
+  const q = eqNorm(envEl("db-tipos-busca").value);
+  const linhas = DB.tipos.linhas.filter(l => !q || eqNorm(`${l.descricao} ${l.codigoExib} ${l.tipo}`).includes(q));
+  linhas.forEach(l => {
+    const tr = document.createElement("tr");
+    const td = eqEl("td");
+    td.appendChild(eqEl("div", "", l.descricao || l.codigoExib));
+    td.appendChild(eqEl("div", "env-sub", [l.codigoExib, l.tipo, l.comprimento].filter(Boolean).join(" · ")));
+    tr.appendChild(td);
+    DB_STATUS.forEach(([k]) => tr.appendChild(eqEl("td", "db-num", String(l[k] || 0))));
+    tb.appendChild(tr);
+  });
+  if (!linhas.length) { const tr = document.createElement("tr"); const td = eqEl("td", "secao-info", "Nenhuma peça."); td.colSpan = 5; tr.appendChild(td); tb.appendChild(tr); }
 }
 
 // Meia pizza de 0 a 100% (SVG próprio): arco de fundo + arco preenchido, número no centro

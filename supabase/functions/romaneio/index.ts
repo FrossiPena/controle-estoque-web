@@ -1,3 +1,5 @@
+// romaneio v2.1 - dashboard_tipos (abas Torres e Base da grua: painel pelo grupo da RELAÇÃO, subclasse/tipo da torre no
+//                  cadastro da peça, status pelo saldo do livro + trânsito + reservado); pecas.torre_tipo/torre_subclasse em Cadastros
 // romaneio v2.0 - Movimentação v2: livro de movimentos por quantidade com vínculo à GT (estoque.livro, view estoque.saldo;
 //                  regras em _shared/livro.mjs). Leitura sem ID (código 9 + qtd); saldo conferido na origem (fora dela pede
 //                  CONFIRMO e vira divergência); pátio do romaneio obrigatório para confirmar remessa/retorno; concluir e
@@ -24,11 +26,12 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
-import { calcularDashboard, lancaMaxima, chaveInv } from "../_shared/dashboard.mjs";
+import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPorCodigo, agruparTipos,
+         PAINEIS_TIPOS } from "../_shared/dashboard.mjs";
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.0";
+const VERSION = "romaneio-v2.1";
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -344,7 +347,8 @@ async function somarItem(tx: Tx, romaneioId: number, codigo: string, delta: numb
 // ---------- Cadastros (tela Cadastros) ----------
 const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: string[]; ordem: string; busca: string[] }> = {
   pecas: { chave: "codigo", colunas: ["codigo_exibicao", "descricao", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao",
-           "valor_unitario", "sapiens_produto", "sapiens_derivacao", "veiculo_exigido", "vai_embaixo", "obs", "pendencias"],
+           "valor_unitario", "sapiens_produto", "sapiens_derivacao", "veiculo_exigido", "vai_embaixo", "torre_tipo", "torre_subclasse",
+           "obs", "pendencias"],
            papel: ["cadastro"], ordem: "codigo", busca: ["codigo", "codigo_exibicao", "descricao"] },
   veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: ["cadastro"],
               ordem: "ordem", busca: ["nome"] },
@@ -363,6 +367,12 @@ function valorCampo(col: string, v: unknown) {
   if (["cnpj", "cpf", "celular", "celular2", "contato_telefone"].includes(col)) return txt(v).replace(/\D/g, "") || null;
   if (col === "email_nf") return txt(v).toLowerCase() || null;
   if (col.startsWith("placa")) return txt(v).toUpperCase().replace(/[^0-9A-Z]/g, "") || null;
+  if (col === "torre_subclasse") {
+    const v2 = txt(v).toLowerCase();
+    if (v2 && !["base", "telescopagem", "torre"].includes(v2)) throw new Recusa("subclasse da torre: base, telescopagem ou torre");
+    return v2 || null;
+  }
+  if (col === "torre_tipo") return txt(v).toUpperCase().replace(/s+/g, "") || null;
   if (COLS_NUM.has(col)) return txt(v) === "" ? null : num(v);
   if (COLS_BOOL.has(col)) return v === true || ["true", "sim", "1"].includes(txt(v).toLowerCase());
   return txt(v) === "" ? null : txt(v);
@@ -961,6 +971,41 @@ const MODOS: Record<string, Modo> = {
                                             gts, machinecards, ajustes, inventariados }) };
   },
 
+  // Abas "Torres" e "Base da grua": peças pelo grupo da RELAÇÃO, status pelo saldo (pátio / obra / sinistro), trânsito
+  // (remessa conferida ou aguardando nota) e reservado (envio de remessa aberto, romaneio planejado/iniciado)
+  async dashboard_tipos(tx, p) {
+    const painel = txt(p.painel);
+    if (!PAINEIS_TIPOS[painel]) throw new Recusa("painel inválido");
+    const cats = categoriasPorCodigo(await tx`select grupo, codigo_lbr from estoque.relacao_itens where coalesce(codigo_lbr, '') <> ''`);
+    const codigos = Object.keys(cats);
+    const pcs = codigos.length ? await tx`select codigo, codigo_exibicao, descricao, comp_m, torre_tipo, torre_subclasse
+                                           from estoque.pecas where codigo = any(${codigos})` : [];
+    const porCod = Object.fromEntries(pcs.map(x => [x.codigo, x]));
+    const descRel = Object.fromEntries((await tx`select distinct on (codigo_lbr) codigo_lbr, descricao from estoque.relacao_itens
+                                                  where coalesce(codigo_lbr, '') <> '' order by codigo_lbr, aba`)
+      .map(r => [chaveCodigo(r.codigo_lbr), txt(r.descricao)]));
+    const pecas = codigos.map(k => { const x = porCod[k] || {};
+      return { codigo: k, codigoExib: txt(x.codigo_exibicao) || k, descricao: txt(x.descricao) || descRel[k] || "", categoria: cats[k],
+               comp_m: x.comp_m == null ? null : Number(x.comp_m), torre_tipo: x.torre_tipo, torre_subclasse: x.torre_subclasse }; });
+    const locais = await locaisTodos(tx);
+    const saldoBruto = (await tx`select local_id, codigo9, sum(qtd)::numeric qtd from estoque.saldo group by local_id, codigo9`);
+    const ident = await identificarCodigos(tx, saldoBruto.map(s => String(s.codigo9)));
+    const saldo = saldoBruto.map(s => ({ local_id: Number(s.local_id), qtd: Number(s.qtd), codigo: ident.get(String(s.codigo9))?.codigo || "" }));
+    const leit = await tx`select l.codigo9, l.codigo, sum(l.qtd)::int qtd from estoque.romaneio_leituras l
+      join estoque.romaneios r on r.id = l.romaneio_id join estoque.envios e on e.id = l.envio_id
+      where r.status in ('conferido', 'aguardando_nota') and coalesce(e.tipo, 'remessa') = 'remessa' group by l.codigo9, l.codigo`;
+    const identL = await identificarCodigos(tx, leit.filter(l => !txt(l.codigo)).map(l => String(l.codigo9)));
+    const transito = leit.map(l => ({ codigo: txt(l.codigo) ? chaveCodigo(l.codigo) : identL.get(normCod(l.codigo9))?.codigo || "", qtd: Number(l.qtd) }));
+    const reservado = (await tx`select i.codigo, sum(i.qtd)::int qtd from estoque.romaneio_itens i
+      join estoque.romaneios r on r.id = i.romaneio_id join estoque.envios e on e.id = r.envio_id
+      where e.status = 'aberto' and coalesce(e.tipo, 'remessa') = 'remessa' and r.numero > 0
+        and r.status in ('planejado', 'iniciado') group by i.codigo`).map(r => ({ codigo: chaveCodigo(r.codigo), qtd: Number(r.qtd) }));
+    const status = statusPorCodigo({ saldo, locais, transito, reservado });
+    const r = agruparTipos(painel, pecas, status);
+    const [{ n }] = await tx`select count(*)::int n from estoque.livro`;
+    return { painel, ...r, livroVazio: !n };
+  },
+
   // Composição da máquina (tela Cadastros): lança máxima e, por linha da RELAÇÃO, quantidade na máquina e subdivisão
   async composicao_listar(tx, p, c) {
     const [aba] = await tx`select aba, lancas, lanca_max from estoque.relacao_abas where lower(aba) = lower(${txt(p.modelo)})`;
@@ -1094,7 +1139,7 @@ const MODOS: Record<string, Modo> = {
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
                         "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo"];
+const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });

@@ -17,7 +17,7 @@ const servidor = http.createServer((req, res) => {
 });
 
 (async () => {
-  const { calcularDashboard, chaveInv } =
+  const { calcularDashboard, chaveInv, agruparTipos, statusPorCodigo } =
     await import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", "dashboard.mjs")).href);
 
   // ---------- Dados inventados ----------
@@ -48,6 +48,21 @@ const servidor = http.createServer((req, res) => {
       const sel = p.gt ? doModelo.filter(g => g === p.gt) : doModelo;
       const inventariados = new Set(movs.filter(m => p.numinvs.includes(m.num_inv)).map(m => chaveInv(m.c9, m.id)));
       return { modelo: p.modelo, ...calcularDashboard({ aba: abas[p.modelo], itens, gts: sel, machinecards, ajustes: [], inventariados }) };
+    },
+    // Torres/Base: duas torres com tipo, uma sem tipo, um chumbador; saldo no pátio, obra e sinistro + reservado
+    dashboard_tipos: (p) => {
+      const pecas = [
+        { codigo: "C028047332111", codigoExib: "C028.047-332.111", descricao: "ELEMENTO DE TORRE 4.14M - 256 HC", categoria: "torre", comp_m: 4.14, torre_tipo: "256HC", torre_subclasse: "torre" },
+        { codigo: "C028047337111", codigoExib: "C028.047-337.111", descricao: "ELEMENTO DE TORRE BASE 12,42M - 256HC", categoria: "torre", comp_m: 12.42, torre_tipo: "256HC", torre_subclasse: "base" },
+        { codigo: "C053002332111", codigoExib: "C053.002-332.111", descricao: "ELEMENTO DE TORRE 5,8M 500 HC", categoria: "torre", comp_m: 5.8 },
+        { codigo: "C055339501000", codigoExib: "C055.339-501.000", descricao: "CHUMBADOR 256HC", categoria: "chumbador", torre_tipo: "256HC" },
+      ];
+      const status = statusPorCodigo({ locais: [{ id: 1, tipo: "patio" }, { id: 2, tipo: "obra" }, { id: 3, tipo: "sinistro" }],
+        saldo: [{ local_id: 1, codigo: "C028047332111", qtd: 10 }, { local_id: 2, codigo: "C028047332111", qtd: 4 },
+                { local_id: 3, codigo: "C028047332111", qtd: 1 }, { local_id: 1, codigo: "C028047337111", qtd: 2 },
+                { local_id: 1, codigo: "C055339501000", qtd: 3 }],
+        reservado: [{ codigo: "C028047332111", qtd: 3 }] });
+      return { painel: p.painel, ...agruparTipos(p.painel, pecas, status), livroVazio: false };
     },
     me: () => ({ usuario: "real", papeis: ["cadastro"] }),
     opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: [], transportadoras: [], motoristas: [], placas: [] }),
@@ -95,7 +110,7 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(await page.locator('.nav button[data-screen="dashboard"]').count(), 1);
     await page.evaluate(() => showScreen("dashboard"));
     await page.waitForFunction(() => !document.getElementById("db-modelo").disabled);
-    assert.strictEqual(await page.locator(".db-aba:disabled").count(), 3);
+    assert.strictEqual(await page.locator(".db-aba:disabled").count(), 2, "Por localização e Quantitativo ainda em breve");
     assert.match(await texto("#db-inv-resumo"), /Inventário 5, 6/, "todos os inventários marcados, em ordem");
     console.log("ok - Dashboard abre com modelos e inventários (todos marcados)");
 
@@ -141,6 +156,28 @@ const servidor = http.createServer((req, res) => {
     assert.match(await texto("#db-gauge"), /33,3%/);
     assert.deepStrictEqual(S.chamadas.filter(c => c.modo === "dashboard_maquina").pop().numinvs, ["5"]);
     console.log("ok - GT único e inventários marcados mudam o percentual");
+
+    // C2) Abas Torres e Base da grua: barras empilhadas e tabela com pesquisa
+    await page.click("#db-aba-torres");
+    await page.waitForSelector("#db-tipos-graficos .db-grafico");
+    assert.ok(await page.isHidden("#db-painel-maquina"));
+    const titulos = await page.locator(".db-grafico-titulo").allTextContents();
+    assert.deepStrictEqual(titulos, ["Torre base", "Torre telescopáveis", "Torre"]);
+    const barraTorre = page.locator(".db-grafico").nth(2).locator(".db-barra-tipo").first();
+    assert.strictEqual(await barraTorre.locator(".db-barra-rotulo").textContent(), "4,14 m / 256HC");
+    assert.deepStrictEqual(await barraTorre.locator(".db-seg").allTextContents(), ["7", "4", "3", "1"]);
+    assert.strictEqual(await barraTorre.locator(".db-barra-total").textContent(), "15");
+    assert.match(await texto("#db-tipos-avisos"), /1 torre\(s\) sem subclasse\/tipo/);
+    assert.strictEqual(await page.locator("#db-tipos-tabela tbody tr").count(), 3);
+    await page.fill("#db-tipos-busca", "base 12");
+    assert.strictEqual(await page.locator("#db-tipos-tabela tbody tr").count(), 1);
+    assert.deepStrictEqual(await page.locator("#db-tipos-tabela tbody tr td.db-num").allTextContents(), ["2", "0", "0", "0"]);
+    await page.click("#db-aba-base");
+    await page.waitForFunction(() => document.querySelectorAll(".db-grafico-titulo")[2]?.textContent === "Chumbador");
+    assert.deepStrictEqual(S.chamadas.filter(c => c.modo === "dashboard_tipos").map(c => c.painel), ["torres", "base"]);
+    await page.click("#db-aba-maquina");
+    assert.ok(await page.isVisible("#db-painel-maquina"));
+    console.log("ok - Abas Torres e Base da grua: barras empilhadas, aviso de torre sem tipo e pesquisa na tabela");
 
     // D) Cadastros → Composição da máquina: lança máxima, quantidade e subdivisão
     await page.evaluate(() => showScreen("cadastros"));

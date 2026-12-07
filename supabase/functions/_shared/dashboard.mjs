@@ -127,3 +127,116 @@ export function calcularDashboard(dados) {
   const ok = subdivisoes.reduce((a, s) => a + s.ok, 0), total = subdivisoes.reduce((a, s) => a + s.total, 0);
   return { lanca_max: lancaMax, pct: pct(ok, total), ok, total, gts: dados.gts, subdivisoes, fora, avisos };
 }
+
+// ---------- Dashboard "Torres" e "Base da grua" ----------
+// Painel da peça pelo grupo da RELAÇÃO (nunca pela descrição). Dentro das torres, subclasse e tipo vêm do cadastro da
+// peça (pecas.torre_subclasse / torre_tipo); comprimento = pecas.comp_m. Status pelo saldo do livro (estoque.saldo):
+// Disponível = pátios; não disponível = Em obra (obras + em trânsito numa remessa) + Reservado (envio aberto ainda no
+// pátio) + Sinistro.
+
+export const PAINEIS_TIPOS = {
+  torres: [
+    { chave: "base", nome: "Torre base" },
+    { chave: "telescopagem", nome: "Torre telescopáveis" },
+    { chave: "torre", nome: "Torre" },
+  ],
+  base: [
+    { chave: "carro_inferior", nome: "Carro inferior / Base cruciforme" },
+    { chave: "adaptador", nome: "Adaptador de torre" },
+    { chave: "chumbador", nome: "Chumbador" },
+  ],
+};
+export const STATUS_TIPOS = ["disponivel", "em_obra", "reservado", "sinistro"];
+
+const semAcento = v => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+// Grupo da RELAÇÃO → categoria ("torre", "adaptador", "chumbador", "carro_inferior") ou "" (fora destes painéis)
+export function categoriaDoGrupo(grupo) {
+  const g = semAcento(grupo);
+  if (/ADAPTADOR/.test(g)) return "adaptador";
+  if (/^TORRES?$/.test(g)) return "torre";
+  if (/^CHUMBADOR/.test(g)) return "chumbador";
+  if (/CARRO INFERIOR|^TRUCK|PES FIX|CRUCIF/.test(g)) return "carro_inferior";
+  return "";
+}
+// Categoria de cada Código C: a mais frequente entre as linhas da RELAÇÃO (o mesmo código pode estar em vários modelos)
+export function categoriasPorCodigo(itens) {
+  const cont = {};
+  for (const it of itens) {
+    const cat = categoriaDoGrupo(it.grupo), k = chaveCodigo(it.codigo_lbr);
+    if (!cat || !/^C\d{12}$/.test(k)) continue;
+    const c = (cont[k] = cont[k] || {});
+    c[cat] = (c[cat] || 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(cont).map(([k, c]) => [k, Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]]));
+}
+
+// Status por Código C.
+// saldo: [{local_id, codigo, qtd}] · locais: [{id, tipo}] · transito: [{codigo, qtd}] (leituras de remessa conferida /
+// aguardando nota: ainda no pátio no livro, mas já saíram) · reservado: [{codigo, qtd}] (peças de envio de remessa aberto
+// em romaneio planejado/iniciado)
+export function statusPorCodigo({ saldo = [], locais = [], transito = [], reservado = [] }) {
+  const tipo = Object.fromEntries(locais.map(l => [Number(l.id), l.tipo]));
+  const m = {};
+  const de = k => (m[k] = m[k] || { patio: 0, em_obra: 0, reservado: 0, sinistro: 0 });
+  for (const s of saldo) {
+    if (!s.codigo) continue;
+    const t = tipo[Number(s.local_id)], q = Number(s.qtd) || 0;
+    if (t === "patio") de(s.codigo).patio += q;
+    else if (t === "obra") de(s.codigo).em_obra += q;
+    else if (t === "sinistro") de(s.codigo).sinistro += q;
+  }
+  for (const t of transito) if (t.codigo) { const x = de(t.codigo); x.em_obra += Number(t.qtd) || 0; x.patio -= Number(t.qtd) || 0; }
+  for (const r of reservado) if (r.codigo) de(r.codigo).reservado += Number(r.qtd) || 0;
+  const out = {};
+  for (const [k, x] of Object.entries(m)) {
+    out[k] = { disponivel: Math.max(0, x.patio - x.reservado), em_obra: Math.max(0, x.em_obra), reservado: x.reservado,
+               sinistro: Math.max(0, x.sinistro) };
+  }
+  return out;
+}
+
+const fmtComp = v => {
+  const n = Number(v);
+  return v == null || v === "" || isNaN(n) || n <= 0 ? "" : `${String(n).replace(".", ",")} m`;
+};
+const ordemNum = (a, b) => String(a).localeCompare(String(b), "pt-BR", { numeric: true });
+
+// pecas: [{codigo, codigoExib, descricao, categoria, torre_tipo, torre_subclasse, comp_m}] · status: saída de statusPorCodigo
+// → { graficos: [{chave, nome, barras: [{rotulo, tipo, comprimento, disponivel, em_obra, reservado, sinistro, total}]}],
+//     linhas: [{codigo, codigoExib, descricao, grafico, tipo, comprimento, disponivel, em_obra, reservado, sinistro, total}],
+//     semTipo: [códigos de torre sem subclasse/tipo no cadastro] }
+export function agruparTipos(painel, pecas, status) {
+  const defs = PAINEIS_TIPOS[painel];
+  if (!defs) throw new Error(`painel desconhecido: ${painel}`);
+  const zero = { disponivel: 0, em_obra: 0, reservado: 0, sinistro: 0 };
+  const graficos = defs.map(d => ({ ...d, barras: [] }));
+  const linhas = [], semTipo = [];
+  for (const p of pecas) {
+    let grafico = "";
+    if (painel === "torres") {
+      if (p.categoria !== "torre") continue;
+      grafico = p.torre_subclasse || "torre";
+      if (!p.torre_subclasse || !p.torre_tipo) semTipo.push(p.codigoExib || p.codigo);
+    } else {
+      if (!["carro_inferior", "adaptador", "chumbador"].includes(p.categoria)) continue;
+      grafico = p.categoria;
+    }
+    const st = { ...zero, ...(status[p.codigo] || {}) };
+    const total = STATUS_TIPOS.reduce((t, k) => t + st[k], 0);
+    const tipo = String(p.torre_tipo ?? "").trim(), comprimento = fmtComp(p.comp_m);
+    linhas.push({ codigo: p.codigo, codigoExib: p.codigoExib || p.codigo, descricao: p.descricao || "", grafico, tipo, comprimento, ...st, total });
+    if (!total) continue;
+    const g = graficos.find(x => x.chave === grafico);
+    const rotulo = painel === "torres" ? `${comprimento || "?"} / ${tipo || "sem tipo"}` : (tipo || p.descricao || p.codigoExib || p.codigo);
+    let b = g.barras.find(x => x.rotulo === rotulo);
+    if (!b) g.barras.push(b = { rotulo, tipo, comprimento, comp: Number(p.comp_m) || 0, ...zero, total: 0 });
+    for (const k of STATUS_TIPOS) b[k] += st[k];
+    b.total += total;
+  }
+  for (const g of graficos) {
+    g.barras.sort((a, b) => ordemNum(a.tipo || "~", b.tipo || "~") || a.comp - b.comp || ordemNum(a.rotulo, b.rotulo));
+    g.barras.forEach(b => delete b.comp);
+  }
+  linhas.sort((a, b) => a.descricao.localeCompare(b.descricao, "pt-BR", { numeric: true }) || ordemNum(a.codigoExib, b.codigoExib));
+  return { graficos, linhas, semTipo };
+}

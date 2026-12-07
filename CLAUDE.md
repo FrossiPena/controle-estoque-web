@@ -153,7 +153,15 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
 - **dashboard** (Painéis, só Supabase via `romPost`): `abrirDashboard` (`dashboard_opcoes`: modelos, GTs, NumInv da
   `movimentacoes`, todos marcados na 1ª vez) → `onModeloDb` (GT opcional = todos do modelo) → `calcularDashboardUI`
   (`dashboard_maquina`) → `renderMeiaPizza` (SVG) e `renderDetalhesDb` ("+ detalhes": subdivisões, faltantes, fora do
-  cálculo); estado `DB`. Abas Por localização / Por tipo de torre / Quantitativo de peças desabilitadas ("em breve").
+  cálculo); estado `DB`. Abas **Torres** e **Base da grua** (`dbAba`, `carregarTiposUI` → modo `dashboard_tipos`,
+  `renderGraficosTipos` barras horizontais empilhadas, `renderTabelaTipos` com pesquisa; estado `DB.tipos`): peça no painel
+  só pelo grupo da RELAÇÃO (`categoriaDoGrupo` em `_shared/dashboard.mjs`: TORRE / ADAPTADOR / CHUMBADOR / CARRO INFERIOR,
+  TRUCK, PÉS FIXOS, BASE CRUCIFORME); subclasse (base/telescopagem/torre) e tipo da torre (256HC…) em `pecas.torre_subclasse`/
+  `torre_tipo` (Cadastros → Peças; migration `20261210120000_dashboard_tipos`), comprimento = `pecas.comp_m`. Status
+  (`statusPorCodigo`): Disponível = saldo nos pátios − reservado; Em obra = obras + trânsito de remessa (conferido/aguardando
+  nota); Reservado = itens de romaneio planejado/iniciado de remessa aberta; Sinistro. Sem lançamento no livro, avisa.
+  As planilhas "Estoque GRUA elementos"/"Planilha Mestre Gruas" são só referência: nada de saldo/obras vem delas.
+  Abas Por localização / Quantitativo de peças desabilitadas ("em breve").
   Usuário `consulta` não vê (não chama o Supabase).
 - **estoquelocal** (Estoque por local, só Supabase): abas `elAba` Por local (`carregarEstoqueLocais` = `saldo_locais` →
   `abrirEstoqueLocal` = `saldo_local` → `renderEstoqueLocal`, por GT/pool) e Por GT (`carregarSaldoGt` = `saldo_gt` →
@@ -177,5 +185,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tela.test.js` e `livro.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js` e `livro.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

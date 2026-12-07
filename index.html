@@ -1,13 +1,13 @@
-<!-- index.html - v6.9.0 (Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.10.0 (Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.9.0" />
+  <meta name="app-version" content="v6.10.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.9.0" />
+  <link rel="stylesheet" href="style.css?v=6.10.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -519,11 +519,13 @@
     <section class="frame" id="screen-dashboard" hidden>
       <h2>Dashboard</h2>
       <div class="db-abas" role="tablist">
-        <button type="button" class="db-aba ativa" role="tab" aria-selected="true">Por máquina</button>
+        <button type="button" id="db-aba-maquina" class="db-aba ativa" role="tab" aria-selected="true">Por máquina</button>
+        <button type="button" id="db-aba-torres" class="db-aba" role="tab" aria-selected="false">Torres</button>
+        <button type="button" id="db-aba-base" class="db-aba" role="tab" aria-selected="false">Base da grua</button>
         <button type="button" class="db-aba" role="tab" disabled title="Em breve">Por localização<small>em breve</small></button>
-        <button type="button" class="db-aba" role="tab" disabled title="Em breve">Por tipo de torre<small>em breve</small></button>
         <button type="button" class="db-aba" role="tab" disabled title="Em breve">Quantitativo de peças<small>em breve</small></button>
       </div>
+      <div id="db-painel-maquina">
       <p class="secao-info">
         Máquina completa na lança máxima do modelo (Cadastros → Composição da máquina). Escolha só o modelo para
         somar todos os GTs, ou um GT.
@@ -548,6 +550,29 @@
         <div id="db-avisos"></div>
         <button type="button" id="db-btn-detalhes" class="db-btn-detalhes">+ detalhes</button>
         <div id="db-detalhes" hidden></div>
+      </div>
+      </div>
+
+      <!-- Torres / Base da grua: peças pelo grupo da RELAÇÃO, quantidades pelo saldo do livro -->
+      <div id="db-painel-tipos" hidden>
+        <p class="secao-info" id="db-tipos-info"></p>
+        <p class="db-tipos-legenda">
+          <span class="db-cor db-cor-disponivel"></span>Disponível
+          <span class="db-cor db-cor-em_obra"></span>Em obra
+          <span class="db-cor db-cor-reservado"></span>Reservado
+          <span class="db-cor db-cor-sinistro"></span>Sinistro
+        </p>
+        <p id="db-tipos-status" class="secao-info"></p>
+        <div id="db-tipos-avisos"></div>
+        <div id="db-tipos-graficos"></div>
+        <label class="campo-label" for="db-tipos-busca">Pesquisar</label>
+        <input type="search" id="db-tipos-busca" placeholder="Descrição ou código" autocomplete="off" />
+        <div class="db-tabela-wrap">
+          <table class="db-tabela" id="db-tipos-tabela">
+            <thead><tr><th>Descrição</th><th>Disponível</th><th>Em obra</th><th>Reservado</th><th>Sinistro</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -848,7 +873,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.9.0"></script>
+  <script src="app.js?v=6.10.0"></script>
 </body>
 </html>
 
