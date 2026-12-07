@@ -1,3 +1,5 @@
+// v6.8.1 - Menu: "Inventário de peças" dividido em "Consultar" (Consultar ítem, Consultar inventário, Equipamento, Acessórios)
+//          e "Inventariar" (Cadastro Acessórios, Inventário ítem)
 // v6.8.0 - Movimentação de peças (Supabase): envio Remessa / Retorno (obra → Real) / Transferência (obra → obra), retorno e
 //          transferência montados com as peças que constam na obra de origem; leitura de peça fora da origem pede CONFIRMO;
 //          Consultar ítem com "Localização e histórico"; tela Estoque por local; espelho Supabase religado
@@ -83,7 +85,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.8.0";
+const APP_VERSION = "v6.8.1";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";

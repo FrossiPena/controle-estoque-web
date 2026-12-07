@@ -1,13 +1,13 @@
-<!-- index.html - v6.8.0 (Estoque por local + movimentação + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.8.1 (Estoque por local + movimentação + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.8.0" />
+  <meta name="app-version" content="v6.8.1" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.8.0" />
+  <link rel="stylesheet" href="style.css?v=6.8.1" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -68,13 +68,16 @@
 
     <nav class="nav">
       <div class="nav-grupo">
-        <div class="nav-titulo">Inventário de peças</div>
+        <div class="nav-titulo">Consultar</div>
         <button type="button" data-screen="consulta" class="active"><svg class="ico" aria-hidden="true"><use href="#ic-qr"/></svg>Consultar ítem</button>
         <button type="button" data-screen="inventario"><svg class="ico" aria-hidden="true"><use href="#ic-lista"/></svg>Consultar inventário</button>
-        <button type="button" data-screen="cadastro"><svg class="ico" aria-hidden="true"><use href="#ic-prancheta"/></svg>Inventário ítem</button>
-        <button type="button" data-screen="cadacess"><svg class="ico" aria-hidden="true"><use href="#ic-etiqueta"/></svg>Cadastro Acessórios</button>
         <button type="button" data-screen="equipamento"><svg class="ico" aria-hidden="true"><use href="#ic-grua"/></svg>Equipamento</button>
         <button type="button" data-screen="acessorios"><svg class="ico" aria-hidden="true"><use href="#ic-chave"/></svg>Acessórios</button>
+      </div>
+      <div class="nav-grupo">
+        <div class="nav-titulo">Inventariar</div>
+        <button type="button" data-screen="cadacess"><svg class="ico" aria-hidden="true"><use href="#ic-etiqueta"/></svg>Cadastro Acessórios</button>
+        <button type="button" data-screen="cadastro"><svg class="ico" aria-hidden="true"><use href="#ic-prancheta"/></svg>Inventário ítem</button>
       </div>
       <div class="nav-grupo">
         <div class="nav-titulo">Painéis</div>
@@ -827,7 +830,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.8.0"></script>
+  <script src="app.js?v=6.8.1"></script>
 </body>
 </html>
 
