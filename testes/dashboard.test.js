@@ -22,8 +22,8 @@ const { pathToFileURL } = require("url");
     ({ linha_planilha: linha, codigo_lbr: codigo, descricao, grupo: "", gt: "", subdivisao, qtd, qtd_maquina: null, ...extra });
   const itens = [
     it(4, "", "LANÇA", "lanca", {}),                                                          // título de grupo
-    it(5, "C051.023-611.111", "LANÇA 1 - PÉ", "lanca", { "75m": 1, "70m": 1 }),
-    it(6, "C051.001-621.111", "LANÇA 2", "lanca", { "75m": 2 }, { compat1: "C051.001-622.111" }),
+    it(5, "C051.023-611.111", "LANÇA 1 - PÉ", "lanca", { "75m": 1, "70m": 1 }, { grupo: "LANÇA" }),
+    it(6, "C051.001-621.111", "LANÇA 2", "lanca", { "75m": 2 }, { compat1: "C051.001-622.111", grupo: " Tirantes  da lança " }),
     it(7, "C051.001-699.111", "LANÇA SÓ 70", "lanca", { "70m": 1 }),                           // fora da lança máx.
     it(8, "C051.045-411.000", "CABINE", "cabine_pivo", { "75m": 1 }),
     it(9, "C028.047-310.000", "CARRO INFERIOR", "carro_inferior", {}, { qtd_maquina: 1 }),     // qtd da composição
@@ -67,6 +67,14 @@ const { pathToFileURL } = require("url");
   assert.strictEqual(r.ok, 3); assert.strictEqual(r.total, 5); assert.strictEqual(r.pct, 60);
   assert.deepStrictEqual(r.fora.map(f => f.descricao), ["TORRE 12,41"]);
   assert.ok(sub("lanca").faltantes.some(f => f.descricao === "LANÇA 2" && f.ids.includes("200 / 1")));
+  // Todas as peças com cada ID marcado (verde/vermelho na tela), compatível e ajuste indicados
+  assert.deepStrictEqual(sub("lanca").itens.map(i => [i.descricao, i.ok, i.total]), [["LANÇA 1 - PÉ", 1, 1], ["LANÇA 2", 1, 2]]);
+  assert.deepStrictEqual(sub("lanca").itens[1].ids.map(m => [m.id, m.codigo9, m.ok, m.compat]),
+    [["1", "200", false, ""], ["1", "201", true, "C051.001-622.111"]]);
+  // Grupos da RELAÇÃO dentro do bloco, na ordem da planilha
+  assert.deepStrictEqual(sub("lanca").grupos, [{ grupo: "LANÇA", ok: 1, total: 1, pct: 100 }, { grupo: "TIRANTES DA LANÇA", ok: 1, total: 2, pct: 50 }]);
+  assert.deepStrictEqual(sub("lanca").itens.map(i => i.grupo), ["LANÇA", "TIRANTES DA LANÇA"]);
+  assert.deepStrictEqual(sub("cabine_pivo").itens[0].ids, [{ codigo9: "401", id: "9", ok: true, compat: "", ajuste: true, inclusao: false }]);
 
   // Todos os GTs do modelo (GT-01 + GT-02)
   r = calcularDashboard({ aba, itens, gts: ["GT-01", "GT-02"], machinecards, ajustes, inventariados });

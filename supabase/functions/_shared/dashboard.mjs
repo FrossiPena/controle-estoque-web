@@ -19,7 +19,7 @@ export const SUBDIVISOES = [
   { chave: "lanca", nome: "Lança", extras: ["Tirantes, trolley e moitão"] },
 ];
 
-const norm = v => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+const norm = v => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 export const normCod = v => String(v ?? "").trim().replace(/\.0+$/, "").replace(/^0+(?=.)/, "");
 export const chaveInv = (c9, id) => `${normCod(c9)}|${normCod(id)}`;
 const temCodigo = v => /[0-9A-Za-z]/.test(String(v ?? ""));
@@ -65,7 +65,10 @@ export function mapaMachineCards(gt, machinecards, ajustes) {
 
 // dados: { aba: {aba, lancas, lanca_max}, itens: relacao_itens do modelo, gts: [gt], machinecards, ajustes,
 //          inventariados: Set de chaveInv(c9, id) já filtrado pelos inventários marcados }
-// → { lanca_max, pct, ok, total, gts, subdivisoes: [{chave, nome, extras, ok, total, pct, pecas, faltantes}],
+// → { lanca_max, pct, ok, total, gts, subdivisoes: [{chave, nome, extras, ok, total, pct, pecas,
+//       grupos: [{grupo, ok, total, pct}] (grupos da RELAÇÃO no bloco, na ordem da planilha),
+//       itens: [{gt, grupo, descricao, codigo, qtd, ok, total, ids: [{codigo9, id, ok, compat, ajuste, inclusao}], semMachineCard}],
+//       faltantes}],
 //     fora: [{descricao, codigo}], avisos }
 export function calcularDashboard(dados) {
   const avisos = [];
@@ -77,11 +80,12 @@ export function calcularDashboard(dados) {
 
   const pecas = (dados.itens || []).filter(it => temCodigo(it.codigo_lbr ?? it.codigo))
     .map(it => ({ ...it, codigo: String(it.codigo_lbr ?? it.codigo).trim(), q: qtdMaquina(it, lancaMax),
+                  grupoNome: String(it.grupo ?? "").replace(/\s+/g, " ").trim().toUpperCase() || "SEM GRUPO",
                   compat: [it.compat1, it.compat2, it.compat3, it.compat4, ...(it.compat || [])].filter(temCodigo) }))
     .filter(it => it.q > 0);
   if (dados.aba && lancaMax && !pecas.length) avisos.push(`Nenhuma peça com quantidade na lança ${lancaMax}: preencha a Composição da máquina.`);
 
-  const subs = Object.fromEntries(SUBDIVISOES.map(s => [s.chave, { ...s, ok: 0, total: 0, pecas: 0, faltantes: [] }]));
+  const subs = Object.fromEntries(SUBDIVISOES.map(s => [s.chave, { ...s, ok: 0, total: 0, pecas: 0, itens: [], faltantes: [] }]));
   const fora = [];
   pecas.filter(it => !subs[it.subdivisao]).forEach(it => fora.push({ descricao: it.descricao, codigo: it.codigo, qtd: it.q }));
 
@@ -92,10 +96,16 @@ export function calcularDashboard(dados) {
       if (!s) return;
       if (it.gt && norm(it.gt) !== norm(gt)) return;
       const achados = [];
-      [it.codigo, ...it.compat].forEach(cod => (mapa[chaveCodigo(cod)] || []).forEach(mc => achados.push(mc.ajuste || mc)));
+      [it.codigo, ...it.compat].forEach((cod, i) => (mapa[chaveCodigo(cod)] || []).forEach(mc => achados.push({
+        ...(mc.ajuste || mc), compat: i > 0 ? String(cod).trim() : "", ajuste: !!mc.ajuste, inclusao: !!mc.inclusao })));
       const ok = achados.filter(mc => inv.has(chaveInv(mc.codigo9, mc.id))).length;
       const total = Math.max(achados.length, it.q);
       s.ok += ok; s.total += total; s.pecas++;
+      // Todas as peças (verde = completa, vermelho = falta), como na tela Equipamento
+      s.itens.push({ gt, grupo: it.grupoNome, descricao: it.descricao, codigo: it.codigo, qtd: it.q, ok, total,
+        ids: achados.map(mc => ({ codigo9: mc.codigo9, id: mc.id, ok: inv.has(chaveInv(mc.codigo9, mc.id)),
+                                  compat: mc.compat, ajuste: mc.ajuste, inclusao: mc.inclusao })),
+        semMachineCard: Math.max(it.q - achados.length, 0) });
       if (ok < total) {
         s.faltantes.push({ gt, descricao: it.descricao, codigo: it.codigo, qtd: it.q, ok, total,
           ids: achados.filter(mc => !inv.has(chaveInv(mc.codigo9, mc.id))).map(mc => `${mc.codigo9} / ${mc.id}`),
@@ -105,7 +115,15 @@ export function calcularDashboard(dados) {
   });
 
   const pct = (ok, total) => total ? Math.round((ok / total) * 1000) / 10 : 0;
-  const subdivisoes = Object.values(subs).map(s => ({ ...s, pct: pct(s.ok, s.total) }));
+  // Grupos da RELAÇÃO dentro de cada bloco, na ordem da planilha
+  const subdivisoes = Object.values(subs).map(s => {
+    const grupos = new Map();
+    s.itens.forEach(i => {
+      const g = grupos.get(i.grupo) || { grupo: i.grupo, ok: 0, total: 0 };
+      g.ok += i.ok; g.total += i.total; grupos.set(i.grupo, g);
+    });
+    return { ...s, pct: pct(s.ok, s.total), grupos: [...grupos.values()].map(g => ({ ...g, pct: pct(g.ok, g.total) })) };
+  });
   const ok = subdivisoes.reduce((a, s) => a + s.ok, 0), total = subdivisoes.reduce((a, s) => a + s.total, 0);
   return { lanca_max: lancaMax, pct: pct(ok, total), ok, total, gts: dados.gts, subdivisoes, fora, avisos };
 }

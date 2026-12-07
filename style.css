@@ -1,4 +1,4 @@
-/* style_v6.7.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.7.1.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -678,7 +678,11 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .db-sub-num{ font-weight: 700; color: #374151; white-space: nowrap; }
 .db-barra{ grid-column: 1 / -1; height: 8px; border-radius: 4px; background: #e3e7ef; overflow: hidden; }
 .db-barra-cheia{ height: 100%; background: var(--bg); }
-.db-falta{ border-top: 1px solid #e3e7ef; padding: 6px 0; overflow-wrap: anywhere; }
+.db-itens{ margin: 6px 0 4px; overflow-wrap: anywhere; }
+.db-grupo{ border-top: 1px solid #e3e7ef; margin-left: 8px; }
+.db-grupo summary{ padding: 8px 0; }
+.db-grupo-nome{ font-weight: 600; font-size: 12px; overflow-wrap: anywhere; }
+.db-grupo .db-barra{ height: 5px; }
 .db-fora summary{ display: block; font-weight: 700; color: #6b7280; }
 
 /* Cadastros → Composição da máquina */

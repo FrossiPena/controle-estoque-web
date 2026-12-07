@@ -112,6 +112,23 @@ const servidor = http.createServer((req, res) => {
     assert.deepStrictEqual(subs, ["Carro inferior", "Cabine e pivô", "Contra lança", "Lança"]);
     assert.match(await texto("#db-detalhes"), /Lança\s*100% · 2\/2/);
     assert.match(await texto("#db-detalhes"), /Cabo de aço \(em breve\)/);
+    // Peças da subdivisão como no Equipamento: verde = inventariada, vermelho = falta
+    // Dentro de cada bloco, os grupos da RELAÇÃO; dentro do grupo, as peças (verde = inventariada, vermelho = falta)
+    const abrir = async loc => { await loc.locator(":scope > summary").click(); return loc; };
+    const lancaSub = await abrir(page.locator(".db-sub").nth(3));
+    assert.deepStrictEqual(await lancaSub.locator(".db-grupo-nome").allInnerTexts(), ["LANÇA"]);
+    assert.match(await lancaSub.locator(".db-grupo summary").innerText(), /100% · 2\/2/);
+    await abrir(lancaSub.locator(".db-grupo").first());
+    assert.strictEqual(await lancaSub.locator(".eq-item.eq-item-ok").count(), 2, "LANÇA 1 do GT-01 e do GT-02 verdes");
+    assert.strictEqual(await lancaSub.locator(".eq-id.eq-id-ok").count(), 2);
+    const cabine = await abrir(page.locator(".db-sub").nth(1));
+    assert.deepStrictEqual(await cabine.locator(".db-grupo-nome").allInnerTexts(), ["MESA DE GIRO"]);
+    await abrir(cabine.locator(".db-grupo").first());
+    assert.deepStrictEqual(await cabine.locator(".eq-item").evaluateAll(els => els.map(e => e.classList.contains("eq-item-ok"))), [true, false]);
+    assert.strictEqual(await cabine.locator(".eq-item-falta .eq-aviso").innerText(), "Sem machine card no GT");
+    const carroSub = await abrir(page.locator(".db-sub").nth(0));
+    await abrir(carroSub.locator(".db-grupo").first());
+    assert.strictEqual(await carroSub.locator(".eq-item.eq-item-falta").count(), 2);
     assert.match(await page.locator(".db-fora summary").innerText(), /Fora do cálculo \(1\)/);
     console.log("ok - Modelo inteiro soma os GTs: meia pizza, legenda e detalhes por subdivisão");
 

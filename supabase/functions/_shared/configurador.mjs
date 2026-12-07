@@ -20,7 +20,7 @@
 // pelo peso; o que sobrar abre veículo novo. Nada para a execução: o que não cabe vira aviso.
 
 const EPS = 1e-6;
-const norm = v => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+const norm = v => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 export const chaveCodigo = v => {
   const c = (String(v ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").match(/^C\d{12}/) || [""])[0];
   return c || String(v ?? "").toUpperCase().replace(/\.0+$/, "").replace(/[^0-9A-Z]/g, "");

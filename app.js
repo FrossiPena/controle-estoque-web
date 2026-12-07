@@ -1,3 +1,5 @@
+// v6.7.1 - Dashboard: blocos (carro inferior, cabine e pivô, contra lança, lança) montados só pelo grupo da RELAÇÃO; "+ detalhes"
+//          mostra os grupos da planilha e, em cada um, as peças em verde (inventariada) / vermelho (falta), como no Equipamento
 // v6.7.0 - Dashboard (Supabase): "Por máquina" = % inventariado da máquina completa na lança máxima, por modelo
 //          (todos os GTs) ou GT, meia pizza 0–100% e "+ detalhes" por subdivisão (carro inferior, cabine e pivô,
 //          contra lança, lança); abas Por localização/tipo de torre/quantitativo "em breve". Cadastros → Composição
@@ -78,7 +80,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.7.0";
+const APP_VERSION = "v6.7.1";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -4078,16 +4080,20 @@ function renderDetalhesDb(j) {
     barra.appendChild(cheio); sum.appendChild(barra);
     if (s.extras && s.extras.length) sum.appendChild(eqEl("span", "db-sub-extras", "Inclui: " + s.extras.join(" · ")));
     d.appendChild(sum);
-    if (!s.faltantes.length) d.appendChild(eqEl("p", "secao-info", s.total ? "Tudo inventariado." : "Nenhuma peça desta subdivisão na composição."));
-    s.faltantes.forEach(f => {
-      const linha = eqEl("div", "db-falta");
-      linha.appendChild(eqEl("div", "eq-item-titulo", `${f.descricao} · ${f.ok}/${f.total}` + (j.gts.length > 1 ? ` · ${f.gt}` : "")));
-      linha.appendChild(eqEl("div", "eq-item-codigo", f.codigo));
-      const falta = [];
-      if (f.ids.length) falta.push("sem inventário: " + f.ids.join(", "));
-      if (f.semMachineCard) falta.push(`${f.semMachineCard} sem machine card no GT`);
-      if (falta.length) linha.appendChild(eqEl("div", "env-sub", falta.join(" · ")));
-      d.appendChild(linha);
+    const itens = s.itens || [];
+    if (!itens.length) d.appendChild(eqEl("p", "secao-info", "Nenhuma peça desta subdivisão na composição."));
+    // Grupos da RELAÇÃO dentro do bloco; em cada um, as peças como na tela Equipamento (verde = inventariada, vermelho = falta)
+    (s.grupos || []).forEach(g => {
+      const dg = eqEl("details", "db-grupo");
+      const sg = eqEl("summary");
+      sg.appendChild(eqEl("span", "db-grupo-nome", g.grupo));
+      sg.appendChild(eqEl("span", "db-sub-num", `${fmtNum(g.pct)}% · ${g.ok}/${g.total}`));
+      const bg = eqEl("div", "db-barra"), cg = eqEl("div", "db-barra-cheia");
+      cg.style.width = `${Math.max(0, Math.min(100, g.pct))}%`;
+      bg.appendChild(cg); sg.appendChild(bg);
+      dg.appendChild(sg);
+      dg.appendChild(listaPecasDb(itens.filter(f => f.grupo === g.grupo), j.gts.length > 1));
+      d.appendChild(dg);
     });
     box.appendChild(d);
   });
@@ -4097,6 +4103,29 @@ function renderDetalhesDb(j) {
     j.fora.forEach(f => d.appendChild(eqEl("div", "env-sub", `${f.descricao} · ${f.codigo} · ×${f.qtd}`)));
     box.appendChild(d);
   }
+}
+
+// Peças de um grupo do Dashboard: cartão verde/vermelho e cada ID, como na tela Equipamento
+function listaPecasDb(itens, mostrarGt) {
+  const ul = eqEl("ul", "eq-lista db-itens");
+  itens.forEach(f => {
+    const card = eqEl("li", "eq-item " + (f.ok >= f.total && f.total > 0 ? "eq-item-ok" : "eq-item-falta"));
+    card.appendChild(eqEl("div", "eq-item-titulo", f.descricao));
+    card.appendChild(eqEl("div", "eq-item-codigo", `${f.codigo} · ${f.ok}/${f.total}` + (mostrarGt ? ` · ${f.gt}` : "")));
+    const ids = eqEl("div", "eq-item-ids");
+    if (!f.ids.length) ids.appendChild(eqEl("span", "eq-aviso", "Sem machine card no GT"));
+    f.ids.forEach(mc => {
+      const chip = eqEl("span", "eq-id " + (mc.ok ? "eq-id-ok" : "eq-id-falta"),
+        `[ID = ${mc.id}]` + (mc.compat ? ` (compatível ${mc.compat})` : ""));
+      chip.title = `Código 9 ${mc.codigo9}: ` + (mc.ok ? "inventariado" : "sem registro nos inventários selecionados");
+      if (mc.ajuste || mc.inclusao) chip.appendChild(eqEl("span", "eq-tag-ajuste", mc.ajuste ? "AJUSTE" : "INCLUSÃO"));
+      ids.appendChild(chip);
+    });
+    if (f.ids.length && f.semMachineCard) ids.appendChild(eqEl("span", "eq-aviso", `faltam ${f.semMachineCard}`));
+    card.appendChild(ids);
+    ul.appendChild(card);
+  });
+  return ul;
 }
 
 /* ---------- Cadastros → Composição da máquina (composicao_listar / composicao_salvar) ---------- */

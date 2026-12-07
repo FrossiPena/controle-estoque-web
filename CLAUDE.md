@@ -92,7 +92,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   Clientes: obra = cliente com pai_id (pode ter CNPJ próprio, SPE); no novo envio a Obra é a lista do cliente + obras.
 - Dashboard (só Supabase; o Google está sendo abandonado): migration `20261207120000_dashboard.sql` —
   `relacao_abas.lanca_max` (lança da máquina completa; vazio = maior lança da aba), `relacao_itens.subdivisao`
-  (carro_inferior/cabine_pivo/contra_lanca/lanca/fora, sugerida por `estoque.subdivisao_sugerida`) e `relacao_itens.qtd_maquina`
+  (carro_inferior/cabine_pivo/contra_lanca/lanca/fora, só pelo grupo da RELAÇÃO: `estoque.subdivisao_do_grupo` + gatilho, migration `20261207130000_dashboard_grupo`; nunca pela descrição; "+ detalhes" mostra os grupos da planilha dentro de cada bloco) e `relacao_itens.qtd_maquina`
   (quantidade na máquina completa; null = qtd da lança máxima). Não mexe em `qtd`/`lancas` (o configurador do envio usa).
   Cálculo puro em `supabase/functions/_shared/dashboard.mjs` (mesma regra do Equipamento: machine cards do GT + AJUSTE +
   compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)

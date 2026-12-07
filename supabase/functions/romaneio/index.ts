@@ -1,3 +1,4 @@
+// romaneio v1.7 - dashboard_maquina devolve, por bloco, os grupos da RELAÇÃO e todas as peças com cada ID inventariado ou não
 // romaneio v1.6 - Dashboard "Por máquina" (dashboard_opcoes, dashboard_maquina: qualquer usuário logado, mesmo sem papel)
 //                  e Composição da máquina (composicao_listar/composicao_salvar: lança máxima, qtd e subdivisão por linha)
 // romaneio v1.5 - carreta 0 = limbo do envio (peças tiradas de uma carreta sem destino ainda): mover_item para "limbo",
@@ -16,7 +17,7 @@ import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
 import { calcularDashboard, lancaMaxima, chaveInv } from "../_shared/dashboard.mjs";
 
-const VERSION = "romaneio-v1.6";
+const VERSION = "romaneio-v1.7";
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -46,7 +47,7 @@ const json = (req: Request, obj: unknown, status = 200) => new Response(JSON.str
 
 const txt = (v: unknown) => String(v ?? "").trim();
 const normCod = (v: unknown) => txt(v).replace(/\.0+$/, "").replace(/^0+(?=.)/, "");
-const normNome = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+const normNome = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .replace(/\s+/g, " ").trim().toLowerCase();
 const num = (v: unknown) => { const s = txt(v).replace(",", "."); return s && !isNaN(Number(s)) ? Number(s) : null; };
 const int = (v: unknown) => { const n = parseInt(txt(v), 10); if (!n) throw new Error("id inválido"); return n; };
