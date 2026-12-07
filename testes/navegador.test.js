@@ -113,10 +113,18 @@ const servidor = http.createServer((req, res) => {
 
     // F) Consulta: gruas aplicáveis com compatíveis e ajuste
     await page.evaluate(() => showScreen("consulta"));
+    // Blocos que abrem e fecham: resultado escondido até consultar; QR e manual abrem um de cada vez
+    assert.ok(await page.locator("#cons-resultado").isHidden());
+    assert.ok(await page.locator("#campo1").isHidden());
+    await page.click("#cons-qr summary");
+    await page.click("#cons-manual summary");
+    assert.strictEqual(await page.evaluate(() => document.getElementById("cons-qr").open), false);
     await page.fill("#campo1", "146000042"); await page.fill("#campo2", "");
     await page.click("#btn-consultar-consulta");
     await page.waitForFunction(() => /Compatíveis/.test(document.getElementById("gruas-aplicaveis").value));
     assert.match(await page.inputValue("#gruas-aplicaveis"), /Aplicações \(M\): GT-26\nCompatíveis: GT-09 → C051.001-631.111/);
+    assert.ok(await page.locator("#gruas-aplicaveis").isVisible());
+    assert.ok(await page.locator("#ult-data").isVisible());
     await page.fill("#campo1", "958152101");
     await page.click("#btn-consultar-consulta");
     await page.waitForFunction(() => /Por ajuste/.test(document.getElementById("gruas-aplicaveis").value));

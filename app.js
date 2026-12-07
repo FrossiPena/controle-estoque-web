@@ -1,3 +1,5 @@
+// v6.6.0 - Consultar ítem em blocos que abrem e fecham: "Leitura de QR Code" e "Consulta manual" (um de cada vez;
+//          fechar o do QR desliga a câmera); resultado, último inventário e dados completos só aparecem após consultar
 // v6.5.2 - Menu: grupos "Inventário de peças" (Consultar ítem, Consultar inventário, Inventário ítem = antiga
 //          Cadastro, Cadastro Acessórios, Equipamento, Acessórios) e "Remessa de grua" (Envio de grua/romaneios,
 //          Cadastros/clientes, obras, transportadoras); topo e textos usam os nomes novos
@@ -72,7 +74,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.5.2";
+const APP_VERSION = "v6.6.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -533,6 +535,11 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // Consultar ítem: fechar o bloco da leitura de QR desliga a câmera
+  document.getElementById("cons-qr")?.addEventListener("toggle", e => {
+    if (!e.target.open) pararLeitor();
+  });
+
   // ESC fecha o menu
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMenu();
@@ -892,7 +899,19 @@ function processarQRCode(qrCodeMessage) {
    CONSULTA (Consolidado) - mantém seu fluxo atual
 ========================= */
 
+// Consultar ítem: os blocos do resultado ficam escondidos até a primeira consulta; depois abrem e a tela rola até eles
+function mostrarResultadoConsulta() {
+  const box = document.getElementById("cons-resultado");
+  if (!box) return;
+  box.hidden = false;
+  ["cons-res", "cons-ult"].forEach(id => { const d = document.getElementById(id); if (d) d.open = true; });
+  if (CURRENT_SCREEN === "consulta") {
+    setTimeout(() => box.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+}
+
 function consultarDados() {
+  mostrarResultadoConsulta();
   const parte0 = (document.getElementById("campo1")?.value || "").trim();
   let parte1 = (document.getElementById("campo2")?.value || "").trim();
   const codigoC = (document.getElementById("codigo-c-input")?.value || "").trim();

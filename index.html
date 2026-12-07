@@ -1,13 +1,13 @@
-<!-- index.html - v6.5.2 (Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.6.0 (Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.5.2" />
+  <meta name="app-version" content="v6.6.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.5.2" />
+  <link rel="stylesheet" href="style.css?v=6.6.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -45,6 +45,10 @@
       <symbol id="ic-caminhao" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></symbol>
       <symbol id="ic-pessoas" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3 3 0 0 1 0 6M18 14c2 .7 3 2.8 3 6"/></symbol>
       <symbol id="ic-inseto" viewBox="0 0 24 24"><rect x="8" y="7" width="8" height="13" rx="4"/><path d="M12 11v9M9 4l1.5 2.5M15 4l-1.5 2.5M4 10h4M16 10h4M4 16h4M16 16h4"/></symbol>
+      <symbol id="ic-teclado" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol>
+      <symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+      <symbol id="ic-pino" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+      <symbol id="ic-seta" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
       <symbol id="ic-fechar" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
       <symbol id="ic-sair" viewBox="0 0 24 24"><path d="M14 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3M10 12h11M18 9l3 3-3 3"/></symbol>
     </defs>
@@ -115,126 +119,109 @@
     <!-- Consultar ítem -->
     <section class="frame" id="screen-consulta">
       <h2>Consultar ítem</h2>
+      <p class="secao-info">Escolha como identificar a peça: pela etiqueta (QR Code) ou digitando o código.</p>
 
-      <!-- Seção 1: Leitura do QR Code -->
-      <div class="secao">
-        <h3>1. Leitura do QR Code</h3>
-        <p class="secao-info">
-          Aponte a câmera para o QR Code da etiqueta. Os campos abaixo são preenchidos
-          e a consulta é feita automaticamente.
-        </p>
-
-        <div class="scanner-buttons">
-          <button type="button" onclick="iniciarLeitor()">Iniciar Leitura</button>
-          <button type="button" onclick="pararLeitor()">Parar leitura</button>
-        </div>
-
-        <div id="qr-reader" class="qr-reader"></div>
-        <p id="qr-result" class="qr-status">Aguardando leitura...</p>
-
-        <input type="text" id="codigo-lido" placeholder="Código lido automaticamente" readonly />
-      </div>
-
-      <hr class="sep" />
-
-      <!-- Seção 2: Consulta manual -->
-      <div class="secao">
-        <h3>2. Consulta manual</h3>
-        <p class="secao-info">
-          Sem QR Code? Digite Código 9 + Código individual, ou apenas o Código C
-          (somente números), e toque em Consultar.
-        </p>
-
-        <div class="parsed-fields">
-          <input type="text" id="campo1" placeholder="Codigo 9" />
-          <input type="text" id="campo2" placeholder="Codigo individual" />
-        </div>
-
-        <input type="text" id="codigo-c-input" placeholder="Codigo C - apenas numeros" />
-
-        <button type="button" id="btn-consultar-consulta" onclick="consultarDados()">Consultar</button>
-      </div>
-
-      <hr class="sep" />
-
-      <!-- Seção 3: Resultado da consulta (somente leitura) -->
-      <div class="secao">
-        <h3>3. Resultado da consulta</h3>
-        <p class="secao-info">
-          Informações do cadastro do ítem. Estes campos não são editáveis.
-        </p>
-
-        <label class="campo-label" for="descricao-pt">Descrição em português</label>
-        <input type="text" id="descricao-pt" placeholder="Descrição portugues" readonly />
-
-        <label class="campo-label" for="gruas-aplicaveis">Gruas aplicáveis</label>
-        <textarea id="gruas-aplicaveis" placeholder="Gruas Aplicáveis" readonly></textarea>
-
-        <label class="campo-label" for="correspondencia-exata">Correspondência exata</label>
-        <input type="text" id="correspondencia-exata" placeholder="Correspondência exata" readonly />
-
-        <label class="campo-label" for="resultado-google">Resultado da consulta</label>
-        <input type="text" id="resultado-google" placeholder="Resultado da consulta" readonly />
-      </div>
-
-      <hr class="sep" />
-
-      <!-- Seção 4: Último inventário (somente leitura) -->
-      <div class="secao">
-        <h3>4. Último inventário</h3>
-        <p class="secao-info">
-          Registro mais recente deste ítem na tabela de inventário
-          (busca por Código 9 + Código individual).
-        </p>
-
-        <div class="loc-fields">
-          <div class="loc-row">
-            <label for="ult-data">Data</label>
-            <input type="text" id="ult-data" readonly />
+      <!-- Entrada: cada forma de consulta abre e fecha (details); fechar o QR para a câmera -->
+      <details class="sanfona" id="cons-qr" name="cons-entrada">
+        <summary><svg class="ico" aria-hidden="true"><use href="#ic-qr"/></svg><span>Leitura de QR Code</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+        <div class="sanfona-corpo">
+          <p class="secao-info">Toque em Iniciar leitura e aponte a câmera para a etiqueta. A consulta é feita sozinha.</p>
+          <div class="scanner-buttons">
+            <button type="button" onclick="iniciarLeitor()">Iniciar Leitura</button>
+            <button type="button" onclick="pararLeitor()">Parar leitura</button>
           </div>
 
-          <div class="loc-row">
-            <label for="ult-patio">Pátio</label>
-            <input type="text" id="ult-patio" readonly />
-          </div>
+          <div id="qr-reader" class="qr-reader"></div>
+          <p id="qr-result" class="qr-status">Aguardando leitura...</p>
 
-          <div class="loc-row">
-            <label for="ult-rua">Rua</label>
-            <input type="text" id="ult-rua" readonly />
-          </div>
-
-          <div class="loc-row">
-            <label for="ult-andar">Andar</label>
-            <input type="text" id="ult-andar" readonly />
-          </div>
-
-          <button type="button" id="btn-ult-local" onclick="abrirLocalizacaoUlt()" disabled>Localização</button>
+          <input type="text" id="codigo-lido" placeholder="Código lido automaticamente" readonly />
         </div>
+      </details>
 
-        <div class="foto-links">
-          <button type="button" id="btn-ult-foto1" onclick="abrirFotoUlt(1)" disabled>Abrir Foto 1</button>
-          <button type="button" id="btn-ult-foto2" onclick="abrirFotoUlt(2)" disabled>Abrir Foto 2</button>
-          <button type="button" id="btn-ult-foto3" onclick="abrirFotoUlt(3)" disabled>Abrir Foto 3</button>
-          <button type="button" id="btn-ult-foto4" onclick="abrirFotoUlt(4)" disabled>Abrir Foto 4</button>
+      <details class="sanfona" id="cons-manual" name="cons-entrada">
+        <summary><svg class="ico" aria-hidden="true"><use href="#ic-teclado"/></svg><span>Consulta manual</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+        <div class="sanfona-corpo">
+          <p class="secao-info">Sem QR Code? Digite Código 9 + Código individual, ou apenas o Código C (somente números), e toque em Consultar.</p>
+          <div class="parsed-fields">
+            <input type="text" id="campo1" placeholder="Codigo 9" />
+            <input type="text" id="campo2" placeholder="Codigo individual" />
+          </div>
+
+          <input type="text" id="codigo-c-input" placeholder="Codigo C - apenas numeros" />
+
+          <button type="button" id="btn-consultar-consulta" onclick="consultarDados()">Consultar</button>
         </div>
+      </details>
 
-        <p id="ult-status" class="secao-info"></p>
-      </div>
+      <!-- Resultado: escondido até a primeira consulta (mostrarResultadoConsulta em app.js) -->
+      <div class="cons-resultado" id="cons-resultado" hidden>
+        <details class="sanfona" id="cons-res" open>
+          <summary><svg class="ico" aria-hidden="true"><use href="#ic-info"/></svg><span>Resultado da consulta</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+          <div class="sanfona-corpo">
+            <p class="secao-info">Informações do cadastro do ítem (somente leitura).</p>
+            <label class="campo-label" for="descricao-pt">Descrição em português</label>
+            <input type="text" id="descricao-pt" placeholder="Descrição portugues" readonly />
 
-      <hr class="sep" />
+            <label class="campo-label" for="gruas-aplicaveis">Gruas aplicáveis</label>
+            <textarea id="gruas-aplicaveis" placeholder="Gruas Aplicáveis" readonly></textarea>
 
-      <!-- Seção 5: Dados completos (todas as ocorrências do Código 9) -->
-      <div class="secao">
-        <h3>5. Dados completos</h3>
-        <p class="secao-info">
-          Todas as ocorrências de inventário do Código 9 (qualquer Código individual).
-          Toque em um ítem para abri-lo em Consultar Inventário.
-        </p>
+            <label class="campo-label" for="correspondencia-exata">Correspondência exata</label>
+            <input type="text" id="correspondencia-exata" placeholder="Correspondência exata" readonly />
 
-        <button type="button" id="btn-busca-completa" onclick="buscaCompletaUI()" disabled>Busca completa</button>
+            <label class="campo-label" for="resultado-google">Resultado da consulta</label>
+            <input type="text" id="resultado-google" placeholder="Resultado da consulta" readonly />
+          </div>
+        </details>
 
-        <p id="lista-inv-titulo" class="lista-inv-titulo"></p>
-        <ul id="lista-inv" class="lista-inv"></ul>
+        <details class="sanfona" id="cons-ult" open>
+          <summary><svg class="ico" aria-hidden="true"><use href="#ic-pino"/></svg><span>Último inventário</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+          <div class="sanfona-corpo">
+            <p class="secao-info">Registro mais recente deste ítem (Código 9 + Código individual).</p>
+            <div class="loc-fields">
+              <div class="loc-row">
+                <label for="ult-data">Data</label>
+                <input type="text" id="ult-data" readonly />
+              </div>
+
+              <div class="loc-row">
+                <label for="ult-patio">Pátio</label>
+                <input type="text" id="ult-patio" readonly />
+              </div>
+
+              <div class="loc-row">
+                <label for="ult-rua">Rua</label>
+                <input type="text" id="ult-rua" readonly />
+              </div>
+
+              <div class="loc-row">
+                <label for="ult-andar">Andar</label>
+                <input type="text" id="ult-andar" readonly />
+              </div>
+
+              <button type="button" id="btn-ult-local" onclick="abrirLocalizacaoUlt()" disabled>Localização</button>
+            </div>
+
+            <div class="foto-links">
+              <button type="button" id="btn-ult-foto1" onclick="abrirFotoUlt(1)" disabled>Abrir Foto 1</button>
+              <button type="button" id="btn-ult-foto2" onclick="abrirFotoUlt(2)" disabled>Abrir Foto 2</button>
+              <button type="button" id="btn-ult-foto3" onclick="abrirFotoUlt(3)" disabled>Abrir Foto 3</button>
+              <button type="button" id="btn-ult-foto4" onclick="abrirFotoUlt(4)" disabled>Abrir Foto 4</button>
+            </div>
+
+            <p id="ult-status" class="secao-info"></p>
+          </div>
+        </details>
+
+        <details class="sanfona" id="cons-completo">
+          <summary><svg class="ico" aria-hidden="true"><use href="#ic-lista"/></svg><span>Dados completos</span><svg class="ico seta" aria-hidden="true"><use href="#ic-seta"/></svg></summary>
+          <div class="sanfona-corpo">
+            <p class="secao-info">Todas as ocorrências do Código 9 (qualquer Código individual). Toque em um ítem para abri-lo em Consultar inventário.</p>
+            <button type="button" id="btn-busca-completa" onclick="buscaCompletaUI()" disabled>Busca completa</button>
+
+            <p id="lista-inv-titulo" class="lista-inv-titulo"></p>
+            <ul id="lista-inv" class="lista-inv"></ul>
+          </div>
+        </details>
       </div>
     </section>
 
@@ -753,7 +740,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.5.2"></script>
+  <script src="app.js?v=6.6.0"></script>
 </body>
 </html>
 

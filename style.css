@@ -1,4 +1,4 @@
-/* style_v6.5.2.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.6.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -337,6 +337,44 @@ input, textarea, select {
   margin: 0 0 6px;
   font-size: 12px;
   opacity: .75;
+}
+
+/* Consultar ítem: blocos que abrem e fecham (details/summary) */
+.sanfona{
+  border: 1px solid #dfe5f1;
+  border-radius: 12px;
+  margin-top: 10px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.sanfona[open]{ border-color: #b9c9ef; box-shadow: 0 4px 14px rgba(30,94,255,.08); }
+.sanfona > summary{
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 15px;
+  color: #13254a;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.sanfona > summary::-webkit-details-marker{ display: none; }
+.sanfona > summary:hover{ background: #f5f8ff; }
+.sanfona > summary .ico{ color: var(--bg); }
+.sanfona > summary span{ flex: 1; }
+.sanfona > summary .seta{ color: #8a97b3; transition: transform .2s ease; }
+.sanfona[open] > summary{ background: #f3f6fd; border-bottom: 1px solid #e3e9f5; }
+.sanfona[open] > summary .seta{ transform: rotate(180deg); }
+.sanfona-corpo{ padding: 12px 14px 14px; }
+.sanfona-corpo .scanner-buttons{ margin-top: 4px; }
+.cons-resultado{ margin-top: 18px; padding-top: 4px; border-top: 1px dashed #d6deee; scroll-margin-top: 70px; }
+.cons-resultado[hidden]{ display: none; }
+@media (prefers-reduced-motion: reduce){
+  .sanfona, .sanfona > summary .seta{ transition: none; }
 }
 .campo-label{
   display: block;
