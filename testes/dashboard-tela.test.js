@@ -1,0 +1,158 @@
+// Teste da tela Dashboard e de Cadastros → Composição da máquina, no navegador:
+//   node testes/dashboard-tela.test.js
+// Supabase simulado (Auth + função "romaneio" em memória; dashboard_maquina usa o cálculo de verdade,
+// supabase/functions/_shared/dashboard.mjs, com dados inventados).
+const assert = require("assert");
+const http = require("http"), fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const { chromium } = require("playwright");
+
+const RAIZ = path.join(__dirname, "..");
+const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const servidor = http.createServer((req, res) => {
+  const arq = path.join(RAIZ, decodeURIComponent(new URL(req.url, "http://x").pathname));
+  if (!arq.startsWith(RAIZ) || !fs.existsSync(arq) || fs.statSync(arq).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "Content-Type": TIPOS[path.extname(arq)] || "application/octet-stream" });
+  fs.createReadStream(arq).pipe(res);
+});
+
+(async () => {
+  const { calcularDashboard, chaveInv } =
+    await import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", "dashboard.mjs")).href);
+
+  // ---------- Dados inventados ----------
+  const M = "Grua Y 12";
+  const abas = { [M]: { aba: M, lancas: ["75m", "70m"], lanca_max: null } };
+  const itens = [
+    { linha_planilha: 4, codigo_lbr: "", descricao: "LANÇA", grupo: "", gt: "", qtd: {}, qtd_maquina: null, subdivisao: "lanca" },
+    { linha_planilha: 5, codigo_lbr: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", grupo: "LANÇA", gt: "", qtd: { "75m": 1 }, qtd_maquina: null, subdivisao: "lanca" },
+    { linha_planilha: 6, codigo_lbr: "C051.045-411.000", descricao: "CABINE", grupo: "MESA DE GIRO", gt: "", qtd: { "75m": 1 }, qtd_maquina: null, subdivisao: "cabine_pivo" },
+    { linha_planilha: 7, codigo_lbr: "C028.047-310.000", descricao: "CARRO INFERIOR", grupo: "CARRO INFERIOR", gt: "", qtd: {}, qtd_maquina: 1, subdivisao: "carro_inferior" },
+    { linha_planilha: 8, codigo_lbr: "C028.047-331.111", descricao: "TORRE 12,41", grupo: "TORRE", gt: "", qtd: { "75m": 2 }, qtd_maquina: null, subdivisao: "fora" },
+  ];
+  const gts = [{ gt: "GT-01", modelo: M }, { gt: "GT-02", modelo: M }];
+  const machinecards = [
+    { gt: "GT-01", codigo_c: "C051.023-611.111", codigo9: "100", id_individual: "1" },
+    { gt: "GT-01", codigo_c: "C051.045-411.000", codigo9: "400", id_individual: "1" },
+    { gt: "GT-02", codigo_c: "C051.023-611.111", codigo9: "100", id_individual: "2" },
+  ];
+  // Inventário 5: LANÇA 1 do GT-01; inventário 6: LANÇA 1 do GT-02 e cabine do GT-01
+  const movs = [{ num_inv: "5", c9: "100", id: "1" }, { num_inv: "6", c9: "100", id: "2" }, { num_inv: "6", c9: "400", id: "1" }];
+
+  const S = { chamadas: [], salvos: [] };
+  const MODOS = {
+    dashboard_opcoes: () => ({ modelos: Object.values(abas).map(a => ({ ...a, lanca_max: a.lanca_max || "75m" })), gts,
+      numinvs: [{ num_inv: "6", registros: 2 }, { num_inv: "5", registros: 1 }] }),
+    dashboard_maquina: (p) => {
+      const doModelo = gts.filter(g => g.modelo === p.modelo).map(g => g.gt);
+      const sel = p.gt ? doModelo.filter(g => g === p.gt) : doModelo;
+      const inventariados = new Set(movs.filter(m => p.numinvs.includes(m.num_inv)).map(m => chaveInv(m.c9, m.id)));
+      return { modelo: p.modelo, ...calcularDashboard({ aba: abas[p.modelo], itens, gts: sel, machinecards, ajustes: [], inventariados }) };
+    },
+    me: () => ({ usuario: "real", papeis: ["cadastro"] }),
+    opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: [], transportadoras: [], motoristas: [], placas: [] }),
+    composicao_listar: (p) => ({ aba: p.modelo, lancas: abas[p.modelo].lancas, lanca_max: abas[p.modelo].lanca_max, lanca_ref: "75m",
+      itens, podeEditar: true }),
+    composicao_salvar: (p) => {
+      S.salvos.push(p);
+      if ("lanca_max" in p) abas[p.modelo].lanca_max = p.lanca_max || null;
+      (p.itens || []).forEach(d => Object.assign(itens.find(i => i.linha_planilha === d.linha_planilha), d,
+        "qtd_maquina" in d ? { qtd_maquina: d.qtd_maquina === "" ? null : Number(d.qtd_maquina) } : {}));
+      return { alteradas: (p.itens || []).length + ("lanca_max" in p ? 1 : 0) };
+    },
+  };
+
+  await new Promise(r => servidor.listen(0, r));
+  const url = `http://localhost:${servidor.address().port}/index.html`;
+  const b = await chromium.launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+    await ctx.addInitScript(() => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify({ user: "real", pass: "x" })); });
+    await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
+    await ctx.route("https://script.google.com/**", r => r.fulfill({ body: JSON.stringify({ ok: true, version: "mock", gts: [] }), contentType: "application/json" }));
+    await ctx.route("https://*.supabase.co/**", r => {
+      const req = r.request(), u = new URL(req.url());
+      const cab = { "Access-Control-Allow-Origin": "*" };
+      if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
+      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok", expires_in: 3600 }) });
+      if (u.pathname === "/functions/v1/romaneio") {
+        const p = JSON.parse(req.postData());
+        S.chamadas.push(p);
+        const fn = MODOS[p.modo];
+        const out = fn ? fn(p) : { ok: false, error: "modo " + p.modo };
+        return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(out.ok === false ? out : { ok: true, ...out }) });
+      }
+      r.fulfill({ status: 404, body: "" });
+    });
+
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on("pageerror", e => erros.push(e.message));
+    await page.goto(url);
+    const texto = sel => page.locator(sel).innerText();
+
+    // A) Menu → Dashboard; abas futuras desabilitadas
+    assert.strictEqual(await page.locator('.nav button[data-screen="dashboard"]').count(), 1);
+    await page.evaluate(() => showScreen("dashboard"));
+    await page.waitForFunction(() => !document.getElementById("db-modelo").disabled);
+    assert.strictEqual(await page.locator(".db-aba:disabled").count(), 3);
+    assert.match(await texto("#db-inv-resumo"), /Inventário 5, 6/, "todos os inventários marcados, em ordem");
+    console.log("ok - Dashboard abre com modelos e inventários (todos marcados)");
+
+    // B) Modelo inteiro (todos os GTs): GT-01 (lança 1/1, cabine 1/1, carro 0/1) + GT-02 (lança 1/1, cabine 0/1, carro 0/1)
+    await page.selectOption("#db-modelo", M);
+    await page.waitForFunction(() => !document.getElementById("db-resultado").hidden);
+    assert.strictEqual(await page.locator("#db-gt option").count(), 3);
+    assert.match(await texto("#db-gauge"), /50%/);
+    assert.match(await texto("#db-legenda"), /3 de 6 peças inventariadas · 2 GTs \(GT-01, GT-02\) · lança 75m/);
+    assert.ok(await page.isHidden("#db-detalhes"));
+    await page.click("#db-btn-detalhes");
+    assert.ok(await page.isVisible("#db-detalhes"));
+    const subs = await page.locator(".db-sub:not(.db-fora) .db-sub-nome").allInnerTexts();
+    assert.deepStrictEqual(subs, ["Carro inferior", "Cabine e pivô", "Contra lança", "Lança"]);
+    assert.match(await texto("#db-detalhes"), /Lança\s*100% · 2\/2/);
+    assert.match(await texto("#db-detalhes"), /Cabo de aço \(em breve\)/);
+    assert.match(await page.locator(".db-fora summary").innerText(), /Fora do cálculo \(1\)/);
+    console.log("ok - Modelo inteiro soma os GTs: meia pizza, legenda e detalhes por subdivisão");
+
+    // C) Um GT e desmarcar um inventário
+    await page.selectOption("#db-gt", "GT-01");
+    await page.waitForFunction(() => /2 de 3/.test(document.getElementById("db-legenda").textContent));
+    await page.click("#db-inv summary");
+    await page.locator('#db-inv-opcoes input[value="6"]').uncheck();
+    await page.waitForFunction(() => /1 de 3/.test(document.getElementById("db-legenda").textContent));
+    assert.match(await texto("#db-gauge"), /33,3%/);
+    assert.deepStrictEqual(S.chamadas.filter(c => c.modo === "dashboard_maquina").pop().numinvs, ["5"]);
+    console.log("ok - GT único e inventários marcados mudam o percentual");
+
+    // D) Cadastros → Composição da máquina: lança máxima, quantidade e subdivisão
+    await page.evaluate(() => showScreen("cadastros"));
+    await page.waitForFunction(() => /papéis: cadastro/.test(document.getElementById("cad-status").textContent));
+    await page.selectOption("#cad-tabela", "composicao");
+    assert.ok(await page.isHidden("#cad-busca"));
+    await page.selectOption("#comp-modelo", M);
+    await page.waitForSelector("#comp-salvar");
+    assert.strictEqual(await page.locator(".comp-item").count(), 4, "título de grupo não é linha editável");
+    await page.fill("#comp-lanca-max", "70m");
+    const carro = page.locator('.comp-item[data-linha="7"]');
+    await carro.locator(".comp-qtd").fill("2");
+    await page.locator('.comp-item[data-linha="8"] .comp-sub').selectOption("lanca");
+    await page.click("#comp-salvar");
+    await page.waitForFunction(() => /Salvo/.test(document.getElementById("comp-msg")?.textContent || ""));
+    assert.deepStrictEqual(S.salvos.pop(), { modo: "composicao_salvar", modelo: M, lanca_max: "70m",
+      itens: [{ linha_planilha: 7, qtd_maquina: "2" }, { linha_planilha: 8, subdivisao: "lanca" }] });
+    await page.selectOption("#cad-tabela", "pecas");
+    assert.ok(await page.isVisible("#cad-busca"), "outros cadastros voltam a ter a busca");
+    console.log("ok - Composição da máquina salva lança máxima, quantidade e subdivisão (só o que mudou)");
+
+    // E) Usuário consulta não vê o Dashboard
+    await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });
+    assert.ok(await page.isHidden('.nav button[data-screen="dashboard"]'));
+
+    assert.deepStrictEqual(erros, []);
+    console.log("dashboard-tela.test.js: OK");
+  } finally {
+    await b.close();
+    servidor.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });

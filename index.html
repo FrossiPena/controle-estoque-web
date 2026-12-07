@@ -1,13 +1,13 @@
-<!-- index.html - v6.6.0 (Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.7.0 (Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.6.0" />
+  <meta name="app-version" content="v6.7.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.6.0" />
+  <link rel="stylesheet" href="style.css?v=6.7.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -50,6 +50,7 @@
       <symbol id="ic-pino" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
       <symbol id="ic-seta" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
       <symbol id="ic-fechar" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="ic-painel" viewBox="0 0 24 24"><path d="M3 17a9 9 0 0 1 18 0M12 17l4-5M3 17h3M18 17h3M12 8V5"/></symbol>
       <symbol id="ic-sair" viewBox="0 0 24 24"><path d="M14 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3M10 12h11M18 9l3 3-3 3"/></symbol>
     </defs>
   </svg>
@@ -74,6 +75,10 @@
         <button type="button" data-screen="cadacess"><svg class="ico" aria-hidden="true"><use href="#ic-etiqueta"/></svg>Cadastro Acessórios</button>
         <button type="button" data-screen="equipamento"><svg class="ico" aria-hidden="true"><use href="#ic-grua"/></svg>Equipamento</button>
         <button type="button" data-screen="acessorios"><svg class="ico" aria-hidden="true"><use href="#ic-chave"/></svg>Acessórios</button>
+      </div>
+      <div class="nav-grupo">
+        <div class="nav-titulo">Painéis</div>
+        <button type="button" data-screen="dashboard"><svg class="ico" aria-hidden="true"><use href="#ic-painel"/></svg><span class="nav-txt">Dashboard<small>% inventariado por máquina</small></span></button>
       </div>
       <div class="nav-grupo">
         <div class="nav-titulo">Remessa de grua</div>
@@ -467,6 +472,42 @@
       <div id="eq-lista" class="eq-lista"></div>
     </section>
 
+    <!-- Dashboard (Supabase) -->
+    <section class="frame" id="screen-dashboard" hidden>
+      <h2>Dashboard</h2>
+      <div class="db-abas" role="tablist">
+        <button type="button" class="db-aba ativa" role="tab" aria-selected="true">Por máquina</button>
+        <button type="button" class="db-aba" role="tab" disabled title="Em breve">Por localização<small>em breve</small></button>
+        <button type="button" class="db-aba" role="tab" disabled title="Em breve">Por tipo de torre<small>em breve</small></button>
+        <button type="button" class="db-aba" role="tab" disabled title="Em breve">Quantitativo de peças<small>em breve</small></button>
+      </div>
+      <p class="secao-info">
+        Máquina completa na lança máxima do modelo (Cadastros → Composição da máquina). Escolha só o modelo para
+        somar todos os GTs, ou um GT.
+      </p>
+
+      <label class="campo-label" for="db-modelo">Modelo</label>
+      <select id="db-modelo" disabled><option value="">Carregando…</option></select>
+
+      <label class="campo-label" for="db-gt">GT</label>
+      <select id="db-gt" disabled><option value="">Todos os GTs do modelo</option></select>
+
+      <label class="campo-label">Inventário(s) considerados</label>
+      <details class="eq-inv" id="db-inv">
+        <summary id="db-inv-resumo">Carregando…</summary>
+        <div class="eq-inv-opcoes" id="db-inv-opcoes"></div>
+      </details>
+
+      <p id="db-status" class="secao-info"></p>
+      <div id="db-resultado" hidden>
+        <div class="db-gauge" id="db-gauge"></div>
+        <p class="db-legenda" id="db-legenda"></p>
+        <div id="db-avisos"></div>
+        <button type="button" id="db-btn-detalhes" class="db-btn-detalhes">+ detalhes</button>
+        <div id="db-detalhes" hidden></div>
+      </div>
+    </section>
+
     <!-- Ajuste de machine card (aberto a partir do Inventário ítem) -->
     <section class="frame" id="screen-ajuste" hidden>
       <h2>Ajuste de machine card</h2>
@@ -694,6 +735,7 @@
         <option value="transportadoras">Transportadoras</option>
         <option value="motoristas">Motoristas (e últimas placas)</option>
         <option value="usuario_papeis">Usuários e papéis</option>
+        <option value="composicao">Composição da máquina (lança máxima)</option>
       </select>
       <div class="env-acoes">
         <input type="search" id="cad-busca" placeholder="Buscar" />
@@ -740,7 +782,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.6.0"></script>
+  <script src="app.js?v=6.7.0"></script>
 </body>
 </html>
 

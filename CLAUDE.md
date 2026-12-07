@@ -90,6 +90,14 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   Tela da carreta: seção no fim "Itens não apropriados a carreta alguma" (`renderLimboRomaneio`, "Trazer para esta carreta"),
   com aviso acima das peças que rola até ela. Envio: aberto/concluido/excluido (atualizarEnvio).
   Clientes: obra = cliente com pai_id (pode ter CNPJ próprio, SPE); no novo envio a Obra é a lista do cliente + obras.
+- Dashboard (só Supabase; o Google está sendo abandonado): migration `20261207120000_dashboard.sql` —
+  `relacao_abas.lanca_max` (lança da máquina completa; vazio = maior lança da aba), `relacao_itens.subdivisao`
+  (carro_inferior/cabine_pivo/contra_lanca/lanca/fora, sugerida por `estoque.subdivisao_sugerida`) e `relacao_itens.qtd_maquina`
+  (quantidade na máquina completa; null = qtd da lança máxima). Não mexe em `qtd`/`lancas` (o configurador do envio usa).
+  Cálculo puro em `supabase/functions/_shared/dashboard.mjs` (mesma regra do Equipamento: machine cards do GT + AJUSTE +
+  compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)
+  e `composicao_listar`/`composicao_salvar` (papel cadastro; log em `cadastro_log` tabela "composicao").
+  Lê a `movimentacoes` do Supabase: sem a carga inicial da Movimentacoes o dashboard fica perto de 0%.
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Frontend
@@ -123,6 +131,12 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   para cá em `processarQRCode` —, mover, fotos `enviarFotoRomaneio`, `salvarDadosRomaneio`, `confirmarRomaneio`); estado `ENV`,
   papéis `envPode`. Peça não encontrada → "Registrar ajuste" (`abrirAjuste`, `AJ.voltar = "envio"`).
 - **cadastros** (7): `abrirCadastros`, `carregarCadastro`, `editarCadastro`, `salvarCadastro` (`cad_listar`/`cad_salvar`); estado `CAD`.
+  Opção "Composição da máquina": `carregarComposicao`/`renderComposicao`/`salvarComposicao` (lança máxima, qtd e subdivisão); estado `COMP`.
+- **dashboard** (Painéis, só Supabase via `romPost`): `abrirDashboard` (`dashboard_opcoes`: modelos, GTs, NumInv da
+  `movimentacoes`, todos marcados na 1ª vez) → `onModeloDb` (GT opcional = todos do modelo) → `calcularDashboardUI`
+  (`dashboard_maquina`) → `renderMeiaPizza` (SVG) e `renderDetalhesDb` ("+ detalhes": subdivisões, faltantes, fora do
+  cálculo); estado `DB`. Abas Por localização / Por tipo de torre / Quantitativo de peças desabilitadas ("em breve").
+  Usuário `consulta` não vê (não chama o Supabase).
 - **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`, credenciais em `localStorage.ce_auth`.
 Estado da tela Equipamento em `EQ` (caches `lancasPorGrua`, `mcPorGt`…); helpers `eqGetJson`, `eqChaveC`, `eqNorm`, `eqEl`.
 Caixas de inventário (Equipamento, Consultar Inventário, Acessórios; cada tela com sua seleção): `buscarInvResumo`,
@@ -139,5 +153,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js` e `envio-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js` e `dashboard-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

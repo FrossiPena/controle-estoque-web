@@ -1,3 +1,5 @@
+// romaneio v1.6 - Dashboard "Por máquina" (dashboard_opcoes, dashboard_maquina: qualquer usuário logado, mesmo sem papel)
+//                  e Composição da máquina (composicao_listar/composicao_salvar: lança máxima, qtd e subdivisão por linha)
 // romaneio v1.5 - carreta 0 = limbo do envio (peças tiradas de uma carreta sem destino ainda): mover_item para "limbo",
 //                  romaneio devolve as peças do limbo; o limbo não se lê, fotografa nem confirma; envio não conclui com peças nele
 // romaneio v1.4 - prévia devolve peso/comprimento por peça (arrastar entre veículos); envio com detalhe=true traz as peças de cada romaneio
@@ -12,8 +14,9 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
+import { calcularDashboard, lancaMaxima, chaveInv } from "../_shared/dashboard.mjs";
 
-const VERSION = "romaneio-v1.5";
+const VERSION = "romaneio-v1.6";
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -604,6 +607,93 @@ const MODOS: Record<string, Modo> = {
     return { excluidos: alvo.length, envio };
   },
 
+  // ---------- Dashboard (leitura: qualquer usuário logado, mesmo sem papel) ----------
+  async dashboard_opcoes(tx) {
+    const modelos = (await tx`select aba, lancas, lanca_max from estoque.relacao_abas order by aba`)
+      .map(a => ({ aba: a.aba, lancas: a.lancas, lanca_max: lancaMaxima(a) }));
+    const gts = await tx`select gt, modelo from estoque.validacao where gt <> '' order by gt`;
+    const numinvs = await tx`select num_inv, count(*)::int registros from estoque.movimentacoes
+                             where apagado_em is null and coalesce(num_inv, '') <> '' group by num_inv`;
+    return { modelos, gts, numinvs };
+  },
+
+  async dashboard_maquina(tx, p) {
+    const modelo = txt(p.modelo);
+    if (!modelo) throw new Recusa("escolha o modelo");
+    const [aba] = await tx`select aba, lancas, lanca_max from estoque.relacao_abas where lower(aba) = lower(${modelo})`;
+    const itens = aba ? await tx`select linha_planilha, grupo, descricao, codigo_lbr, compat1, compat2, compat3, compat4, gt,
+                                        qtd, qtd_maquina, subdivisao from estoque.relacao_itens
+                                 where aba = ${aba.aba} order by linha_planilha` : [];
+    const doModelo = (await tx`select gt from estoque.validacao where gt <> '' and lower(modelo) = lower(${modelo}) order by gt`)
+      .map(r => txt(r.gt));
+    const gts = txt(p.gt) ? doModelo.filter(g => normNome(g) === normNome(p.gt)) : doModelo;
+    if (txt(p.gt) && !gts.length) throw new Recusa(`GT ${txt(p.gt)} não é do modelo ${modelo}`);
+    const gtsLower = gts.map(g => g.toLowerCase());
+    const machinecards = await tx`select codigo9, id_individual, codigo_c, gt from estoque.machinecards
+                                  where lower(gt) = any(${gtsLower})`;
+    const ajustes = await tx`select gt, posicao, c9_antigo, id_antigo, c9_novo, id_novo from estoque.ajustes
+                             where lower(gt) = any(${gtsLower}) order by id`;
+    // Inventariados: só os pares código 9 + individual destas máquinas, nos inventários marcados (todos se não vier)
+    const c9s = [...new Set([...machinecards.map(m => normCod(m.codigo9)), ...ajustes.map(a => normCod(a.c9_novo))].filter(Boolean))];
+    const sel = Array.isArray(p.numinvs) ? (p.numinvs as unknown[]).map(txt) : null;
+    const movs = c9s.length ? await tx`select campo1, campo2 from estoque.movimentacoes
+                                       where apagado_em is null and campo1_norm = any(${c9s})
+                                         and (${sel === null} or num_inv = any(${sel || []}))` : [];
+    const inventariados = new Set(movs.map(m => chaveInv(m.campo1, m.campo2)));
+    return { modelo, ...calcularDashboard({ aba: aba || null, itens: itens.map(i => ({ ...i, qtd_maquina: i.qtd_maquina == null ? null : Number(i.qtd_maquina) })),
+                                            gts, machinecards, ajustes, inventariados }) };
+  },
+
+  // Composição da máquina (tela Cadastros): lança máxima e, por linha da RELAÇÃO, quantidade na máquina e subdivisão
+  async composicao_listar(tx, p, c) {
+    const [aba] = await tx`select aba, lancas, lanca_max from estoque.relacao_abas where lower(aba) = lower(${txt(p.modelo)})`;
+    if (!aba) throw new Recusa("modelo sem aba da RELAÇÃO no Supabase");
+    const itens = (await tx`select linha_planilha, grupo, descricao, codigo_lbr, gt, qtd, qtd_maquina, subdivisao
+                            from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
+      .map(i => ({ ...i, qtd_maquina: i.qtd_maquina == null ? null : Number(i.qtd_maquina) }));
+    return { aba: aba.aba, lancas: aba.lancas, lanca_max: aba.lanca_max, lanca_ref: lancaMaxima(aba), itens,
+             podeEditar: pode(c, "cadastro") };
+  },
+
+  async composicao_salvar(tx, p, c) {
+    exigir(c, "cadastro");
+    const [aba] = await tx`select aba, lancas, lanca_max from estoque.relacao_abas where lower(aba) = lower(${txt(p.modelo)}) for update`;
+    if (!aba) throw new Recusa("modelo sem aba da RELAÇÃO no Supabase");
+    const mudancas: unknown[] = [];
+    if ("lanca_max" in p) {
+      const l = txt(p.lanca_max).replace(/\s+/g, "").replace(/\.(?=\d)/, ",");
+      if (l && !/^\d+(,\d+)?m$/i.test(l)) throw new Recusa('lança máxima no formato "75m" ou "36,7m"');
+      if ((l || null) !== aba.lanca_max) {
+        await tx`update estoque.relacao_abas set lanca_max = ${l || null} where aba = ${aba.aba}`;
+        mudancas.push({ lanca_max: { de: aba.lanca_max, para: l || null } });
+      }
+    }
+    const SUBS = ["carro_inferior", "cabine_pivo", "contra_lanca", "lanca", "fora"];
+    for (const it of (Array.isArray(p.itens) ? p.itens : []) as Array<Record<string, unknown>>) {
+      const linha = int(it.linha_planilha);
+      const [antes] = await tx`select qtd_maquina, subdivisao from estoque.relacao_itens where aba = ${aba.aba} and linha_planilha = ${linha}`;
+      if (!antes) throw new Recusa(`linha ${linha} não existe na composição`);
+      const d: Record<string, unknown> = {};
+      if ("qtd_maquina" in it) {
+        const q = txt(it.qtd_maquina) === "" ? null : num(it.qtd_maquina);
+        if (q != null && q < 0) throw new Recusa(`linha ${linha}: quantidade negativa`);
+        d.qtd_maquina = q;
+      }
+      if ("subdivisao" in it) {
+        if (!SUBS.includes(txt(it.subdivisao))) throw new Recusa(`linha ${linha}: subdivisão inválida`);
+        d.subdivisao = txt(it.subdivisao);
+      }
+      if (!Object.keys(d).length) continue;
+      await tx`update estoque.relacao_itens set ${tx(d)} where aba = ${aba.aba} and linha_planilha = ${linha}`;
+      mudancas.push({ linha, de: { qtd_maquina: antes.qtd_maquina == null ? null : Number(antes.qtd_maquina), subdivisao: antes.subdivisao }, para: d });
+    }
+    if (mudancas.length) {
+      await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
+               values (${c.usuario}, 'composicao', ${aba.aba}, null, ${tx.json(mudancas as postgres.JSONValue)})`;
+    }
+    return { alteradas: mudancas.length };
+  },
+
   async cad_listar(tx, p, c) {
     const def = CADASTROS[txt(p.tabela)];
     if (!def) throw new Recusa("cadastro inválido");
@@ -685,7 +775,9 @@ const MODOS: Record<string, Modo> = {
 };
 
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
-                        "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar"];
+                        "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar"];
+// Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
+const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
@@ -714,7 +806,7 @@ Deno.serve(async (req) => {
 
   if (modo === "me") return json(req, { ok: true, version: VERSION, usuario, papeis });
   if (!MODOS[modo]) return json(req, { ok: false, version: VERSION, error: "modo inválido ou ausente" });
-  if (!papeis.length) return json(req, { ok: false, semPermissao: true, version: VERSION, error: `usuário ${usuario} sem papel no envio de grua (peça a um admin)` });
+  if (!papeis.length && !MODOS_SEM_PAPEL.includes(modo)) return json(req, { ok: false, semPermissao: true, version: VERSION, error: `usuário ${usuario} sem papel no envio de grua (peça a um admin)` });
   if (papeis.length === 1 && papeis[0] === "consulta" && MODOS_GRAVACAO.includes(modo)) {
     return json(req, { ok: false, semPermissao: true, version: VERSION, error: "usuário de consulta não pode gravar" });
   }

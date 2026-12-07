@@ -17,6 +17,7 @@ npm run test:converter   # conversor das planilhas para o Supabase (não precisa
 npm run test:envio       # conversor do envio de grua (não precisa do Playwright)
 npm run test:configurador # lista de peças e distribuição nos veículos (MOSTRAR=1 imprime os veículos)
 npm run test:envio-tela  # telas Envio de grua e Cadastros (Chromium; função romaneio simulada)
+npm run test:dashboard   # cálculo do dashboard + tela Dashboard e Composição da máquina (Chromium)
 npm run test:navegador   # app no navegador (Chromium headless)
 npm run test:duplo       # alimentação dupla Google + Supabase (Chromium headless)
 npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/Safari)
@@ -45,6 +46,12 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `envio-tela.test.js`: telas 6) Envio de grua e 7) Cadastros com Auth e função `romaneio` simulados em memória
   (a prévia usa o configurador de verdade): novo envio → prévia → redistribuir → salvar → leitura ok / mover / fora do
   envio com CONFIRMO / não encontrada → ajuste → dados da carreta → confirmar; cadastro de peça; sem papel; consulta.
+  O SQL da função não é testado aqui.
+- `dashboard.test.js`: `supabase/functions/_shared/dashboard.mjs` com dados inventados: lança máxima (informada ou a
+  maior), quantidade da composição × da lança, ajuste (substituição e inclusão), compatível, peça só de um GT, todos os
+  GTs somados, nenhum inventário, avisos de modelo sem lança/composição.
+- `dashboard-tela.test.js`: tela Dashboard (modelo inteiro × um GT, inventários marcados, meia pizza, "+ detalhes",
+  abas futuras desabilitadas) e Cadastros → Composição da máquina (salva só o que mudou); consulta não vê.
   O SQL da função não é testado aqui.
 - `foto.test.js`: `reduzirFoto`/`uploadFotoParaLinha` no Chromium e no WebKit (Safari): foto 4032x3024 chega com
   1080 no lado menor, foto com rotação EXIF continua em pé, foto pequena vai como está.

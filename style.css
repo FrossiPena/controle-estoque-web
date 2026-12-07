@@ -1,4 +1,4 @@
-/* style_v6.6.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.7.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -653,3 +653,40 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .env-limbo .env-mini{ margin-top: 6px; }
 .env-limbo-aviso{ margin: 4px 0; }
 .env-link{ background: transparent; border: 0; padding: 0; color: #8a5a00; font-weight: 700; text-decoration: underline; cursor: pointer; text-align: left; }
+
+/* Dashboard */
+.db-abas{ display: flex; gap: 6px; overflow-x: auto; margin: 0 0 10px; padding-bottom: 2px; }
+.db-aba{ flex: 0 0 auto; width: auto; margin: 0; padding: 8px 12px; border-radius: 999px; border: 1px solid #c9d2e3;
+  background: #f3f5f9; color: #0b1f44; font-size: 13px; font-weight: 700; display: flex; flex-direction: column; align-items: center; line-height: 1.2; }
+.db-aba small{ font-weight: 400; font-size: 10px; opacity: .8; }
+.db-aba.ativa{ background: var(--bg); border-color: var(--bg); color: #fff; }
+.db-aba:disabled{ opacity: .55; cursor: not-allowed; }
+.db-gauge{ max-width: 320px; margin: 12px auto 0; }
+.db-gauge svg{ display: block; width: 100%; height: auto; }
+.db-arco-fundo, .db-arco{ fill: none; stroke-width: 22; stroke-linecap: butt; }
+.db-arco-fundo{ stroke: #e3e7ef; }
+.db-bom{ stroke: #16a34a; }
+.db-medio{ stroke: #d97706; }
+.db-baixo{ stroke: #dc2626; }
+.db-pct{ font-size: 30px; font-weight: 800; fill: #0b1f44; }
+.db-escala{ font-size: 11px; fill: #6b7280; }
+.db-legenda{ text-align: center; font-size: 13px; color: #374151; margin: 4px 0 8px; }
+.db-btn-detalhes{ width: 100%; margin-top: 6px; }
+.db-sub{ border: 1px solid #d7dbe2; border-radius: 8px; margin: 8px 0; background: #f6f7f9; padding: 0 10px; font-size: 13px; }
+.db-sub summary{ cursor: pointer; padding: 10px 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
+.db-sub-nome{ font-weight: 700; font-size: 14px; }
+.db-sub-num{ font-weight: 700; color: #374151; white-space: nowrap; }
+.db-barra{ grid-column: 1 / -1; height: 8px; border-radius: 4px; background: #e3e7ef; overflow: hidden; }
+.db-barra-cheia{ height: 100%; background: var(--bg); }
+.db-falta{ border-top: 1px solid #e3e7ef; padding: 6px 0; overflow-wrap: anywhere; }
+.db-fora summary{ display: block; font-weight: 700; color: #6b7280; }
+
+/* Cadastros → Composição da máquina */
+.comp-lista{ margin: 8px 0; }
+.comp-item{ display: grid; grid-template-columns: 1fr 64px; gap: 6px 8px; align-items: center; border-bottom: 1px solid #e3e7ef;
+  padding: 6px 0; font-size: 13px; }
+.comp-info{ grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.comp-item .comp-qtd, .comp-item .comp-sub{ margin: 0; }
+.comp-item .comp-sub{ grid-column: 1; grid-row: 2; }
+.comp-item .comp-qtd{ grid-column: 2; grid-row: 2; }
+.db-sub-extras{ grid-column: 1 / -1; font-size: 12px; color: #6b7280; }

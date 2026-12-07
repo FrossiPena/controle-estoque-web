@@ -1,3 +1,7 @@
+// v6.7.0 - Dashboard (Supabase): "Por máquina" = % inventariado da máquina completa na lança máxima, por modelo
+//          (todos os GTs) ou GT, meia pizza 0–100% e "+ detalhes" por subdivisão (carro inferior, cabine e pivô,
+//          contra lança, lança); abas Por localização/tipo de torre/quantitativo "em breve". Cadastros → Composição
+//          da máquina: lança máxima do modelo e, por peça, quantidade na máquina e subdivisão
 // v6.6.0 - Consultar ítem em blocos que abrem e fecham: "Leitura de QR Code" e "Consulta manual" (um de cada vez;
 //          fechar o do QR desliga a câmera); resultado, último inventário e dados completos só aparecem após consultar
 // v6.5.2 - Menu: grupos "Inventário de peças" (Consultar ítem, Consultar inventário, Inventário ítem = antiga
@@ -74,7 +78,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.6.0";
+const APP_VERSION = "v6.7.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -137,6 +141,7 @@ function showScreen(key) {
     cadacess: { id: "screen-cadacess", name: "Cadastro Acessórios" },
     inventario: { id: "screen-inventario", name: "Consultar Inventário" },
     equipamento: { id: "screen-equipamento", name: "Equipamento" },
+    dashboard: { id: "screen-dashboard", name: "Dashboard" },
     acessorios: { id: "screen-acessorios", name: "Acessórios" },
     ajuste: { id: "screen-ajuste", name: "Ajuste de machine card" },
     envio: { id: "screen-envio", name: "Envio de grua" },
@@ -169,6 +174,7 @@ function showScreen(key) {
   if (key === "inventario" && mudou && AUTH.user) carregarInvSel();
   if (key === "acessorios" && mudou && AUTH.user) carregarVigas();
   if (key === "cadacess" && mudou && AUTH.user) carregarCadAcess();
+  if (key === "dashboard" && mudou && AUTH.user) abrirDashboard();
   // Voltando do cadastro de uma peça (divergência do novo envio): mantém o formulário como estava
   if (key === "envio" && mudou && AUTH.user) { if (ENV.manterTela) ENV.manterTela = false; else abrirEnvio(); }
   if (key !== "cadastros" && envEl("cad-voltar-envio")) envEl("cad-voltar-envio").hidden = true;
@@ -3642,6 +3648,8 @@ function campoBuscaTransportadora(oculto, desabilitado) {
 
 async function carregarCadastro() {
   const tabela = envEl("cad-tabela").value;
+  ["cad-busca", "cad-btn-buscar"].forEach(id => envEl(id).hidden = tabela === "composicao");
+  if (tabela === "composicao") { envEl("cad-btn-novo").hidden = true; return carregarComposicao(); }
   if (tabela === "motoristas" && !ENV.opcoes?.transportadoras) { const op = await romPost("opcoes"); if (op.ok) ENV.opcoes = op; }
   envEl("cad-form").hidden = true;
   const lista = envEl("cad-lista"); lista.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
@@ -3969,4 +3977,209 @@ window.addEventListener("DOMContentLoaded", () => {
   envEl("cad-btn-buscar")?.addEventListener("click", carregarCadastro);
   envEl("cad-busca")?.addEventListener("keydown", e => { if (e.key === "Enter") carregarCadastro(); });
   envEl("cad-btn-novo")?.addEventListener("click", () => editarCadastro(null));
+  envEl("db-modelo")?.addEventListener("change", onModeloDb);
+  envEl("db-gt")?.addEventListener("change", calcularDashboardUI);
+  envEl("db-btn-detalhes")?.addEventListener("click", () => {
+    const d = envEl("db-detalhes"); d.hidden = !d.hidden;
+    envEl("db-btn-detalhes").textContent = d.hidden ? "+ detalhes" : "− detalhes";
+  });
 });
+
+/* =========================
+   DASHBOARD (Supabase, função "romaneio": dashboard_opcoes / dashboard_maquina)
+   Por máquina: % inventariado da máquina completa (lança máxima) de um GT ou de todos os GTs do modelo.
+   O cálculo é o da tela Equipamento, feito na função (supabase/functions/_shared/dashboard.mjs).
+========================= */
+
+const DB = { opcoes: null, invSel: new Set(), invIniciado: false, seq: 0, ultimo: null };
+
+function dbStatus(m) { envEl("db-status").textContent = m || ""; }
+
+async function abrirDashboard() {
+  dbStatus("Conectando ao Supabase…");
+  const sel = envEl("db-modelo");
+  const j = await romPost("dashboard_opcoes");
+  if (!j.ok) { dbStatus("Sem acesso ao Supabase: " + (j.error || "acesso negado")); return; }
+  DB.opcoes = j;
+  const atual = sel.value;
+  sel.replaceChildren(); envOpcao(sel, "", "Escolha o modelo");
+  j.modelos.forEach(m => envOpcao(sel, m.aba, m.aba + (m.lanca_max ? ` · lança ${m.lanca_max}` : " · sem lança máxima")));
+  sel.disabled = false;
+  if (atual && j.modelos.some(m => m.aba === atual)) sel.value = atual;
+  // Inventários: todos marcados na primeira vez; depois mantém a escolha (some só o que deixou de existir)
+  const numinvs = ordenarNumInv(j.numinvs.map(n => n.num_inv)).map(n => ({ numInv: n, registros: j.numinvs.find(x => x.num_inv === n).registros }));
+  if (!DB.invIniciado) { numinvs.forEach(n => DB.invSel.add(n.numInv)); DB.invIniciado = true; }
+  else podarSelecaoInv(DB.invSel, numinvs);
+  renderOpcoesInv("db-inv-opcoes", "db-inv-resumo", numinvs, DB.invSel, calcularDashboardUI);
+  if (!numinvs.length) envEl("db-inv-resumo").textContent = "Nenhum inventário no Supabase (carga da Movimentacoes pendente)";
+  dbStatus("");
+  if (sel.value) onModeloDb(); else envEl("db-resultado").hidden = true;
+}
+
+function onModeloDb() {
+  const modelo = envEl("db-modelo").value, gtSel = envEl("db-gt");
+  gtSel.replaceChildren(); envOpcao(gtSel, "", "Todos os GTs do modelo");
+  (DB.opcoes?.gts || []).filter(g => eqNorm(g.modelo) === eqNorm(modelo)).forEach(g => envOpcao(gtSel, g.gt));
+  gtSel.disabled = !modelo;
+  calcularDashboardUI();
+}
+
+async function calcularDashboardUI() {
+  const modelo = envEl("db-modelo").value;
+  const res = envEl("db-resultado");
+  if (!modelo) { res.hidden = true; dbStatus(""); return; }
+  const seq = ++DB.seq;
+  dbStatus("Calculando…");
+  const j = await romPost("dashboard_maquina", { modelo, gt: envEl("db-gt").value, numinvs: [...DB.invSel] });
+  if (seq !== DB.seq) return;   // o usuário trocou a seleção enquanto calculava
+  if (!j.ok) { res.hidden = true; dbStatus("Erro: " + j.error); return; }
+  DB.ultimo = j;
+  dbStatus("");
+  res.hidden = false;
+  renderMeiaPizza(envEl("db-gauge"), j.pct);
+  const gts = j.gts.length === 1 ? j.gts[0] : `${j.gts.length} GTs (${j.gts.join(", ")})`;
+  envEl("db-legenda").textContent = `${fmtNum(j.ok, 0)} de ${fmtNum(j.total, 0)} peças inventariadas · ${gts} · lança ${j.lanca_max || "—"}` +
+    (DB.invSel.size ? "" : " · nenhum inventário marcado");
+  const av = envEl("db-avisos"); av.replaceChildren();
+  j.avisos.forEach(a => av.appendChild(eqEl("p", "eq-aviso", a)));
+  renderDetalhesDb(j);
+}
+
+// Meia pizza de 0 a 100% (SVG próprio): arco de fundo + arco preenchido, número no centro
+function renderMeiaPizza(box, pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const R = 80, cx = 100, cy = 100, ang = Math.PI * (1 - p / 100);
+  const x = cx + R * Math.cos(ang), y = cy - R * Math.sin(ang);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 200 118");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${fmtNum(p)}% inventariado`);
+  const arco = (d, cls) => { const e = document.createElementNS(ns, "path"); e.setAttribute("d", d); e.setAttribute("class", cls); svg.appendChild(e); };
+  arco(`M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`, "db-arco-fundo");
+  if (p > 0) arco(`M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)}`, "db-arco " + (p >= 80 ? "db-bom" : p >= 40 ? "db-medio" : "db-baixo"));
+  const t = (txt, yy, cls) => { const e = document.createElementNS(ns, "text"); e.setAttribute("x", cx); e.setAttribute("y", yy);
+    e.setAttribute("class", cls); e.setAttribute("text-anchor", "middle"); e.textContent = txt; svg.appendChild(e); };
+  t(`${fmtNum(p)}%`, 92, "db-pct");
+  t("0%", 114, "db-escala"); svg.lastChild.setAttribute("x", cx - R);
+  t("100%", 114, "db-escala"); svg.lastChild.setAttribute("x", cx + R);
+  box.replaceChildren(svg);
+}
+
+function renderDetalhesDb(j) {
+  const box = envEl("db-detalhes"); box.replaceChildren();
+  j.subdivisoes.forEach(s => {
+    const d = eqEl("details", "db-sub");
+    const sum = eqEl("summary");
+    sum.appendChild(eqEl("span", "db-sub-nome", s.nome));
+    sum.appendChild(eqEl("span", "db-sub-num", s.total ? `${fmtNum(s.pct)}% · ${s.ok}/${s.total}` : "sem peças"));
+    const barra = eqEl("div", "db-barra"), cheio = eqEl("div", "db-barra-cheia");
+    cheio.style.width = `${Math.max(0, Math.min(100, s.pct))}%`;
+    barra.appendChild(cheio); sum.appendChild(barra);
+    if (s.extras && s.extras.length) sum.appendChild(eqEl("span", "db-sub-extras", "Inclui: " + s.extras.join(" · ")));
+    d.appendChild(sum);
+    if (!s.faltantes.length) d.appendChild(eqEl("p", "secao-info", s.total ? "Tudo inventariado." : "Nenhuma peça desta subdivisão na composição."));
+    s.faltantes.forEach(f => {
+      const linha = eqEl("div", "db-falta");
+      linha.appendChild(eqEl("div", "eq-item-titulo", `${f.descricao} · ${f.ok}/${f.total}` + (j.gts.length > 1 ? ` · ${f.gt}` : "")));
+      linha.appendChild(eqEl("div", "eq-item-codigo", f.codigo));
+      const falta = [];
+      if (f.ids.length) falta.push("sem inventário: " + f.ids.join(", "));
+      if (f.semMachineCard) falta.push(`${f.semMachineCard} sem machine card no GT`);
+      if (falta.length) linha.appendChild(eqEl("div", "env-sub", falta.join(" · ")));
+      d.appendChild(linha);
+    });
+    box.appendChild(d);
+  });
+  if (j.fora.length) {
+    const d = eqEl("details", "db-sub db-fora");
+    d.appendChild(eqEl("summary", "", `Fora do cálculo (${j.fora.length}): torre, chumbador, lastro, contrapeso…`));
+    j.fora.forEach(f => d.appendChild(eqEl("div", "env-sub", `${f.descricao} · ${f.codigo} · ×${f.qtd}`)));
+    box.appendChild(d);
+  }
+}
+
+/* ---------- Cadastros → Composição da máquina (composicao_listar / composicao_salvar) ---------- */
+const COMP_SUBS = [["carro_inferior", "Carro inferior"], ["cabine_pivo", "Cabine e pivô"], ["contra_lanca", "Contra lança"],
+                   ["lanca", "Lança"], ["fora", "Fora do cálculo"]];
+const COMP = { modelo: "", dados: null };
+
+async function carregarComposicao() {
+  const lista = envEl("cad-lista"), form = envEl("cad-form");
+  form.hidden = true; lista.replaceChildren(); envEl("cad-total").textContent = "";
+  if (!DB.opcoes) { const o = await romPost("dashboard_opcoes"); if (o.ok) DB.opcoes = o; }
+  const sel = document.createElement("select"); sel.id = "comp-modelo";
+  envOpcao(sel, "", "Escolha o modelo");
+  (DB.opcoes?.modelos || []).forEach(m => envOpcao(sel, m.aba));
+  sel.value = COMP.modelo;
+  sel.addEventListener("change", () => { COMP.modelo = sel.value; renderComposicao(); });
+  lista.append(eqEl("label", "campo-label", "Modelo"), sel, eqEl("div", "", null));
+  lista.lastChild.id = "comp-corpo";
+  if (COMP.modelo) renderComposicao();
+}
+
+async function renderComposicao() {
+  const corpo = envEl("comp-corpo"); corpo.replaceChildren();
+  if (!COMP.modelo) return;
+  corpo.appendChild(eqEl("p", "secao-info", "Carregando…"));
+  const j = await romPost("composicao_listar", { modelo: COMP.modelo });
+  corpo.replaceChildren();
+  if (!j.ok) { corpo.appendChild(eqEl("p", "eq-aviso", "Erro: " + j.error)); return; }
+  COMP.dados = j;
+  const ed = j.podeEditar;
+  corpo.appendChild(eqEl("label", "campo-label", "Lança máxima (máquina completa)"));
+  const lm = document.createElement("input"); lm.id = "comp-lanca-max"; lm.disabled = !ed;
+  lm.value = j.lanca_max || ""; lm.placeholder = j.lanca_ref ? `${j.lanca_ref} (maior lança da RELAÇÃO)` : "ex.: 60m";
+  lm.setAttribute("list", "comp-lancas");
+  const dl = document.createElement("datalist"); dl.id = "comp-lancas"; (j.lancas || []).forEach(l => envOpcao(dl, l));
+  corpo.append(lm, dl);
+  corpo.appendChild(eqEl("p", "secao-info", "Quantidade em branco = a da coluna da lança máxima na RELAÇÃO. Peças em \"Fora do cálculo\" não entram no %."));
+  const tab = eqEl("div", "comp-lista");
+  j.itens.forEach(it => {
+    const temCod = /[0-9A-Za-z]/.test(it.codigo_lbr || "");
+    if (!temCod) { tab.appendChild(eqEl("h3", "eq-grupo", it.descricao || it.grupo || "")); return; }
+    const lin = eqEl("div", "comp-item"); lin.dataset.linha = it.linha_planilha;
+    const info = eqEl("div", "comp-info");
+    info.appendChild(eqEl("div", "eq-item-titulo", it.descricao || ""));
+    const naLanca = Number((it.qtd || {})[j.lanca_max || j.lanca_ref]) || 0;
+    info.appendChild(eqEl("div", "eq-item-codigo", `${it.codigo_lbr}${it.gt ? " · " + it.gt : ""} · na lança: ${naLanca || "—"}`));
+    const q = document.createElement("input"); q.type = "number"; q.min = "0"; q.step = "1"; q.className = "comp-qtd";
+    q.value = it.qtd_maquina == null ? "" : it.qtd_maquina; q.placeholder = String(naLanca); q.disabled = !ed;
+    q.setAttribute("aria-label", "Quantidade na máquina");
+    const s = document.createElement("select"); s.className = "comp-sub"; s.disabled = !ed;
+    COMP_SUBS.forEach(([v, t]) => envOpcao(s, v, t)); s.value = it.subdivisao || "fora";
+    lin.append(info, q, s);
+    tab.appendChild(lin);
+  });
+  corpo.appendChild(tab);
+  if (ed) {
+    const b = eqEl("button", "", "Salvar composição"); b.type = "button"; b.id = "comp-salvar";
+    b.addEventListener("click", salvarComposicao);
+    corpo.appendChild(b);
+  } else corpo.appendChild(eqEl("p", "secao-info", "Somente leitura (precisa do papel cadastro)."));
+  corpo.appendChild(eqEl("p", "secao-info", "")); corpo.lastChild.id = "comp-msg";
+}
+
+async function salvarComposicao() {
+  const j = COMP.dados; if (!j) return;
+  const itens = [];
+  document.querySelectorAll("#comp-corpo .comp-item").forEach(lin => {
+    const orig = j.itens.find(i => String(i.linha_planilha) === lin.dataset.linha);
+    const q = lin.querySelector(".comp-qtd").value.trim(), s = lin.querySelector(".comp-sub").value;
+    const d = { linha_planilha: Number(lin.dataset.linha) };
+    if (q !== (orig.qtd_maquina == null ? "" : String(orig.qtd_maquina))) d.qtd_maquina = q;
+    if (s !== (orig.subdivisao || "fora")) d.subdivisao = s;
+    if (Object.keys(d).length > 1) itens.push(d);
+  });
+  const dados = { modelo: COMP.modelo, itens };
+  const lm = envEl("comp-lanca-max").value.trim();
+  if (lm !== (j.lanca_max || "")) dados.lanca_max = lm;
+  const msg = envEl("comp-msg");
+  if (!itens.length && !("lanca_max" in dados)) { msg.textContent = "Nada mudou."; return; }
+  msg.textContent = "Salvando…";
+  const r = await romPost("composicao_salvar", dados);
+  if (!r.ok) { msg.textContent = "Erro: " + r.error; return; }
+  DB.opcoes = null;   // lança máxima mudou: o dashboard recarrega a lista de modelos
+  await renderComposicao();
+  envEl("comp-msg").textContent = `Salvo (${r.alteradas} alteração(ões)).`;
+}
