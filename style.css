@@ -1,4 +1,4 @@
-/* style_v6.12.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.12.1.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -744,3 +744,7 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 /* Acessórios → Quadros de ancoragem e aba Acessórios dos Painéis */
 .aq-completos{ font-weight: 600; margin: 6px 0; }
 .aq-tabela{ margin-top: 6px; }
+/* Números centralizados sob o cabeçalho (a .db-tabela alinha o cabeçalho à direita e a célula à esquerda) */
+.aq-tabela th:not(:first-child), .aq-tabela td:not(:first-child){ text-align: center; white-space: nowrap; }
+.aq-tabela td small{ display: block; font-size: 10px; color: #667085; }
+.aq-legenda{ font-size: 11px; color: #667085; margin: 4px 0 0; }

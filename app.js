@@ -1,3 +1,4 @@
+// v6.12.1 - Acessórios → Quadros: números centralizados sob o cabeçalho e legenda das colunas
 // v6.12.0 - Acessórios: seletor Vigas / Quadros de ancoragem (onde cada peça de quadro foi lida no inventário: pátio,
 //          rua, andar, inventário; quadros completos por classe) e aba Acessórios nos Painéis (romaneio v2.3)
 // v6.11.0 - Cadastro Acessórios → Quadro de ancoragem (classe de torre → Banda A / Banda B / Reforço → código 9 no
@@ -95,7 +96,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.12.0";
+const APP_VERSION = "v6.12.1";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -1648,10 +1649,17 @@ function renderResumoQuadros(box, dados, numInv, classe) {
       const tr = tb.insertRow();
       const sobra = r.completos == null || !(c.qtd > 0) ? "–" : String(c.lidas - r.completos * c.qtd);
       const falta = r.completos == null || !(c.qtd > 0) ? "–" : String(Math.max(0, (r.completos + 1) * c.qtd - c.lidas));
-      const lidas = c.lidas ? `${c.lidas}` + (c.comId && c.semId ? ` (${c.comId} com individual)` : c.semId ? " (sem individual)" : "") : "0";
-      [c.nome, c.qtd > 0 ? String(c.qtd) : "–", lidas, sobra, falta].forEach(v => tr.insertCell().textContent = v);
+      // Só o número na coluna; com/sem individual vai numa linha menor embaixo, para não desalinhar
+      const obsLidas = c.comId && c.semId ? `${c.comId} com individual` : c.semId ? "sem individual" : "";
+      [c.nome, c.qtd > 0 ? String(c.qtd) : "–", String(c.lidas), sobra, falta].forEach((v, i) => {
+        const td = tr.insertCell();
+        td.textContent = v;
+        if (i === 2 && obsLidas) td.appendChild(eqEl("small", "", obsLidas));
+      });
     });
     card.appendChild(t);
+    card.appendChild(eqEl("p", "aq-legenda", "Por quadro: peças desse tipo em um quadro · Lidas: peças lidas no inventário · " +
+      "Sobra: lidas além dos quadros completos · Falta p/ +1: quantas faltam para montar mais um quadro."));
     box.appendChild(card);
   });
 }
