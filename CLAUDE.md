@@ -132,6 +132,20 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
 - **cadacess** (2.1 Cadastro Acessórios → Viga): `carregarCadAcess` (sequencial sugerido = maior SEQ/individual das chaves "V." do
   `inv_resumo` + 1; SEQ de outra viga bloqueia), `atualizarCodigoViga` (prévia), `usarCodigoViga` (preenche campo 1/2 e vai ao
   Cadastro, onde se registra). Figura do padrão: `img/padrao-vigas.jpg`. Código "V." não é conferido na MachineCards.
+  Opção **Quadro de ancoragem** (`ca-tipo` → `mudouTipoAcess`; `abrirQuadroAcess`/`onQuadroClasse`/`atualizarQuadro`/`usarQuadro`,
+  estado `QA`): classe de torre → peça do quadro (Banda A, Banda B, Reforço, Suporte interno…) → código 9 cadastrado vai ao
+  campo 1 (individual opcional). Código do conjunto não é bipável (só informação). Sem código cadastrado bloqueia.
+  Acessório montado de várias peças = **duas tabelas para todos os tipos** (migration `20261211130000_acessorio_conjuntos`;
+  não criar tabela por acessório): `acessorio_conjuntos` (tipo + classe + código do conjunto) e `acessorio_componentes`
+  (nome livre, código 9/Código C, qtd por conjunto; null = não informada). Compatibilidade = `acessorio_conjuntos.torres`
+  (text[], GIN; migration `20261211140000_acessorio_torres`), mesmos nomes de `pecas.torre_tipo` (um conjunto pode servir a
+  várias torres; nome fora das peças só avisa); `conjuntos_listar` aceita `torre` para filtrar. Tipo novo (ex.: gaiola de
+  telescopagem, a fazer) = valor no check de `tipo` e em `NOMES_CONJUNTO` da função; compatível por modelo de grua (controle
+  remoto) pediria outra coluna array no conjunto. Modos `conjuntos_listar` (qualquer usuário logado) e `conjuntos_salvar` (papel cadastro; grava
+  também o código 9 fora da MachineCards em `estoque.codigos`). Editados em Cadastros → Quadros de ancoragem
+  (`carregarQuadrosCad`/`salvarQuadroCad`, "+ Peça"/"Tirar"). `verificarPecaCadastro` não confere na MachineCards o código de
+  quadro (`quadrosSemSinal`). Quadro não é compatível da peça: é composição (painel de quadros completos = menor saldo ÷ qtd, a fazer).
+  Viga não usa essas tabelas: o código V. já descreve a peça.
 - **inventario** (Consultar Inventário): `listarInventario`, `buscaCompletaUI`, `consultarLinhaInventarioUI`,
   `deletarLinhaInventarioUI`; "Itens por inventário" (`carregarInvSel` → `listarLinhasInvSel`, `linhas_inv`, estado `INVSEL`).
 - **acessorios** (Acessórios → Vigas): `carregarVigas` (lista pelas chaves do `inv_resumo` com código "V.", pela linha mais recente, decrescente),
@@ -150,6 +164,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   papéis `envPode`. Peça não encontrada → "Registrar ajuste" (`abrirAjuste`, `AJ.voltar = "envio"`).
 - **cadastros** (7): `abrirCadastros`, `carregarCadastro`, `editarCadastro`, `salvarCadastro` (`cad_listar`/`cad_salvar`); estado `CAD`.
   Opção "Composição da máquina": `carregarComposicao`/`renderComposicao`/`salvarComposicao` (lança máxima, qtd e subdivisão); estado `COMP`.
+  Opção "Quadros de ancoragem": códigos e quantidade por quadro, por classe de torre (ver cadacess).
 - **dashboard** (Painéis, só Supabase via `romPost`): `abrirDashboard` (`dashboard_opcoes`: modelos, GTs, NumInv da
   `movimentacoes`, todos marcados na 1ª vez) → `onModeloDb` (GT opcional = todos do modelo) → `calcularDashboardUI`
   (`dashboard_maquina`) → `renderMeiaPizza` (SVG) e `renderDetalhesDb` ("+ detalhes": subdivisões, faltantes, fora do

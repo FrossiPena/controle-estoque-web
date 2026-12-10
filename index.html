@@ -1,13 +1,13 @@
-<!-- index.html - v6.10.0 (Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.11.0 (Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.10.0" />
+  <meta name="app-version" content="v6.11.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.10.0" />
+  <link rel="stylesheet" href="style.css?v=6.11.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -331,7 +331,32 @@
       <label class="campo-label" for="ca-tipo">Acessório</label>
       <select id="ca-tipo">
         <option value="viga">Viga</option>
+        <option value="quadro">Quadro de ancoragem</option>
       </select>
+
+      <div class="secao" id="qa-box" hidden>
+      <h3>Quadro de ancoragem</h3>
+      <p class="secao-info">O código do conjunto não é bipável: inventarie cada Banda A, Banda B e Reforço pelo código 9 dele.</p>
+      <div class="vc-campos">
+        <div class="vc-campo">
+          <select id="qa-classe" aria-label="Classe de torre"><option value="">?</option></select>
+          <small>Classe de torre</small>
+        </div>
+        <div class="vc-campo">
+          <select id="qa-comp" aria-label="Componente"><option value="">?</option></select>
+          <small>Componente</small>
+        </div>
+        <div class="vc-campo">
+          <input type="text" id="qa-ind" inputmode="numeric" maxlength="4" placeholder="vazio = sem nº" aria-label="Individual" />
+          <small>Individual (nº pintado na peça; vazio = peça sem número)</small>
+        </div>
+      </div>
+      <div id="qa-conjunto" class="secao-info"></div>
+      <p class="vc-codigo" id="qa-codigo">—</p>
+      <p class="secao-info" id="qa-msg"></p>
+      <button type="button" id="qa-usar" disabled>Usar no Inventário ítem →</button>
+      <p class="secao-info">Os códigos de cada classe ficam em Cadastros → Quadros de ancoragem (papel cadastro).</p>
+      </div>
 
       <div class="secao" id="vc-box">
       <h3>Código da viga: V. …</h3>
@@ -827,6 +852,7 @@
         <option value="motoristas">Motoristas (e últimas placas)</option>
         <option value="usuario_papeis">Usuários e papéis</option>
         <option value="composicao">Composição da máquina (lança máxima)</option>
+        <option value="quadros">Quadros de ancoragem</option>
       </select>
       <div class="env-acoes">
         <input type="search" id="cad-busca" placeholder="Buscar" />
@@ -873,7 +899,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.10.0"></script>
+  <script src="app.js?v=6.11.0"></script>
 </body>
 </html>
 

@@ -1,4 +1,4 @@
-// Teste da tela Dashboard e de Cadastros → Composição da máquina, no navegador:
+// Teste da tela Dashboard, de Cadastros → Composição da máquina e dos Quadros de ancoragem, no navegador:
 //   node testes/dashboard-tela.test.js
 // Supabase simulado (Auth + função "romaneio" em memória; dashboard_maquina usa o cálculo de verdade,
 // supabase/functions/_shared/dashboard.mjs, com dados inventados).
@@ -39,6 +39,19 @@ const servidor = http.createServer((req, res) => {
   // Inventário 5: LANÇA 1 do GT-01; inventário 6: LANÇA 1 do GT-02 e cabine do GT-01
   const movs = [{ num_inv: "5", c9: "100", id: "1" }, { num_inv: "6", c9: "100", id: "2" }, { num_inv: "6", c9: "400", id: "1" }];
 
+  // Quadros de ancoragem (acessorio_conjuntos): 63LC + 85LC cadastrado (suporte interno sem quantidade, com observação), 120HC vazio
+  let prox = 100;
+  const comp = (nome, codigo9, codigo_c, qtd, obs) => ({ id: prox++, nome, codigo9, codigo_c, qtd, obs });
+  const quadros = [
+    { id: 1, classe: "63LC + 85LC", torres: ["63LC", "85LC"], codigo9: "90801479", codigo_c: "C070.070-374.000", obs: null, componentes: [
+      comp("Banda A", "901267130", "C062.070-374.111", 1, null),
+      comp("Banda B (fechamento)", "901266030", "C062.070-374.211", 1, null),
+      comp("Reforço de ancoragem", "90801481", "C070.070-374.400", 4, null),
+      comp("Suporte interno", "901266230", "C062.070-374.311", null, "Informe a quantidade por quadro")] },
+    { id: 2, classe: "120HC", torres: ["120HC"], codigo9: null, codigo_c: null, obs: null, componentes: [
+      comp("Banda A", null, null, null, null), comp("Banda B (fechamento)", null, null, null, null),
+      comp("Reforço de ancoragem", null, null, null, null)] },
+  ];
   const S = { chamadas: [], salvos: [] };
   const MODOS = {
     dashboard_opcoes: () => ({ modelos: Object.values(abas).map(a => ({ ...a, lanca_max: a.lanca_max || "75m" })), gts,
@@ -63,6 +76,16 @@ const servidor = http.createServer((req, res) => {
                 { local_id: 1, codigo: "C055339501000", qtd: 3 }],
         reservado: [{ codigo: "C028047332111", qtd: 3 }] });
       return { painel: p.painel, ...agruparTipos(p.painel, pecas, status), livroVazio: false };
+    },
+    conjuntos_listar: (p) => ({ tipo: p.tipo, conjuntos: quadros.map(k => ({ ...k, componentes: k.componentes.map(c => ({ ...c })) })),
+      torresConhecidas: ["120HC", "63LC", "85LC"], podeEditar: true }),
+    conjuntos_salvar: (p) => {
+      S.salvos.push(p);
+      const k = quadros.find(x => x.id === p.id);
+      Object.assign(k, { torres: p.torres, codigo9: p.codigo9 || null, codigo_c: p.codigo_c || null, obs: p.obs || null });
+      k.componentes = p.componentes.filter(c => !c.excluir).map(c => ({ id: c.id || prox++, nome: c.nome, codigo9: c.codigo9 || null,
+        codigo_c: c.codigo_c || null, qtd: c.qtd === "" ? null : Number(c.qtd), obs: c.obs || null }));
+      return { avisos: [] };
     },
     me: () => ({ usuario: "real", papeis: ["cadastro"] }),
     opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: [], transportadoras: [], motoristas: [], placas: [] }),
@@ -198,6 +221,60 @@ const servidor = http.createServer((req, res) => {
     await page.selectOption("#cad-tabela", "pecas");
     assert.ok(await page.isVisible("#cad-busca"), "outros cadastros voltam a ter a busca");
     console.log("ok - Composição da máquina salva lança máxima, quantidade e subdivisão (só o que mudou)");
+
+    // F) Cadastro Acessórios → Quadro de ancoragem: classe → peça → código 9 no Inventário ítem
+    await page.evaluate(() => showScreen("cadacess"));
+    await page.selectOption("#ca-tipo", "quadro");
+    assert.ok(await page.isHidden("#vc-box") && await page.isVisible("#qa-box"));
+    await page.waitForFunction(() => document.querySelectorAll("#qa-classe option").length === 3);
+    assert.strictEqual(S.chamadas.filter(c => c.modo === "conjuntos_listar").pop().tipo, "quadro_ancoragem");
+    await page.selectOption("#qa-classe", "120HC");
+    await page.selectOption("#qa-comp", { label: "Banda A" });
+    assert.match(await texto("#qa-msg"), /Informe o código 9 de Banda A \(120HC\)/, "sem código cadastrado bloqueia");
+    assert.ok(await page.isDisabled("#qa-usar"));
+    await page.selectOption("#qa-classe", "63LC + 85LC");
+    assert.match(await texto("#qa-conjunto"), /Torres: 63LC; 85LC · Conjunto \(não bipável\): 90801479 · C070\.070-374\.000/);
+    assert.deepStrictEqual((await page.locator("#qa-comp option").allInnerTexts()).slice(1),
+      ["Banda A (1 por quadro)", "Banda B (fechamento) (1 por quadro)", "Reforço de ancoragem (4 por quadro)", "Suporte interno"]);
+    await page.selectOption("#qa-comp", { label: "Suporte interno" });
+    assert.match(await texto("#qa-msg"), /Informe a quantidade por quadro/, "observação do cadastro aparece como aviso");
+    await page.selectOption("#qa-comp", { label: "Reforço de ancoragem (4 por quadro)" });
+    await page.fill("#qa-ind", "03");
+    assert.match(await texto("#qa-codigo"), /90801481 · C070\.070-374\.400/);
+    await page.click("#qa-usar");
+    assert.ok(await page.isVisible("#screen-cadastro"));
+    assert.strictEqual(await page.inputValue("#campo1_cad"), "90801481");
+    assert.strictEqual(await page.inputValue("#campo2_cad"), "3");
+    await page.evaluate(() => verificarPecaCadastro("90801481", "3"));
+    assert.match(await texto("#cad-mc"), /Acessório: Reforço de ancoragem do quadro de ancoragem 63LC \+ 85LC/);
+    assert.strictEqual(await page.locator("#cad-mc button").count(), 0, "quadro não oferece Criar ajuste");
+    console.log("ok - Cadastro Acessórios → Quadro de ancoragem leva o código 9 da peça ao Inventário ítem");
+
+    // G) Cadastros → Quadros de ancoragem: edita, acrescenta e tira peças do conjunto
+    await page.evaluate(() => showScreen("cadastros"));
+    await page.selectOption("#cad-tabela", "quadros");
+    await page.waitForFunction(() => document.querySelectorAll(".qa-cad").length === 2);
+    assert.ok(await page.isHidden("#cad-busca"));
+    const hc = page.locator('.qa-cad[data-classe="120HC"]');
+    assert.strictEqual(await page.inputValue('.qa-cad[data-classe="63LC + 85LC"] .qa-cj-torres'), "63LC; 85LC");
+    await hc.locator(".qa-cj-torres").fill("120HC; 140HC");
+    await hc.locator(".qa-comp-lin").nth(0).locator(".qa-c9").fill("111222333");
+    await hc.locator(".qa-comp-lin").nth(0).locator(".qa-qtd").fill("1");
+    await hc.locator(".qa-comp-lin").nth(2).locator(".qa-tirar").click();
+    await hc.locator("button", { hasText: "+ Peça" }).click();
+    await hc.locator(".qa-comp-lin").last().locator(".qa-nome").fill("Suporte interno");
+    await hc.locator("button", { hasText: "Salvar 120HC" }).click();
+    await page.waitForFunction(() => /Salvo/.test(document.querySelector('.qa-cad[data-classe="120HC"] .qa-cad-msg')?.textContent || ""));
+    const salvo = S.salvos.pop();
+    assert.strictEqual(salvo.modo, "conjuntos_salvar");
+    assert.strictEqual(salvo.id, 2);
+    assert.deepStrictEqual(salvo.torres, ["120HC", "140HC"]);
+    assert.deepStrictEqual(salvo.componentes.map(c => [c.nome, c.codigo9, c.qtd, !!c.id, !!c.excluir]), [
+      ["Banda A", "111222333", "1", true, false], ["Banda B (fechamento)", "", "", true, false],
+      ["Reforço de ancoragem", "", "", true, true], ["Suporte interno", "", "", false, false]]);
+    assert.deepStrictEqual(await page.locator('.qa-cad[data-classe="120HC"] .qa-nome').evaluateAll(l => l.map(i => i.value)),
+      ["Banda A", "Banda B (fechamento)", "Suporte interno"]);
+    console.log("ok - Cadastros → Quadros de ancoragem salva, acrescenta e tira peças do conjunto");
 
     // E) Usuário consulta não vê o Dashboard
     await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });

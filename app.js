@@ -1,3 +1,5 @@
+// v6.11.0 - Cadastro Acessórios → Quadro de ancoragem (classe de torre → Banda A / Banda B / Reforço → código 9 no
+//          Inventário ítem) e Cadastros → Quadros de ancoragem (códigos e quantidade por quadro; Supabase)
 // v6.10.0 - Dashboard: abas Torres e Base da grua (barras empilhadas Disponível/Em obra/Reservado/Sinistro pelo saldo do
 //          livro e tabela com pesquisa); peça no painel pelo grupo da RELAÇÃO; tipo e subclasse da torre em Cadastros → Peças
 // v6.9.0 - Movimentação v2 (Supabase): livro de movimentos por quantidade com vínculo à GT (pool = sem GT). Conferência
@@ -91,7 +93,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.10.0";
+const APP_VERSION = "v6.11.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -474,7 +476,13 @@ carregarAuth();
 
 const SB = { token: "", expira: 0, falhas: 0 };
 
-async function sbEntrar() {
+// Dois pedidos ao mesmo tempo (espelho + outra consulta) usam o mesmo login
+function sbEntrar() {
+  if (!SB.entrando) SB.entrando = sbEntrarAgora().finally(() => { SB.entrando = null; });
+  return SB.entrando;
+}
+
+async function sbEntrarAgora() {
   SB.token = "";
   const email = `${AUTH.user.trim().toLowerCase()}@${SUPABASE_EMAIL_DOMINIO}`;
   const { resp, raw } = await netFetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
@@ -589,6 +597,16 @@ window.addEventListener("DOMContentLoaded", () => {
   }));
   ["vc-tipo", "vc-secao"].forEach(id => document.getElementById(id)?.addEventListener("change", atualizarCodigoViga));
   document.getElementById("vc-usar")?.addEventListener("click", usarCodigoViga);
+  // Cadastro Acessórios → Quadro de ancoragem
+  document.getElementById("ca-tipo")?.addEventListener("change", mudouTipoAcess);
+  document.getElementById("qa-classe")?.addEventListener("change", onQuadroClasse);
+  document.getElementById("qa-comp")?.addEventListener("change", atualizarQuadro);
+  document.getElementById("qa-ind")?.addEventListener("input", e => {
+    const so = e.target.value.replace(/\D/g, "");
+    if (so !== e.target.value) e.target.value = so;
+    atualizarQuadro();
+  });
+  document.getElementById("qa-usar")?.addEventListener("click", usarQuadro);
   ["vg-tipo", "vg-secao", "vg-diametro", "vg-comprimento"].forEach(id =>
     document.getElementById(id)?.addEventListener("change", renderVigas));
 
@@ -1232,6 +1250,7 @@ const VC = { seqUsados: new Map(), sugerido: "" }; // seqUsados: nº → código
 const VC_NUM = ["vc-diam", "vc-comp", "vc-furoe", "vc-furod", "vc-seq"];
 
 async function carregarCadAcess() {
+  if (document.getElementById("ca-tipo")?.value === "quadro") abrirQuadroAcess();
   const dica = document.getElementById("vc-seq-dica");
   try {
     const j = await buscarInvResumo();
@@ -1311,6 +1330,114 @@ function usarCodigoViga() {
   showScreen("cadastro");
   window.scrollTo(0, 0);
   setStatusCadastro(`Viga ${codigo} (individual ${individual}) preenchida. Complete inventário, pátio, rua e andar e toque em Registrar.`);
+}
+
+/* =========================
+   2.1) CADASTRO ACESSÓRIOS → QUADRO DE ANCORAGEM
+   Classe de torre → componente (Banda A, Banda B, Reforço). O código do conjunto não é bipável: cada componente vai
+   ao Inventário ítem pelo código 9 cadastrado (Cadastros → Quadros de ancoragem; Supabase, modo conjuntos_listar tipo quadro_ancoragem).
+   Código ainda não cadastrado bloqueia ("informe o código 9"): nada é inventado.
+========================= */
+
+const QA = { dados: null, tentou: false };
+
+async function carregarQuadros(forcar) {
+  if (QA.dados && !forcar) return QA.dados;
+  const j = await romPost("conjuntos_listar", { tipo: "quadro_ancoragem" });
+  if (!j.ok) { logDebug("Erro conjuntos_listar: " + j.error); return null; }
+  QA.dados = j;
+  return j;
+}
+
+// Para a conferência do Inventário ítem: uma tentativa por sessão, sem pintar o sinal do topo (falha só vai ao Debug)
+async function quadrosSemSinal() {
+  if (QA.dados || QA.tentou) return;
+  QA.tentou = true;
+  try {
+    if (!SB.token || Date.now() > SB.expira) await sbEntrar();
+    const { raw } = await netFetch(`${SUPABASE_URL}/functions/v1/romaneio`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${SB.token}`, apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
+      body: JSON.stringify({ modo: "conjuntos_listar", tipo: "quadro_ancoragem" })
+    }, ROMANEIO_TIMEOUT_MS, true);
+    const j = JSON.parse(raw);
+    if (j && j.ok) QA.dados = j; else logDebug("Quadros (Inventário ítem): " + ((j && j.error) || "falhou"));
+  } catch (e) { QA.tentou = false; logDebug("Quadros (Inventário ítem): " + ((e && e.message) || e)); }   // sem rede: tenta de novo no próximo
+}
+
+function quadroDoCodigo(c9) {
+  const n = String(c9 || "").trim().replace(/^0+(?=.)/, "");
+  if (!n || !QA.dados) return null;
+  for (const k of QA.dados.conjuntos) {
+    const comp = k.componentes.find(x => x.codigo9 && x.codigo9 === n);
+    if (comp) return { classe: k.classe, nome: comp.nome };
+  }
+  return null;
+}
+
+function mudouTipoAcess() {
+  const t = document.getElementById("ca-tipo").value;
+  document.getElementById("vc-box").hidden = t !== "viga";
+  document.getElementById("qa-box").hidden = t !== "quadro";
+  if (t === "quadro") abrirQuadroAcess();
+}
+
+async function abrirQuadroAcess() {
+  const msg = document.getElementById("qa-msg");
+  if (ehUsuarioConsulta()) { msg.textContent = "O usuário consulta não inventaria."; return; }
+  msg.textContent = "Carregando…"; msg.className = "secao-info";
+  const j = await carregarQuadros(true);
+  if (!j) { msg.textContent = "Não foi possível carregar os quadros (ver Debug)."; msg.className = "secao-info vc-erro"; return; }
+  const sel = document.getElementById("qa-classe"), antes = sel.value;
+  sel.replaceChildren(); envOpcao(sel, "", "?");
+  j.conjuntos.forEach(k => envOpcao(sel, k.classe));
+  if (j.conjuntos.some(k => k.classe === antes)) sel.value = antes;
+  onQuadroClasse();
+}
+
+function onQuadroClasse() {
+  const k = (QA.dados?.conjuntos || []).find(x => x.classe === document.getElementById("qa-classe").value);
+  const sel = document.getElementById("qa-comp"), antes = sel.value;
+  sel.replaceChildren(); envOpcao(sel, "", "?");
+  (k?.componentes || []).forEach(c => envOpcao(sel, String(c.id), c.nome + (c.qtd ? ` (${c.qtd} por quadro)` : "")));
+  if ([...sel.options].some(o => o.value === antes)) sel.value = antes;
+  const cj = document.getElementById("qa-conjunto");
+  cj.textContent = !k ? "" : `Torres: ${(k.torres || []).join("; ") || "?"} · Conjunto (não bipável): ` +
+    ([k.codigo9, k.codigo_c].filter(Boolean).join(" · ") || "código ainda não cadastrado") +
+    (k.obs ? ` — ${k.obs}` : "");
+  atualizarQuadro();
+}
+
+// Devolve { c9, individual } quando dá para usar; senão null (e a mensagem diz o que falta)
+function atualizarQuadro() {
+  const k = (QA.dados?.conjuntos || []).find(x => x.classe === document.getElementById("qa-classe").value);
+  const c = k?.componentes.find(x => String(x.id) === document.getElementById("qa-comp").value);
+  const ind = document.getElementById("qa-ind").value.trim().replace(/^0+/, "");
+  const cod = document.getElementById("qa-codigo"), msg = document.getElementById("qa-msg");
+  let texto = "", classe = "", ok = false;
+  cod.textContent = c ? [c.codigo9 || "código 9 ?", c.codigo_c || "Código C ?"].join(" · ") : "—";
+  if (!k) texto = "Escolha a classe de torre.";
+  else if (!c) texto = "Escolha o componente.";
+  else if (!c.codigo9) { texto = `Informe o código 9 de ${c.nome} (${k.classe}) em Cadastros → Quadros de ancoragem.`; classe = "vc-erro"; }
+  else {
+    ok = true;
+    if (c.obs) { texto = c.obs; classe = "vc-aviso"; }
+  }
+  msg.textContent = texto;
+  msg.className = "secao-info " + classe;
+  document.getElementById("qa-usar").disabled = !ok;
+  return ok ? { c9: c.codigo9, individual: ind, nome: c.nome, classe: k.classe } : null;
+}
+
+function usarQuadro() {
+  const q = atualizarQuadro();
+  if (!q) return;
+  document.getElementById("campo1_cad").value = q.c9;
+  document.getElementById("campo2_cad").value = q.individual;
+  syncCadastroToMaster();
+  showScreen("cadastro");
+  window.scrollTo(0, 0);
+  setStatusCadastro(`${q.nome} do quadro ${q.classe} (código 9 ${q.c9}${q.individual ? ", individual " + q.individual : ", sem individual"}) preenchido. Complete inventário, pátio, rua e andar e toque em Registrar.`);
 }
 
 /* =========================
@@ -1793,6 +1920,11 @@ async function verificarPecaCadastro(c9, id) {
   if (/^V\./i.test(String(c9))) { // acessório (viga): não existe na MachineCards
     mostrarMcCadastro({ ok: true, texto: "Acessório (código V.): não é conferido na MachineCards." });
     return;
+  }
+  if (!ehUsuarioConsulta()) {   // quadro de ancoragem (Banda A/B, Reforço): também fora da MachineCards
+    await quadrosSemSinal();
+    const q = quadroDoCodigo(c9);
+    if (q) { mostrarMcCadastro({ ok: true, texto: `Acessório: ${q.nome} do quadro de ancoragem ${q.classe} (não é conferido na MachineCards).` }); return; }
   }
   try {
     const j = await eqGetJson(`${ENDPOINT_CONSULTA}?mode=verificar_peca&codigo9=${encodeURIComponent(c9)}&id=${encodeURIComponent(id)}&t=${Date.now()}`);
@@ -3881,8 +4013,10 @@ function campoBuscaTransportadora(oculto, desabilitado) {
 
 async function carregarCadastro() {
   const tabela = envEl("cad-tabela").value;
-  ["cad-busca", "cad-btn-buscar"].forEach(id => envEl(id).hidden = tabela === "composicao");
+  const especial = tabela === "composicao" || tabela === "quadros";
+  ["cad-busca", "cad-btn-buscar"].forEach(id => envEl(id).hidden = especial);
   if (tabela === "composicao") { envEl("cad-btn-novo").hidden = true; return carregarComposicao(); }
+  if (tabela === "quadros") { envEl("cad-btn-novo").hidden = true; return carregarQuadrosCad(); }
   if (tabela === "motoristas" && !ENV.opcoes?.transportadoras) { const op = await romPost("opcoes"); if (op.ok) ENV.opcoes = op; }
   envEl("cad-form").hidden = true;
   const lista = envEl("cad-lista"); lista.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
@@ -4461,6 +4595,89 @@ function listaPecasDb(itens, mostrarGt) {
     ul.appendChild(card);
   });
   return ul;
+}
+
+/* ---------- Cadastros → Quadros de ancoragem (conjuntos_listar / conjuntos_salvar) ----------
+   Por classe de torre: conjunto (código 9 / Código C, não bipável) e as peças dele (nome livre, "+ Peça"/"Tirar") com
+   código 9, Código C e quantidade por quadro. Vazio = não informado (o app não inventa código nem quantidade). */
+async function carregarQuadrosCad() {
+  const lista = envEl("cad-lista"), form = envEl("cad-form");
+  form.hidden = true; envEl("cad-total").textContent = "";
+  lista.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
+  const j = await carregarQuadros(true);
+  lista.replaceChildren();
+  if (!j) { lista.appendChild(eqEl("p", "eq-aviso", "Erro ao carregar os quadros (ver Debug).")); return; }
+  const ed = j.podeEditar;
+  const dl = document.createElement("datalist"); dl.id = "qa-torres-conhecidas";
+  (j.torresConhecidas || []).forEach(t => envOpcao(dl, t));
+  lista.appendChild(dl);
+  lista.appendChild(eqEl("p", "secao-info", "Torres compatíveis = mesmos nomes do tipo de torre em Cadastros → Peças (filtro por grua). Código 9 = o da plaqueta/QR (vai para o inventário). Quantidade = peças daquela no quadro; vazia = não informada." +
+    (ed ? "" : " Somente leitura (precisa do papel cadastro).")));
+  j.conjuntos.forEach(k => {
+    const box = eqEl("div", "secao qa-cad"); box.dataset.id = k.id; box.dataset.classe = k.classe;
+    box.appendChild(eqEl("h3", "", k.classe));
+    const campo = (rotulo, cls, valor, ph) => {
+      const w = eqEl("div", "vc-campo");
+      const i = document.createElement("input"); i.className = cls; i.value = valor == null ? "" : valor;
+      i.placeholder = ph || ""; i.disabled = !ed; i.setAttribute("aria-label", `${rotulo} (${k.classe})`);
+      if (cls.endsWith("c9")) i.inputMode = "numeric";
+      if (cls === "qa-qtd") i.inputMode = "decimal";
+      w.append(i, eqEl("small", "", rotulo));
+      return w;
+    };
+    const cj = eqEl("div", "vc-campos qa-conj");
+    cj.append(campo("Torres compatíveis (separe com ;)", "qa-cj-torres", (k.torres || []).join("; "), "ex.: 63LC; 85LC"),
+              campo("Conjunto: código 9", "qa-cj-c9", k.codigo9), campo("Conjunto: Código C", "qa-cj-cc", k.codigo_c),
+              campo("Observação", "qa-cj-obs", k.obs));
+    cj.querySelector(".qa-cj-torres").setAttribute("list", "qa-torres-conhecidas");
+    box.appendChild(cj);
+    const pecas = eqEl("div", "qa-pecas");
+    const linha = c => {
+      const lin = eqEl("div", "vc-campos qa-comp-lin"); if (c.id) lin.dataset.id = c.id;
+      lin.append(campo("Peça", "qa-nome", c.nome, "ex.: Banda A"), campo("Código 9", "qa-c9", c.codigo9),
+                 campo("Código C", "qa-cc", c.codigo_c, "C000.000-000.000"), campo("Qtd por quadro", "qa-qtd", c.qtd),
+                 campo("Observação", "qa-obs", c.obs));
+      if (ed) {
+        const x = eqEl("button", "qa-tirar", "Tirar"); x.type = "button";
+        x.addEventListener("click", () => { if (lin.dataset.id) { lin.dataset.excluir = "1"; lin.hidden = true; } else lin.remove(); });
+        lin.appendChild(x);
+      }
+      pecas.appendChild(lin);
+    };
+    k.componentes.forEach(linha);
+    box.appendChild(pecas);
+    if (ed) {
+      const mais = eqEl("button", "", "+ Peça"); mais.type = "button";
+      mais.addEventListener("click", () => linha({}));
+      const b = eqEl("button", "", `Salvar ${k.classe}`); b.type = "button";
+      b.addEventListener("click", () => salvarQuadroCad(box));
+      box.append(mais, b);
+    }
+    box.appendChild(eqEl("p", "secao-info qa-cad-msg"));
+    lista.appendChild(box);
+  });
+}
+
+async function salvarQuadroCad(box) {
+  const v = cls => box.querySelector("." + cls).value.trim();
+  const dados = { id: Number(box.dataset.id), torres: v("qa-cj-torres").split(/[;,]/).map(t => t.trim()).filter(Boolean), codigo9: v("qa-cj-c9"), codigo_c: v("qa-cj-cc"), obs: v("qa-cj-obs"),
+    componentes: [...box.querySelectorAll(".qa-comp-lin")].map(lin => {
+      const w = cls => lin.querySelector("." + cls).value.trim();
+      const d = { nome: w("qa-nome"), codigo9: w("qa-c9"), codigo_c: w("qa-cc"), qtd: w("qa-qtd"), obs: w("qa-obs") };
+      if (lin.dataset.id) d.id = Number(lin.dataset.id);
+      if (lin.dataset.excluir) d.excluir = true;
+      return d;
+    }) };
+  const msg = box.querySelector(".qa-cad-msg");
+  msg.textContent = "Salvando…"; msg.className = "secao-info qa-cad-msg";
+  const r = await romPost("conjuntos_salvar", dados);
+  if (!r.ok) { msg.textContent = "Erro: " + r.error; msg.className = "secao-info qa-cad-msg vc-erro"; return; }
+  await carregarQuadrosCad();
+  const m2 = envEl("cad-lista").querySelector(`.qa-cad[data-id="${dados.id}"] .qa-cad-msg`);
+  if (m2) {
+    m2.textContent = "Salvo." + (r.avisos?.length ? " Atenção: " + r.avisos.join("; ") + "." : "");
+    if (r.avisos?.length) m2.className = "secao-info qa-cad-msg vc-aviso";
+  }
 }
 
 /* ---------- Cadastros → Composição da máquina (composicao_listar / composicao_salvar) ---------- */

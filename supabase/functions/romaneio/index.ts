@@ -1,3 +1,7 @@
+// romaneio v2.2 - acessórios em conjunto (quadro de ancoragem): conjuntos_listar (qualquer usuário logado) e conjuntos_salvar
+//                  (papel cadastro; grava também em estoque.codigos o código 9 fora da MachineCards), tabelas
+//                  acessorio_conjuntos/acessorio_componentes (todas as peças de todos os tipos de conjunto); torres
+//                  compatíveis por conjunto (array, filtro conjuntos_listar torre=…)
 // romaneio v2.1 - dashboard_tipos (abas Torres e Base da grua: painel pelo grupo da RELAÇÃO, subclasse/tipo da torre no
 //                  cadastro da peça, status pelo saldo do livro + trânsito + reservado); pecas.torre_tipo/torre_subclasse em Cadastros
 // romaneio v2.0 - Movimentação v2: livro de movimentos por quantidade com vínculo à GT (estoque.livro, view estoque.saldo;
@@ -31,7 +35,11 @@ import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPo
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.1";
+const VERSION = "romaneio-v2.2";
+// Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
+const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
+const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
+const tipoConjunto = (v: unknown) => { const t = txt(v) || "quadro_ancoragem"; if (!NOMES_CONJUNTO[t]) throw new Recusa("tipo de acessório inválido"); return t; };
 const TZ = "America/Sao_Paulo";
 const BUCKET = "romaneios";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
@@ -1056,6 +1064,87 @@ const MODOS: Record<string, Modo> = {
     return { alteradas: mudancas.length };
   },
 
+  // Acessórios montados de várias peças (quadro de ancoragem…): conjunto por tipo + classe (código não bipável) e as
+  // peças dele (nome livre, código 9 / Código C, quantidade por conjunto). Duas tabelas para todos os tipos.
+  async conjuntos_listar(tx, p, c) {
+    const tipo = tipoConjunto(p.tipo);
+    const torre = normTorre(p.torre);   // filtro opcional: só os conjuntos que servem a esse tipo de torre
+    const conjuntos = torre
+      ? await tx`select * from estoque.acessorio_conjuntos where tipo = ${tipo} and ${torre} = any(torres) order by ordem, classe`
+      : await tx`select * from estoque.acessorio_conjuntos where tipo = ${tipo} order by ordem, classe`;
+    const conhecidas = (await tx`select distinct torre_tipo from estoque.pecas where torre_tipo is not null order by 1`).map(r => r.torre_tipo);
+    const comps = conjuntos.length ? await tx`select * from estoque.acessorio_componentes
+                   where conjunto_id = any(${conjuntos.map(k => k.id)}) order by ordem, id` : [];
+    return {
+      tipo,
+      conjuntos: conjuntos.map(k => ({
+        id: Number(k.id), classe: k.classe, torres: k.torres || [], codigo9: k.codigo9, codigo_c: k.codigo_c, obs: k.obs,
+        componentes: comps.filter(x => Number(x.conjunto_id) === Number(k.id)).map(x => ({
+          id: Number(x.id), nome: x.nome, codigo9: x.codigo9, codigo_c: x.codigo_c,
+          qtd: x.qtd == null ? null : Number(x.qtd), obs: x.obs })),
+      })),
+      torresConhecidas: conhecidas,
+      podeEditar: pode(c, "cadastro"),
+    };
+  },
+
+  // Salva um conjunto inteiro: dados do conjunto + lista de peças (id = existente; sem id = nova; excluir = remove)
+  async conjuntos_salvar(tx, p, c) {
+    exigir(c, "cadastro");
+    const [antes] = await tx`select * from estoque.acessorio_conjuntos where id = ${int(p.id)} for update`;
+    if (!antes) throw new Recusa("conjunto não existe");
+    const compsAntes = await tx`select * from estoque.acessorio_componentes where conjunto_id = ${antes.id} order by ordem, id`;
+    const cod9 = (v: unknown) => { const s = normCod(v).replace(/\s+/g, ""); if (s && !/^\d+$/.test(s)) throw new Recusa(`código 9 só com dígitos: ${s}`); return s || null; };
+    const codC = (v: unknown) => txt(v).replace(/[\u2010-\u2015]/g, "-").toUpperCase() || null;
+    const torres = [...new Set((Array.isArray(p.torres) ? p.torres : txt(p.torres).split(/[;,]/)).map(normTorre).filter(Boolean))];
+    if (!torres.length) throw new Recusa("informe ao menos um tipo de torre compatível");
+    await tx`update estoque.acessorio_conjuntos set torres = ${torres}, codigo9 = ${cod9(p.codigo9)}, codigo_c = ${codC(p.codigo_c)},
+             obs = ${txt(p.obs) || null}, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${antes.id}`;
+    const avisos: string[] = [];
+    const conhecidas = new Set((await tx`select distinct torre_tipo from estoque.pecas where torre_tipo is not null`).map(r => normTorre(r.torre_tipo)));
+    const novas = torres.filter(t => !conhecidas.has(t));
+    if (novas.length) avisos.push(`torre ${novas.join(", ")} não aparece em nenhuma peça (Cadastros → Peças → tipo de torre): confira o nome`);
+    const nomes = new Set<string>(), c9s = new Set<string>();
+    let ordem = 0;
+    for (const it of (Array.isArray(p.componentes) ? p.componentes : []) as Array<Record<string, unknown>>) {
+      const id = txt(it.id) ? int(it.id) : null;
+      if (id && !compsAntes.some(x => Number(x.id) === id)) throw new Recusa("peça não é deste conjunto");
+      if (it.excluir === true) { if (id) await tx`delete from estoque.acessorio_componentes where id = ${id}`; continue; }
+      const nome = txt(it.nome).replace(/\s+/g, " ");
+      if (!nome) throw new Recusa("informe o nome de cada peça do conjunto");
+      if (nomes.has(nome.toLowerCase())) throw new Recusa(`peça "${nome}" repetida no conjunto`);
+      nomes.add(nome.toLowerCase());
+      const c9 = cod9(it.codigo9), cc = codC(it.codigo_c);
+      const qtd = txt(it.qtd) === "" ? null : num(it.qtd);
+      if (qtd != null && !(qtd > 0)) throw new Recusa(`${nome}: quantidade precisa ser maior que zero`);
+      if (c9 && c9s.has(c9)) throw new Recusa(`código 9 ${c9} repetido em duas peças do conjunto`);
+      if (c9) c9s.add(c9);
+      const d = { ordem: ++ordem, nome, codigo9: c9, codigo_c: cc, qtd, obs: txt(it.obs) || null, atualizado_por: c.usuario, atualizado_em: new Date() };
+      if (id) await tx`update estoque.acessorio_componentes set ${tx(d)} where id = ${id}`;
+      else await tx`insert into estoque.acessorio_componentes ${tx({ ...d, conjunto_id: antes.id })}`;
+      if (!c9) continue;
+      const outras = await tx`select c.classe from estoque.acessorio_componentes k join estoque.acessorio_conjuntos c on c.id = k.conjunto_id
+                              where k.codigo9 = ${c9} and c.id <> ${antes.id}`;
+      if (outras.length) avisos.push(`${nome} (${c9}) também está em ${outras.map(o => o.classe).join(", ")}`);
+      const [mc] = await tx`select 1 from estoque.machinecards where codigo9_norm = ${c9} limit 1`;
+      if (!mc) {   // fora da MachineCards: o romaneio/livro acham o Código C por estoque.codigos
+        await tx`insert into estoque.codigos (codigo9, codigo_c, descricao, origem, atualizado_por, atualizado_em)
+                 values (${c9}, ${cc ? chaveCodigo(cc) : null}, ${`${NOMES_CONJUNTO[antes.tipo] || antes.tipo} ${antes.classe} - ${nome}`.toUpperCase()},
+                         'manual', ${c.usuario}, now())
+                 on conflict (codigo9) do update set codigo_c = excluded.codigo_c, descricao = excluded.descricao,
+                   atualizado_por = excluded.atualizado_por, atualizado_em = now()
+                 where estoque.codigos.origem = 'manual'`;
+      }
+    }
+    const [depois] = await tx`select * from estoque.acessorio_conjuntos where id = ${antes.id}`;
+    const compsDepois = await tx`select * from estoque.acessorio_componentes where conjunto_id = ${antes.id} order by ordem, id`;
+    await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
+             values (${c.usuario}, 'acessorio_conjuntos', ${`${antes.tipo}:${antes.classe}`},
+                     ${tx.json({ ...antes, componentes: compsAntes } as postgres.JSONValue)},
+                     ${tx.json({ ...depois, componentes: compsDepois } as postgres.JSONValue)})`;
+    return { avisos };
+  },
+
   async cad_listar(tx, p, c) {
     const def = CADASTROS[txt(p.tabela)];
     if (!def) throw new Recusa("cadastro inválido");
@@ -1137,9 +1226,9 @@ const MODOS: Record<string, Modo> = {
 };
 
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
-                        "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar"];
+                        "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar", "conjuntos_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo"];
+const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo", "conjuntos_listar"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
