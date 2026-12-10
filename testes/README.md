@@ -60,7 +60,8 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
   sinistro, barras por comprimento × tipo, torre sem tipo).
 - `dashboard-tela.test.js`: abas Torres e Base da grua (barras, aviso, pesquisa) e tela Dashboard (modelo inteiro × um GT, inventários marcados, meia pizza, "+ detalhes",
   abas futuras desabilitadas), Cadastros → Composição da máquina (salva só o que mudou), Cadastro Acessórios → Quadro de
-  ancoragem (classe → componente → código 9 no Inventário ítem; sem código bloqueia) e Cadastros → Quadros de ancoragem; consulta não vê.
+  ancoragem (classe → componente → código 9 no Inventário ítem; sem código bloqueia) e Cadastros → Quadros de ancoragem; Acessórios → Quadros de ancoragem (onde cada peça foi lida, individual repetido conta uma vez,
+  sem individual agrupado por local, quadros completos/sobra/falta por inventário, sem quantidade bloqueia) e aba Acessórios dos Painéis; consulta não vê.
   O SQL da função não é testado aqui.
 - `foto.test.js`: `reduzirFoto`/`uploadFotoParaLinha` no Chromium e no WebKit (Safari): foto 4032x3024 chega com
   1080 no lado menor, foto com rotação EXIF continua em pé, foto pequena vai como está.

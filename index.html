@@ -1,13 +1,13 @@
-<!-- index.html - v6.11.0 (Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v6.12.0 (Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.11.0" />
+  <meta name="app-version" content="v6.12.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.11.0" />
+  <link rel="stylesheet" href="style.css?v=6.12.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -455,7 +455,26 @@
     <section class="frame" id="screen-acessorios" hidden>
       <h2>Acessórios</h2>
 
-      <div class="secao">
+      <label class="campo-label" for="ac-tipo">Acessório</label>
+      <select id="ac-tipo">
+        <option value="vigas">Vigas</option>
+        <option value="quadros">Quadros de ancoragem</option>
+      </select>
+
+      <div class="secao" id="ac-quadros" hidden>
+      <h3>Quadros de ancoragem</h3>
+      <p class="secao-info">Peças dos quadros lidas no inventário (os códigos vêm de Cadastros → Quadros de ancoragem).
+        Cada registro do inventário é uma peça.</p>
+      <label class="campo-label" for="aq-inv">Inventário</label>
+      <select id="aq-inv"></select>
+      <label class="campo-label" for="aq-classe">Classe de torre</label>
+      <select id="aq-classe"></select>
+      <p id="aq-status" class="secao-info"></p>
+      <div id="aq-resumo"></div>
+      <div id="aq-lista" class="eq-lista"></div>
+      </div>
+
+      <div class="secao" id="ac-vigas">
       <h3>Vigas</h3>
       <p class="secao-info">Peças registradas no inventário com código começando por "V." (pela linha do inventário, mais novas primeiro).</p>
 
@@ -547,6 +566,7 @@
         <button type="button" id="db-aba-maquina" class="db-aba ativa" role="tab" aria-selected="true">Por máquina</button>
         <button type="button" id="db-aba-torres" class="db-aba" role="tab" aria-selected="false">Torres</button>
         <button type="button" id="db-aba-base" class="db-aba" role="tab" aria-selected="false">Base da grua</button>
+        <button type="button" id="db-aba-acess" class="db-aba" role="tab" aria-selected="false">Acessórios</button>
         <button type="button" class="db-aba" role="tab" disabled title="Em breve">Por localização<small>em breve</small></button>
         <button type="button" class="db-aba" role="tab" disabled title="Em breve">Quantitativo de peças<small>em breve</small></button>
       </div>
@@ -576,6 +596,16 @@
         <button type="button" id="db-btn-detalhes" class="db-btn-detalhes">+ detalhes</button>
         <div id="db-detalhes" hidden></div>
       </div>
+      </div>
+
+      <!-- Acessórios: quadros completos por classe de torre, pelas peças lidas no inventário -->
+      <div id="db-painel-acess" hidden>
+        <p class="secao-info">Quadros de ancoragem: quantos quadros completos as peças lidas no inventário formam, por classe
+          de torre (menor resultado de peças lidas ÷ quantidade por quadro). Onde cada peça foi lida: Consultar → Acessórios.</p>
+        <label class="campo-label" for="db-aq-inv">Inventário</label>
+        <select id="db-aq-inv"></select>
+        <p id="db-aq-status" class="secao-info"></p>
+        <div id="db-aq-resumo"></div>
       </div>
 
       <!-- Torres / Base da grua: peças pelo grupo da RELAÇÃO, quantidades pelo saldo do livro -->
@@ -899,7 +929,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.11.0"></script>
+  <script src="app.js?v=6.12.0"></script>
 </body>
 </html>
 

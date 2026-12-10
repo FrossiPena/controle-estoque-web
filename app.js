@@ -1,3 +1,5 @@
+// v6.12.0 - Acessórios: seletor Vigas / Quadros de ancoragem (onde cada peça de quadro foi lida no inventário: pátio,
+//          rua, andar, inventário; quadros completos por classe) e aba Acessórios nos Painéis (romaneio v2.3)
 // v6.11.0 - Cadastro Acessórios → Quadro de ancoragem (classe de torre → Banda A / Banda B / Reforço → código 9 no
 //          Inventário ítem) e Cadastros → Quadros de ancoragem (códigos e quantidade por quadro; Supabase)
 // v6.10.0 - Dashboard: abas Torres e Base da grua (barras empilhadas Disponível/Em obra/Reservado/Sinistro pelo saldo do
@@ -93,7 +95,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.11.0";
+const APP_VERSION = "v6.12.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -188,7 +190,7 @@ function showScreen(key) {
   }
   // Ao entrar na tela (não a cada linha aberta pela lista): recarrega, pode ter havido registro novo
   if (key === "inventario" && mudou && AUTH.user) carregarInvSel();
-  if (key === "acessorios" && mudou && AUTH.user) carregarVigas();
+  if (key === "acessorios" && mudou && AUTH.user) mudouTipoAcessorios();
   if (key === "cadacess" && mudou && AUTH.user) carregarCadAcess();
   if (key === "dashboard" && mudou && AUTH.user) abrirDashboard();
   if (key === "estoquelocal" && mudou && AUTH.user) carregarEstoqueLocais();
@@ -609,6 +611,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("qa-usar")?.addEventListener("click", usarQuadro);
   ["vg-tipo", "vg-secao", "vg-diametro", "vg-comprimento"].forEach(id =>
     document.getElementById(id)?.addEventListener("change", renderVigas));
+  document.getElementById("ac-tipo")?.addEventListener("change", mudouTipoAcessorios);
+  ["aq-inv", "aq-classe"].forEach(id => document.getElementById(id)?.addEventListener("change", renderQuadrosAcessorios));
 
   // Login
   document.getElementById("login-form")?.addEventListener("submit", fazerLogin);
@@ -1575,6 +1579,158 @@ function renderVigas() {
     const total = lista.length === VG.vigas.length ? `${lista.length} viga(s)` : `${lista.length} de ${VG.vigas.length} viga(s)`;
     st.textContent = total + (sel.length ? ` · ${registradas} registrada(s) no(s) inventário(s) ${sel.join(", ")}` : "");
   }
+}
+
+/* =========================
+   ACESSÓRIOS → QUADROS DE ANCORAGEM (e aba Acessórios dos Painéis)
+   conjuntos_listar com leituras:true = peças dos quadros lidas no inventário (Movimentacoes do Supabase; uma linha =
+   uma peça). Contagem só dentro de um inventário: peça sem individual não dá para somar entre inventários.
+========================= */
+
+const AQ = { dados: null, seq: 0 };
+
+async function carregarLeiturasQuadros(statusEl) {
+  if (ehUsuarioConsulta()) { if (statusEl) statusEl.textContent = "Quadros de ancoragem não ficam disponíveis para o usuário consulta."; return null; }
+  if (statusEl) statusEl.textContent = "Carregando quadros…";
+  const seq = ++AQ.seq;
+  const j = await romPost("conjuntos_listar", { tipo: "quadro_ancoragem", leituras: true });
+  if (seq !== AQ.seq) return null;
+  if (!j.ok) { if (statusEl) statusEl.textContent = "Erro: " + (j.error || "acesso negado"); return null; }
+  AQ.dados = j;
+  if (statusEl) statusEl.textContent = "";
+  return j;
+}
+
+// Inventários com leitura de peça de quadro, mais novo primeiro; "" = todos (só lista, sem contagem)
+function preencherInvQuadros(sel, dados) {
+  const atual = sel.value;
+  const invs = ordenarNumInv([...new Set((dados.leituras || []).map(l => String(l.num_inv ?? "").trim()).filter(Boolean))]).reverse();
+  sel.replaceChildren();
+  invs.forEach(n => sel.appendChild(new Option(`Inventário ${n}`, n)));
+  sel.appendChild(new Option("Todos os inventários (só a lista)", ""));
+  sel.value = invs.includes(atual) ? atual : (invs[0] || "");
+}
+
+// Por conjunto: peças lidas de cada componente no inventário e quadros completos (bloqueia se faltar código ou qtd)
+function contarQuadros(dados, numInv) {
+  const lidas = (dados.leituras || []).filter(l => String(l.num_inv ?? "").trim() === numInv);
+  return dados.conjuntos.map(k => {
+    const comps = k.componentes.map(c => {
+      const minhas = lidas.filter(l => l.componente_id === c.id);
+      const comId = new Set(minhas.filter(l => l.individual).map(l => l.individual)).size;
+      const semId = minhas.filter(l => !l.individual).length;
+      return { ...c, lidas: comId + semId, comId, semId };
+    });
+    const faltaCad = comps.filter(c => !c.codigo9 || !(c.qtd > 0)).map(c => !c.codigo9 ? `código 9 de ${c.nome}` : `quantidade por quadro de ${c.nome}`);
+    const completos = !comps.length || faltaCad.length ? null : Math.min(...comps.map(c => Math.floor(c.lidas / c.qtd)));
+    return { conjunto: k, comps, faltaCad, completos, total: comps.reduce((s, c) => s + c.lidas, 0) };
+  });
+}
+
+function renderResumoQuadros(box, dados, numInv, classe) {
+  box.replaceChildren();
+  if (!numInv) { box.appendChild(eqEl("p", "secao-info", "Escolha um inventário para contar os quadros (peça sem individual não se soma entre inventários).")); return; }
+  contarQuadros(dados, numInv).filter(r => !classe || r.conjunto.classe === classe).forEach(r => {
+    const card = eqEl("div", "eq-item aq-classe" + (r.completos > 0 ? " eq-item-ok" : ""));
+    card.appendChild(eqEl("div", "eq-item-titulo", `Quadro ${r.conjunto.classe}`));
+    const torres = (r.conjunto.torres || []).join(", ");
+    if (torres) card.appendChild(eqEl("div", "secao-info", `Torres: ${torres}`));
+    if (r.faltaCad.length) {
+      card.appendChild(eqEl("p", "eq-aviso", `Informe ${r.faltaCad.join(", ")} em Cadastros → Quadros de ancoragem.`));
+    } else {
+      card.appendChild(eqEl("div", "aq-completos", `${r.completos} quadro(s) completo(s) no inventário ${numInv}`));
+    }
+    const t = eqEl("table", "db-tabela aq-tabela");
+    const th = t.createTHead().insertRow();
+    ["Peça", "Por quadro", "Lidas", "Sobra", "Falta p/ +1"].forEach(h => th.appendChild(eqEl("th", "", h)));
+    const tb = t.createTBody();
+    r.comps.forEach(c => {
+      const tr = tb.insertRow();
+      const sobra = r.completos == null || !(c.qtd > 0) ? "–" : String(c.lidas - r.completos * c.qtd);
+      const falta = r.completos == null || !(c.qtd > 0) ? "–" : String(Math.max(0, (r.completos + 1) * c.qtd - c.lidas));
+      const lidas = c.lidas ? `${c.lidas}` + (c.comId && c.semId ? ` (${c.comId} com individual)` : c.semId ? " (sem individual)" : "") : "0";
+      [c.nome, c.qtd > 0 ? String(c.qtd) : "–", lidas, sobra, falta].forEach(v => tr.insertCell().textContent = v);
+    });
+    card.appendChild(t);
+    box.appendChild(card);
+  });
+}
+
+// Onde cada peça foi lida: com individual = um cartão por peça (última leitura); sem individual = agrupado por local
+function renderListaQuadros(box, dados, numInv, classe) {
+  box.replaceChildren();
+  const compDe = new Map();
+  dados.conjuntos.forEach(k => k.componentes.forEach(c => compDe.set(c.id, { classe: k.classe, nome: c.nome, codigo9: c.codigo9 })));
+  const lidas = (dados.leituras || []).filter(l => (!numInv || String(l.num_inv ?? "").trim() === numInv)
+    && compDe.has(l.componente_id) && (!classe || compDe.get(l.componente_id).classe === classe));
+  const grupos = new Map();   // leituras vêm da mais nova para a mais velha
+  lidas.forEach(l => {
+    const chave = l.individual ? `${l.componente_id}|id|${l.individual}`
+      : `${l.componente_id}|sem|${l.num_inv}|${l.loc}|${l.rua}|${l.andar}`;
+    if (!grupos.has(chave)) grupos.set(chave, { ...l, n: 0 });
+    grupos.get(chave).n++;
+  });
+  if (!grupos.size) { box.appendChild(eqEl("p", "secao-info", "Nenhuma peça de quadro lida" + (numInv ? ` no inventário ${numInv}.` : " no inventário."))); return; }
+  const local = l => [`Pátio ${l.loc || "?"}`, l.rua ? `rua ${l.rua}` : "", l.andar ? `andar ${l.andar}` : ""].filter(Boolean).join(" · ");
+  const quando = d => d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+  [...grupos.values()].forEach(g => {
+    const c = compDe.get(g.componente_id);
+    const card = eqEl("div", "eq-item");
+    card.appendChild(eqEl("div", "eq-item-titulo", `${c.nome} · quadro ${c.classe}`));
+    card.appendChild(eqEl("div", "", local(g)));
+    const ids = eqEl("div", "eq-item-ids");
+    if (g.individual) {
+      const chip = eqEl("button", "eq-id vg-id", `Individual ${g.individual}`);
+      chip.type = "button"; chip.title = "Abrir em Consultar ítem";
+      chip.addEventListener("click", () => abrirConsultaPecaEq(g.codigo9, g.individual));
+      ids.appendChild(chip);
+    } else {
+      ids.appendChild(eqEl("span", "", `${g.n} peça(s) sem individual`));
+    }
+    ids.appendChild(eqEl("span", "", [`Código 9 ${g.codigo9}`, `Inventário ${g.num_inv || "?"}`, quando(g.datahora), g.usuario || ""]
+      .filter(Boolean).join(" · ") + (g.individual && g.n > 1 ? ` (lida ${g.n} vezes; mostra a última)` : "")));
+    card.appendChild(ids);
+    box.appendChild(card);
+  });
+}
+
+function mudouTipoAcessorios() {
+  const tipo = document.getElementById("ac-tipo")?.value || "vigas";
+  document.getElementById("ac-vigas").hidden = tipo !== "vigas";
+  document.getElementById("ac-quadros").hidden = tipo !== "quadros";
+  if (tipo === "vigas") carregarVigas(); else abrirQuadrosAcessorios();
+}
+
+async function abrirQuadrosAcessorios() {
+  const st = document.getElementById("aq-status");
+  const j = await carregarLeiturasQuadros(st);
+  if (!j) return;
+  preencherInvQuadros(document.getElementById("aq-inv"), j);
+  const sc = document.getElementById("aq-classe"), atual = sc.value;
+  sc.replaceChildren(new Option("Todas", ""));
+  j.conjuntos.forEach(k => sc.appendChild(new Option(k.classe, k.classe)));
+  sc.value = j.conjuntos.some(k => k.classe === atual) ? atual : "";
+  renderQuadrosAcessorios();
+}
+
+function renderQuadrosAcessorios() {
+  if (!AQ.dados) return;
+  const numInv = document.getElementById("aq-inv").value, classe = document.getElementById("aq-classe").value;
+  const n = (AQ.dados.leituras || []).length;
+  document.getElementById("aq-status").textContent = n ? "" : "Nenhuma peça de quadro lida no inventário ainda.";
+  renderResumoQuadros(document.getElementById("aq-resumo"), AQ.dados, numInv, classe);
+  renderListaQuadros(document.getElementById("aq-lista"), AQ.dados, numInv, classe);
+}
+
+async function abrirQuadrosDashboard() {
+  const j = await carregarLeiturasQuadros(envEl("db-aq-status"));
+  if (!j) return;
+  preencherInvQuadros(envEl("db-aq-inv"), j);
+  renderQuadrosDashboard();
+}
+
+function renderQuadrosDashboard() {
+  if (AQ.dados) renderResumoQuadros(envEl("db-aq-resumo"), AQ.dados, envEl("db-aq-inv").value, "");
 }
 
 async function onGruaEq() {
@@ -4365,6 +4521,8 @@ window.addEventListener("DOMContentLoaded", () => {
   envEl("db-aba-maquina")?.addEventListener("click", () => dbAba("maquina"));
   envEl("db-aba-torres")?.addEventListener("click", () => dbAba("torres"));
   envEl("db-aba-base")?.addEventListener("click", () => dbAba("base"));
+  envEl("db-aba-acess")?.addEventListener("click", () => dbAba("acess"));
+  envEl("db-aq-inv")?.addEventListener("change", renderQuadrosDashboard);
   envEl("db-tipos-busca")?.addEventListener("input", renderTabelaTipos);
   envEl("db-btn-detalhes")?.addEventListener("click", () => {
     const d = envEl("db-detalhes"); d.hidden = !d.hidden;
@@ -4439,14 +4597,16 @@ const DB_STATUS = [["disponivel", "Disponível"], ["em_obra", "Em obra"], ["rese
 
 function dbAba(aba) {
   DB.aba = aba;
-  ["maquina", "torres", "base"].forEach(a => {
+  ["maquina", "torres", "base", "acess"].forEach(a => {
     const b = envEl("db-aba-" + a);
     b.classList.toggle("ativa", a === aba);
     b.setAttribute("aria-selected", String(a === aba));
   });
   envEl("db-painel-maquina").hidden = aba !== "maquina";
-  envEl("db-painel-tipos").hidden = aba === "maquina";
+  envEl("db-painel-tipos").hidden = aba !== "torres" && aba !== "base";
+  envEl("db-painel-acess").hidden = aba !== "acess";
   if (aba === "maquina") { if (!DB.opcoes) abrirDashboard(); return; }
+  if (aba === "acess") { abrirQuadrosDashboard(); return; }
   carregarTiposUI();
 }
 

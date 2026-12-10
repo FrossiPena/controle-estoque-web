@@ -52,6 +52,16 @@ const servidor = http.createServer((req, res) => {
       comp("Banda A", null, null, null, null), comp("Banda B (fechamento)", null, null, null, null),
       comp("Reforço de ancoragem", null, null, null, null)] },
   ];
+  // Leituras do inventário (Movimentacoes) das peças do quadro 63LC + 85LC: ids 100 Banda A, 101 Banda B, 102 Reforço, 103 Suporte
+  const lq = (componente_id, codigo9, individual, num_inv, loc, rua, linha) =>
+    ({ linha, codigo9, componente_id, individual, loc, rua, andar: "", num_inv, datahora: "2026-12-10T11:40:00Z", usuario: "real" });
+  const leiturasQuadros = [
+    lq(100, "901267130", "14", "5", "3", "", 30), lq(100, "901267130", "11", "5", "3", "", 29), lq(100, "901267130", "14", "5", "3", "", 28),
+    lq(101, "901266030", null, "5", "3", "", 27), lq(101, "901266030", null, "5", "3", "", 26),
+    ...Array.from({ length: 8 }, (_, i) => lq(102, "90801481", null, "5", "3", "36", 20 - i)),
+    ...Array.from({ length: 8 }, (_, i) => lq(103, "901266230", null, "5", "3", "", 12 - i)),
+    ...Array.from({ length: 3 }, (_, i) => lq(100, "901267130", null, "1", "3", "36", 5 - i)),
+  ];
   const S = { chamadas: [], salvos: [] };
   const MODOS = {
     dashboard_opcoes: () => ({ modelos: Object.values(abas).map(a => ({ ...a, lanca_max: a.lanca_max || "75m" })), gts,
@@ -77,7 +87,7 @@ const servidor = http.createServer((req, res) => {
         reservado: [{ codigo: "C028047332111", qtd: 3 }] });
       return { painel: p.painel, ...agruparTipos(p.painel, pecas, status), livroVazio: false };
     },
-    conjuntos_listar: (p) => ({ tipo: p.tipo, conjuntos: quadros.map(k => ({ ...k, componentes: k.componentes.map(c => ({ ...c })) })),
+    conjuntos_listar: (p) => ({ tipo: p.tipo, leituras: p.leituras ? leiturasQuadros : undefined, conjuntos: quadros.map(k => ({ ...k, componentes: k.componentes.map(c => ({ ...c })) })),
       torresConhecidas: ["120HC", "63LC", "85LC"], podeEditar: true }),
     conjuntos_salvar: (p) => {
       S.salvos.push(p);
@@ -275,6 +285,57 @@ const servidor = http.createServer((req, res) => {
     assert.deepStrictEqual(await page.locator('.qa-cad[data-classe="120HC"] .qa-nome').evaluateAll(l => l.map(i => i.value)),
       ["Banda A", "Banda B (fechamento)", "Suporte interno"]);
     console.log("ok - Cadastros → Quadros de ancoragem salva, acrescenta e tira peças do conjunto");
+
+    // H) Acessórios → Quadros de ancoragem: onde cada peça foi lida e quadros completos por inventário
+    await page.evaluate(() => showScreen("acessorios"));
+    assert.strictEqual(await page.inputValue("#ac-tipo"), "vigas");
+    assert.ok(await page.isVisible("#ac-vigas") && await page.isHidden("#ac-quadros"));
+    await page.selectOption("#ac-tipo", "quadros");
+    await page.waitForFunction(() => document.querySelectorAll("#aq-lista .eq-item").length > 0);
+    assert.ok(await page.isHidden("#ac-vigas"));
+    assert.strictEqual(S.chamadas.filter(c => c.modo === "conjuntos_listar").pop().leituras, true);
+    assert.deepStrictEqual(await page.locator("#aq-inv option").evaluateAll(o => o.map(x => x.value)), ["5", "1", ""], "mais novo primeiro");
+    assert.strictEqual(await page.inputValue("#aq-inv"), "5");
+    assert.match(await texto("#aq-resumo"), /Informe quantidade por quadro de Suporte interno/, "sem quantidade não conta quadros");
+    assert.match(await texto("#aq-resumo"), /Quadro 120HC[\s\S]*Informe código 9 de Banda B/, "120HC editado no bloco G: Banda B sem código");
+    // Banda A 14 lida duas vezes = uma peça; sem individual agrupado por local
+    const cards = await page.locator("#aq-lista .eq-item").allInnerTexts();
+    assert.strictEqual(cards.length, 5);
+    assert.match(cards[0], /Banda A · quadro 63LC \+ 85LC[\s\S]*Pátio 3[\s\S]*Individual 14[\s\S]*lida 2 vezes/);
+    assert.ok(cards.some(c => /Reforço de ancoragem[\s\S]*Pátio 3 · rua 36[\s\S]*8 peça\(s\) sem individual/.test(c)));
+    assert.ok(cards.some(c => /Banda B[\s\S]*2 peça\(s\) sem individual/.test(c)));
+    // Com a quantidade do suporte interno: 2 Bandas A, 2 Bandas B, 8 reforços, 8 suportes = 2 quadros
+    quadros[0].componentes[3].qtd = 4;
+    await page.selectOption("#ac-tipo", "vigas");
+    await page.selectOption("#ac-tipo", "quadros");
+    await page.waitForFunction(() => /2 quadro\(s\) completo/.test(document.getElementById("aq-resumo").innerText));
+    const linhaA = await page.locator("#aq-resumo .aq-tabela").first().locator("tbody tr").first().locator("td").allInnerTexts();
+    assert.deepStrictEqual(linhaA, ["Banda A", "1", "2", "0", "1"]);
+    await page.selectOption("#aq-inv", "1");
+    assert.match(await texto("#aq-resumo"), /0 quadro\(s\) completo\(s\) no inventário 1/);
+    assert.match(await texto("#aq-lista"), /3 peça\(s\) sem individual/);
+    await page.selectOption("#aq-inv", "");
+    assert.match(await texto("#aq-resumo"), /Escolha um inventário/);
+    assert.strictEqual(await page.locator("#aq-lista .eq-item").count(), 6);
+    await page.selectOption("#aq-classe", "120HC");
+    assert.match(await texto("#aq-lista"), /Nenhuma peça de quadro lida/);
+    await page.selectOption("#aq-classe", "");
+    await page.selectOption("#aq-inv", "5");
+    await page.locator("#aq-lista .vg-id", { hasText: "Individual 11" }).click();
+    assert.ok(await page.isVisible("#screen-consulta"));
+    assert.strictEqual(await page.inputValue("#campo1"), "901267130");
+    assert.strictEqual(await page.inputValue("#campo2"), "11");
+    console.log("ok - Acessórios → Quadros de ancoragem: onde foram lidos e quadros completos");
+
+    // I) Painéis → aba Acessórios: quadros completos pelo inventário mais recente
+    await page.evaluate(() => showScreen("dashboard"));
+    await page.click("#db-aba-acess");
+    await page.waitForFunction(() => /quadro\(s\) completo/.test(document.getElementById("db-aq-resumo").innerText));
+    assert.ok(await page.isHidden("#db-painel-maquina") && await page.isHidden("#db-painel-tipos"));
+    assert.match(await texto("#db-aq-resumo"), /2 quadro\(s\) completo\(s\) no inventário 5/);
+    await page.click("#db-aba-torres");
+    assert.ok(await page.isHidden("#db-painel-acess") && await page.isVisible("#db-painel-tipos"));
+    console.log("ok - Painéis → Acessórios: quadros completos por classe");
 
     // E) Usuário consulta não vê o Dashboard
     await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });

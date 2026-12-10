@@ -151,6 +151,13 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
 - **acessorios** (Acessórios → Vigas): `carregarVigas` (lista pelas chaves do `inv_resumo` com código "V.", pela linha mais recente, decrescente),
   `partesViga` (`V.TIPO.SEÇÃO.DIÂMETRO.COMPRIMENTO.FURO_E.FURO_D-SEQ`), filtros `preencherFiltrosVigas`, `renderVigas`; estado `VG`.
   Código V é inventado pelo usuário (não é Código C) e não é validado: fora do padrão também aparece.
+  Seletor `ac-tipo` (`mudouTipoAcessorios`): Vigas / **Quadros de ancoragem** (`abrirQuadrosAcessorios`, estado `AQ`):
+  `conjuntos_listar` com `leituras:true` (função v2.3) devolve as linhas da `movimentacoes` do Supabase cujo código 9 é peça
+  de conjunto (uma linha = uma peça; `campo1_norm`). `renderListaQuadros` mostra onde cada peça foi lida (pátio/rua/andar,
+  inventário, data; com individual = uma por peça, a última leitura; sem individual = agrupada por local) e
+  `renderResumoQuadros`/`contarQuadros` os quadros completos por classe = menor (lidas ÷ qtd por quadro), sobra e falta.
+  Conta só dentro de um inventário (padrão o mais recente; "Todos" = só lista): peça sem individual não se soma entre
+  inventários. Falta código 9 ou qtd → "Informe …", sem contar. Usuário `consulta` não vê os quadros (Supabase).
 - **equipamento**: grua → GT → comprimento de lança (`carregarGruasEq`, `onGruaEq`, `onGtEq`, `renderListaEq`);
   confronta com inventários (`carregarInventariosEq`, `inventariadoEq`); "+ Inserir compatível" = `abrirCompatEq`.
 - **ajuste**: `abrirAjuste` → `onGtAjuste` → `renderPosicoesAjuste` → `escolherPosicaoAjuste` (IDs de fábrica /
@@ -176,7 +183,8 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   (`statusPorCodigo`): Disponível = saldo nos pátios − reservado; Em obra = obras + trânsito de remessa (conferido/aguardando
   nota); Reservado = itens de romaneio planejado/iniciado de remessa aberta; Sinistro. Sem lançamento no livro, avisa.
   As planilhas "Estoque GRUA elementos"/"Planilha Mestre Gruas" são só referência: nada de saldo/obras vem delas.
-  Abas Por localização / Quantitativo de peças desabilitadas ("em breve").
+  Aba **Acessórios** (`abrirQuadrosDashboard`, mesmo `renderResumoQuadros` da tela Acessórios): quadros completos por classe
+  pelas peças lidas no inventário escolhido. Abas Por localização / Quantitativo de peças desabilitadas ("em breve").
   Usuário `consulta` não vê (não chama o Supabase).
 - **estoquelocal** (Estoque por local, só Supabase): abas `elAba` Por local (`carregarEstoqueLocais` = `saldo_locais` →
   `abrirEstoqueLocal` = `saldo_local` → `renderEstoqueLocal`, por GT/pool) e Por GT (`carregarSaldoGt` = `saldo_gt` →

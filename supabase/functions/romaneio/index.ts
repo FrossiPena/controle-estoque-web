@@ -1,3 +1,5 @@
+// romaneio v2.3 - conjuntos_listar com leituras:true devolve as leituras do inventário (movimentacoes) das peças dos
+//                  conjuntos: onde cada peça foi lida (pátio/rua/andar, inventário, data); tela Acessórios → Quadros e Painéis
 // romaneio v2.2 - acessórios em conjunto (quadro de ancoragem): conjuntos_listar (qualquer usuário logado) e conjuntos_salvar
 //                  (papel cadastro; grava também em estoque.codigos o código 9 fora da MachineCards), tabelas
 //                  acessorio_conjuntos/acessorio_componentes (todas as peças de todos os tipos de conjunto); torres
@@ -35,7 +37,7 @@ import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPo
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.2";
+const VERSION = "romaneio-v2.3";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -1075,8 +1077,23 @@ const MODOS: Record<string, Modo> = {
     const conhecidas = (await tx`select distinct torre_tipo from estoque.pecas where torre_tipo is not null order by 1`).map(r => r.torre_tipo);
     const comps = conjuntos.length ? await tx`select * from estoque.acessorio_componentes
                    where conjunto_id = any(${conjuntos.map(k => k.id)}) order by ordem, id` : [];
+    // Leituras do inventário (uma linha da Movimentacoes = uma peça lida) das peças desses conjuntos
+    let leituras: unknown[] | undefined;
+    if (p.leituras) {
+      const porCodigo = new Map<string, number>();
+      // mesma normalização da coluna gerada campo1_norm (sem espaços nas pontas, sem zeros à esquerda)
+      comps.forEach(x => { const k = String(x.codigo9 ?? "").trim().replace(/^0+/, ""); if (k) porCodigo.set(k, Number(x.id)); });
+      const rows = porCodigo.size ? await tx`select id, campo1, campo2_norm, loc, rua, andar, num_inv, datahora, usuario, campo1_norm
+                   from estoque.movimentacoes where apagado_em is null and campo1_norm = any(${[...porCodigo.keys()]})
+                   order by id desc` : [];
+      leituras = rows.map(r => ({
+        linha: Number(r.id), codigo9: r.campo1, componente_id: porCodigo.get(r.campo1_norm),
+        individual: r.campo2_norm && r.campo2_norm !== "0" ? r.campo2_norm : null,
+        loc: r.loc, rua: r.rua, andar: r.andar, num_inv: r.num_inv, datahora: r.datahora, usuario: r.usuario }));
+    }
     return {
       tipo,
+      leituras,
       conjuntos: conjuntos.map(k => ({
         id: Number(k.id), classe: k.classe, torres: k.torres || [], codigo9: k.codigo9, codigo_c: k.codigo_c, obs: k.obs,
         componentes: comps.filter(x => Number(x.conjunto_id) === Number(k.id)).map(x => ({

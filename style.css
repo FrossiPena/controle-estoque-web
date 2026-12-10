@@ -1,4 +1,4 @@
-/* style_v6.11.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v6.12.0.css - Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -741,3 +741,6 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 /* Quadros de ancoragem (Cadastro Acessórios e Cadastros) */
 .qa-cad .eq-item-titulo{ margin-top: 10px; }
 .qa-cad button{ margin-top: 8px; }
+/* Acessórios → Quadros de ancoragem e aba Acessórios dos Painéis */
+.aq-completos{ font-weight: 600; margin: 6px 0; }
+.aq-tabela{ margin-top: 6px; }
