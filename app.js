@@ -1,3 +1,5 @@
+// v6.13.0 - Cadastros → Peças: encaixe pelo CAD-Planer (número da peça, "embaixo pode ficar"/"em cima pode ir" = listas de
+//           famílias, altura útil na torre); curvas de carga dos modelos da RELAÇÃO no Supabase (estoque.curvas_carga, sem tela ainda)
 // v6.12.1 - Acessórios → Quadros: números centralizados sob o cabeçalho e legenda das colunas
 // v6.12.0 - Acessórios: seletor Vigas / Quadros de ancoragem (onde cada peça de quadro foi lida no inventário: pátio,
 //          rua, andar, inventário; quadros completos por classe) e aba Acessórios nos Painéis (romaneio v2.3)
@@ -96,7 +98,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.12.1";
+const APP_VERSION = "v6.13.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -4126,6 +4128,8 @@ const CAD_ROTULOS = { codigo: "Código", codigo_exibicao: "Código (como escrito
   comp_m: "Comprimento (m)", larg_m: "Largura (m)", alt_m: "Altura (m)", preco_padrao: "Preço padrão", valor_unitario: "Valor unitário (NF)",
   sapiens_produto: "Sapiens produto", sapiens_derivacao: "Sapiens derivação", veiculo_exigido: "Veículo exigido",
   torre_tipo: "Tipo de torre (ex.: 256HC)", torre_subclasse: "Subclasse da torre",
+  cad_pid: "Peça no CAD-Planer (número)", heff_m: "Altura útil na torre (m)",
+  snu: "Embaixo pode ficar (famílias, separe com ;)", sno: "Em cima pode ir (famílias, separe com ;)",
   vai_embaixo: "Vai embaixo (forro)", obs: "Observação", pendencias: "Pendências de cadastro", nome: "Nome",
   comp_util_m: "Comprimento útil (m)", carga_max_kg: "Carga máxima (kg)", padrao: "Veículo padrão", ordem: "Ordem", ativo: "Ativo",
   endereco_envio: "Endereço de envio", cnpj: "CNPJ", cpf: "CPF", transportadora_id: "Transportadora", placa: "Placa",
@@ -4135,6 +4139,9 @@ const CAD_ROTULOS = { codigo: "Código", codigo_exibicao: "Código (como escrito
   contato_nome: "Contato operacional (nome)", contato_telefone: "Contato operacional (telefone)",
   email_nf: "E-mail para envio da nota fiscal (emissão do CT-e)", usuario: "Usuário", papel: "Papel", id: "Id" };
 const CAD_BOOL = new Set(["vai_embaixo", "padrao", "ativo"]);
+// Encaixe do CAD-Planer: listas de famílias (256HC; 185HC). Na tela, texto separado por "; ".
+const CAD_LISTA = new Set(["snu", "sno"]);
+const cadValor = (k, v) => CAD_LISTA.has(k) && Array.isArray(v) ? v.join("; ") : v;
 const PAPEIS = ["admin", "cadastro", "expedicao", "operacional", "consulta"];
 
 function cadStatus(m) { envEl("cad-status").textContent = m || ""; }
@@ -4213,7 +4220,7 @@ async function carregarCadastro() {
     card.appendChild(eqEl("div", "eq-item-titulo", titulo));
     const resumo = j.colunas.slice(1).filter(k => l[k] != null && l[k] !== "" && !["descricao", "nome", "pendencias", "codigo_exibicao"].includes(k))
       .slice(0, 5).map(k => `${CAD_ROTULOS[k] || k}: ${k === "transportadora_id"
-        ? ((ENV.opcoes?.transportadoras || []).find(t => String(t.id) === String(l[k])) || {}).nome || l[k] : l[k]}`).join(" · ");
+        ? ((ENV.opcoes?.transportadoras || []).find(t => String(t.id) === String(l[k])) || {}).nome || l[k] : cadValor(k, l[k])}`).join(" · ");
     if (resumo) card.appendChild(eqEl("div", "env-sub", resumo));
     if (l.pendencias) card.appendChild(eqEl("div", "eq-aviso", l.pendencias));
     card.addEventListener("click", () => editarCadastro(l));
@@ -4251,6 +4258,7 @@ function editarCadastro(linha, padrao) {
       inp.value = linha?.[k] || ""; }
     else if (k === "veiculo_exigido") { inp = document.createElement("select"); envOpcao(inp, "", "Nenhum"); (ENV.opcoes?.frota || []).forEach(v => envOpcao(inp, v.nome)); inp.value = linha?.[k] || ""; }
     else if (k === "pendencias" || k === "obs") { inp = document.createElement("textarea"); inp.rows = 3; inp.value = linha?.[k] ?? ""; }
+    else if (CAD_LISTA.has(k)) { inp = document.createElement("input"); inp.placeholder = "ex.: 256HC; 185HC"; inp.value = cadValor(k, linha?.[k]) ?? ""; }
     else if (k === "tipo" && tabela === "clientes") { inp = document.createElement("select"); envOpcao(inp, "empresa", "Cliente (escritório/empresa)"); envOpcao(inp, "obra", "Obra de um cliente"); inp.value = ini("tipo") || "empresa"; }
     else if (k === "pai_id") {
       inp = document.createElement("select"); envOpcao(inp, "", "—");
@@ -4270,6 +4278,8 @@ function editarCadastro(linha, padrao) {
     if (k === "transportadora_id") inp.before(...campoBuscaTransportadora(inp, !CAD.podeEditar));
     if (["celular", "celular2", "contato_telefone"].includes(k)) inp.addEventListener("input", () => { inp.value = fmtFone(inp.value); });
     if (k === "cpf" && tabela === "motoristas") inp.after(campoBuscaCpf(inp, linha));
+    if (k === "sno") inp.after(eqEl("p", "secao-info", "Encaixe pelo CAD-Planer: a peça de cima precisa ter, em \"embaixo pode ficar\", "
+      + "uma família do \"em cima pode ir\" da peça de baixo. Encaixar não quer dizer configuração aprovada."));
     if (k === "cnpj" && (tabela === "clientes" || tabela === "transportadoras") && CAD.podeEditar) {
       const b = eqEl("button", "", "Buscar CNPJ"); b.type = "button"; b.id = "cad-btn-cnpj";
       b.addEventListener("click", () => buscarCnpj(campos));

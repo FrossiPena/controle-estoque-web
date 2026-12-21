@@ -1,3 +1,5 @@
+// romaneio v2.4 - Cadastros → Peças: encaixe pelo CAD-Planer (cad_pid, snu, sno = listas de famílias, heff_m = altura útil);
+//                  torre_tipo passa a tirar os espaços (a regex antiga /s+/ não tirava nada)
 // romaneio v2.3 - conjuntos_listar com leituras:true devolve as leituras do inventário (movimentacoes) das peças dos
 //                  conjuntos: onde cada peça foi lida (pátio/rua/andar, inventário, data); tela Acessórios → Quadros e Painéis
 // romaneio v2.2 - acessórios em conjunto (quadro de ancoragem): conjuntos_listar (qualquer usuário logado) e conjuntos_salvar
@@ -37,7 +39,7 @@ import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPo
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.3";
+const VERSION = "romaneio-v2.4";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -358,7 +360,7 @@ async function somarItem(tx: Tx, romaneioId: number, codigo: string, delta: numb
 const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: string[]; ordem: string; busca: string[] }> = {
   pecas: { chave: "codigo", colunas: ["codigo_exibicao", "descricao", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao",
            "valor_unitario", "sapiens_produto", "sapiens_derivacao", "veiculo_exigido", "vai_embaixo", "torre_tipo", "torre_subclasse",
-           "obs", "pendencias"],
+           "cad_pid", "heff_m", "snu", "sno", "obs", "pendencias"],
            papel: ["cadastro"], ordem: "codigo", busca: ["codigo", "codigo_exibicao", "descricao"] },
   veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: ["cadastro"],
               ordem: "ordem", busca: ["nome"] },
@@ -371,8 +373,10 @@ const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: strin
   placas: { chave: "placa", colunas: ["tipo", "transportadora_id", "ativo"], papel: ["cadastro", "expedicao"], ordem: "placa", busca: ["placa"] },
   usuario_papeis: { chave: "usuario", colunas: ["papel"], papel: ["admin"], ordem: "usuario", busca: ["usuario"] },
 };
-const COLS_NUM = new Set(["peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao", "valor_unitario", "comp_util_m", "carga_max_kg", "ordem", "transportadora_id", "pai_id"]);
+const COLS_NUM = new Set(["cad_pid", "heff_m", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao", "valor_unitario", "comp_util_m", "carga_max_kg", "ordem", "transportadora_id", "pai_id"]);
 const COLS_BOOL = new Set(["vai_embaixo", "padrao", "ativo"]);
+// Listas de famílias do encaixe (CAD-Planer): "256HC; 185HC" ou array → ["256HC", "185HC"] (mantém a caixa: 24HC630r)
+const COLS_LISTA = new Set(["snu", "sno"]);
 function valorCampo(col: string, v: unknown) {
   if (["cnpj", "cpf", "celular", "celular2", "contato_telefone"].includes(col)) return txt(v).replace(/\D/g, "") || null;
   if (col === "email_nf") return txt(v).toLowerCase() || null;
@@ -382,7 +386,11 @@ function valorCampo(col: string, v: unknown) {
     if (v2 && !["base", "telescopagem", "torre"].includes(v2)) throw new Recusa("subclasse da torre: base, telescopagem ou torre");
     return v2 || null;
   }
-  if (col === "torre_tipo") return txt(v).toUpperCase().replace(/s+/g, "") || null;
+  if (col === "torre_tipo") return txt(v).toUpperCase().replace(/\s+/g, "") || null;
+  if (COLS_LISTA.has(col)) {
+    const l = (Array.isArray(v) ? v : txt(v).split(/[;,]/)).map(x => txt(x).replace(/\s+/g, "")).filter(Boolean);
+    return l.length ? [...new Set(l)] : null;
+  }
   if (COLS_NUM.has(col)) return txt(v) === "" ? null : num(v);
   if (COLS_BOOL.has(col)) return v === true || ["true", "sim", "1"].includes(txt(v).toLowerCase());
   return txt(v) === "" ? null : txt(v);

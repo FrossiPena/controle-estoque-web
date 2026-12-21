@@ -101,3 +101,14 @@ o que sai vai de "origem desconhecida" (aparece em Estoque por local como "saír
   marcado como completo) e tela para aprovar (gera `ajuste_inventario`) ou descartar; lançamento manual (baixa, troca
   de pátio, realocação de GT).
 - Fase 4 — dashboard "localizado" (saldo com vínculo à GT) ao lado de "inventariado"; reserva e disponível.
+
+## CAD-Planer da Liebherr (encaixe das torres e curvas de carga)
+Fonte: o CAD-Planer 3D instalado no PC (`C:\ProgramData\CADPlaner3D\workspace\database\`; só leitura). Só entra o que liga às
+nossas peças e modelos, nunca o catálogo inteiro.
+- Encaixe nas peças (`pecas.cad_pid`, `snu`, `sno`, `heff_m`): migration `20261221130000_pecas_cadplaner.sql`, com as 32 peças
+  que o usuário aceitou (19 pelo código 9: Código C → MachineCards → AC2PART → PARTS; 13 pelo nome e medida). Peça nova:
+  editar em Cadastros → Peças.
+- Curvas de carga (`estoque.curvas_carga`): `node migracao/curvas_carga.mjs [lkdb.script]` gera
+  `migracao/saida/curvas_carga.sql` (upsert por modelo + curva + lança + cabos) e lista as lanças por modelo (avisa o modelo
+  sem curva). Modelo novo na RELAÇÃO: acrescentar em `MODELOS` no script (aba → nome na Liebherr) e rodar de novo:
+  `npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f migracao/saida/curvas_carga.sql`.

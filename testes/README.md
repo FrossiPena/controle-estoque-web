@@ -35,6 +35,8 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `duplo.test.js`: alimentação dupla. Registrar/deletar/foto/ajuste chegam ao `espelho` com a mesma linha do Google;
   Google recusou → nada vai ao Supabase; token vencido → novo login; Supabase fora do ar → app normal e falha no
   rodapé; usuário `consulta` não chama o Supabase.
+- `curvas.test.js`: lkdb.script mínimo → curvas de carga só dos modelos da RELAÇÃO, pontos em ordem de raio e o SQL (upsert)
+  de `migracao/curvas_carga.mjs`.
 - `converter.test.js`: monta um .xlsx (fixture da RELAÇÃO + Movimentacoes/MachineCards/AJUSTE) e confere os CSVs de
   `migracao/converter.mjs` (id = linha, data/hora com fuso, grupos e quantidades por lança, aba desconhecida avisada).
 - `envio.test.js`: monta, com dados inventados, RELAÇÃO com preço + Base de Dados Grua + Consolidado e confere os

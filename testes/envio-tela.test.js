@@ -152,8 +152,9 @@ const servidor = http.createServer((req, res) => {
       : p.tabela === "clientes" ? ({ podeEditar: true, total: 1,
       colunas: ["id", "tipo", "pai_id", "cnpj", "razao_social", "nome_fantasia", "nome", "endereco_envio", "cidade", "uf", "cep", "obs", "ativo"],
       linhas: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true },
-               { id: 8, tipo: "obra", pai_id: 7, nome: "Obra Sul", cidade: "Betim", uf: "MG", ativo: true }] }) : ({ colunas: ["codigo", "codigo_exibicao", "descricao", "peso_kg", "pendencias"], podeEditar: true, total: 1,
-      linhas: [{ codigo: "C051023611111", codigo_exibicao: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", peso_kg: 3100, pendencias: "peso_kg diferente entre abas" }] }),
+               { id: 8, tipo: "obra", pai_id: 7, nome: "Obra Sul", cidade: "Betim", uf: "MG", ativo: true }] }) : ({ colunas: ["codigo", "codigo_exibicao", "descricao", "peso_kg", "cad_pid", "heff_m", "snu", "sno", "pendencias"], podeEditar: true, total: 1,
+      linhas: [{ codigo: "C051023611111", codigo_exibicao: "C051.023-611.111", descricao: "LANÇA 1 - PÉ", peso_kg: 3100, pendencias: "peso_kg diferente entre abas",
+                 cad_pid: 60190000, heff_m: 4.14, snu: ["21HC290", "256HC"], sno: ["185HC", "21HC290", "256HC"] }] }),
     cad_salvar: (p) => { S.cad.push(p); return {}; },
     // Livro: 222/2 foi na remessa para a Mina Norte (e foi estornada uma vez); 555 sem ID no pátio 3 e na obra
     historico_codigo: (p) => (S.ultimoHist = p, { codigo9: p.codigo9, id_individual: p.id_individual && p.id_individual !== "0" ? p.id_individual : null,
@@ -463,12 +464,16 @@ const servidor = http.createServer((req, res) => {
     await page.waitForFunction(() => /papéis/.test(document.getElementById("cad-status").textContent));
     await page.waitForFunction(() => /peso_kg diferente/.test(document.getElementById("cad-lista").textContent));
     await page.click("#cad-lista .env-card");
+    assert.strictEqual(await page.inputValue("#cad-f-snu"), "21HC290; 256HC");   // lista do encaixe vira texto com "; "
+    assert.strictEqual(await page.inputValue("#cad-f-heff_m"), "4.14");
     await page.fill("#cad-f-peso_kg", "3150");
+    await page.fill("#cad-f-sno", "185HC; 256HC");
     await page.click("#cad-btn-salvar");
     await page.waitForFunction(() => /Salvo/.test(document.getElementById("cad-status").textContent));
     const salvoPeca = S.cad.find(x => x.tabela === "pecas"); assert.strictEqual(salvoPeca.dados.peso_kg, "3150");
     assert.strictEqual(salvoPeca.dados.codigo, "C051023611111");
-    console.log("ok - Cadastros: lista com pendência, edita e salva a peça");
+    assert.strictEqual(salvoPeca.dados.sno, "185HC; 256HC"); assert.strictEqual(salvoPeca.dados.snu, "21HC290; 256HC");
+    console.log("ok - Cadastros: lista com pendência, edita e salva a peça (com o encaixe do CAD-Planer)");
 
     // Clientes: novo pelo CNPJ (BrasilAPI), obra com a construtora como pai, excluir
     await page.selectOption("#cad-tabela", "clientes");

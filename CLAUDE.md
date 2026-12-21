@@ -116,7 +116,43 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   `ler_peca`: sem ID = código 9 + `qtd`; além do saldo da origem pede CONFIRMO só se a origem já foi contada para o
   código (`saldo_inicial`/`ajuste_inventario` lá; antes da carga, aceita); peça com ID em outro envio em andamento é
   recusada. Modos `saldo_locais`, `saldo_local`, `saldo_gt`, `historico_codigo` (qualquer usuário logado).
+- Encaixe CAD-Planer nas peças (migration `20261221130000_pecas_cadplaner.sql`, função `romaneio` v2.4): `pecas.cad_pid`
+  (número da peça no CAD-Planer; também nomeia o 2D/3D, sem coluna), `snu`/`sno` (text[] de famílias: o que pode ficar embaixo /
+  ir em cima; na tela "256HC; 185HC", mantém a caixa de 24HC630r), `heff_m` (altura útil; `comp_m` continua o comprimento do
+  transporte). `torre_tipo` fica (diz o que a peça é). Preenchido só nas 32 peças aceitas pelo usuário em 2026-12-21 (página
+  "Fase 1: torres no CAD-Planer"); sem ligação: bases 256HC reforçadas C028.073-337/-338 e asas 63LC/85LC C062.071-336/
+  C070.071-336 (o usuário duvida que a peça real seja igual). Pendentes: largura do desenho → larg_m/alt_m; comp_m da
+  C028.101-337 (12,45 no cadastro, 12,42 é o desenho da C028.047-337). Carga registrada em `cadastro_log` (usuario cadplaner-fase1).
+- Curvas de carga (migration `20261221120000_curvas_carga.sql`): `estoque.curvas_carga`, uma linha por modelo (aba da RELAÇÃO)
+  + curva (LM1, LM2, telescopagem KE…, 2/4 cabos; `lk_index` 1 = principal, 1001… = telescopagem) + lança, pontos raio × carga
+  em `pontos` jsonb. Carga: `node migracao/curvas_carga.mjs` lê o `lkdb.script` do CAD-Planer e gera o SQL (upsert) em
+  `migracao/saida/`; rodar com `npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f <arquivo>`. 71 EC-B 5
+  Convencional usa a curva "71 EC-B 5 FR.tronic" (decisão do usuário). Sem tela ainda (servirá às propostas comerciais).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
+
+## Códigos Liebherr (Código C, código 9) e CAD-Planer
+Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no .000 e no .111) e no cadastro `pecas`.
+- **Código C** `CXXX.YYY-ZZZ.SSS`: a raiz `CXXX.YYY-ZZZ` é o desenho; o final diz o nível (regra do usuário, confirmada nos dados):
+  `.000` = desenho de conjunto (ex.: torre base 256HC 12,42 m completa) · `.100` = nível intermediário, só observado (muitas vezes
+  jogo/subconjunto: Traglastschilder, Turmaussteifung; mas também Hydraulikaggregat, Hilfskran) · `.111` = peça principal (a torre em si; o cadastro `pecas` usa quase sempre esta) · `.211`/`.311`/`.411` =
+  2ª/3ª/4ª peça principal do mesmo conjunto (ex.: carro inferior: Tragholm 2/3/4) · `.112`, `.121`, `.131`… = subpeças (escada,
+  guarda-corpo, Zugstange, Konsole). Na MachineCards o Código C às vezes vem com 3 dígitos a mais no fim (" 000", "-004"): é
+  revisão/índice, não muda a peça. Para ligar duas fontes, comparar pela **raiz**, não pelo código inteiro.
+- **Código 9**: os números de um mesmo desenho costumam ser **sequenciais na ordem dos níveis** — 9 dígitos sobem de 100 em 100
+  (o final "01" fica: 954440**5**01 = .000, 954440**6**01 = .111; com um `.100` no meio, o .111 fica +200); 8 dígitos ficam a 1 ou 2 de distância,
+  para cima ou para baixo (90001450 → 90001452; 90032906 → 90032905). **É tendência, não regra**: 35 dos 44 desenhos seguem isso (20 com +100, 4 com +200, 11 de 8 dígitos), 9 têm números sem relação. Serve de pista para
+  procurar; **nunca converter um código no outro por conta** — sempre achar o par na MachineCards/cadastro.
+- **CAD-Planer 3D** (programa da Liebherr instalado no PC; skill `liebherr-cadplaner-data` em
+  `%LOCALAPPDATA%\hermes\skills\research\`): peça = `PID` interno (não é código 9 nem C). A tabela `AC2PART` liga o **código 9
+  da Liebherr** ao PID (em torres e bases, em geral o do `.000`; chumbadores aparecem pelo `.111`); `#` junta peças de um conjunto (base = carro inferior `#` pés fixos). Encaixe
+  = `SNU` (o que vai embaixo) / `SNO` (o que vai em cima), nomes de família (`256HC`, `185HC`…); uma linha por par aceito, e em
+  todas as peças os pares são a combinação completa das duas listas (conferido): dá para guardar como duas listas por peça.
+  `TYP` confirmado pela MachineCards: 1 chumbador (Fundamentanker; o nome da linha é o da grua), 2 base sobre pés fixos/cruz
+  de fundação, 3 base estacionária (carro inferior `#` pés fixos), 4 base sobre trilho, 5 tramo de base (Grundturmstück), 6 tramo,
+  7 peça de transição (tramo com asa de telescopagem que recebe a parte giratória = "Drehbarer Teil … zu Turm"; adaptador entre
+  famílias = "Turm A zu Turm B"/Übergangsstück; cruz de fundação LC), 8 parte giratória, 9 lança (o código 9 da lança é a linha "AUSLADUNG xx m" da MachineCards, não uma peça física), 12 guia de
+  telescopagem. Altura: cada peça fica na soma das `HEFF` (altura útil) das de baixo, não do comprimento nominal (base 256HC
+  6,0 m: HEFF 4,30 m). Sem dado estrutural (`STATIKREF` vazio): encaixar não quer dizer configuração aprovada.
 
 ## Frontend
 - Chamadas ao backend sempre via `apiGet`/`netFetch` (credenciais, "acesso negado" e sinal de comunicação).
@@ -208,5 +244,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js` e `livro.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js` e `curvas.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.
