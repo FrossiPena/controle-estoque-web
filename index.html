@@ -1,13 +1,13 @@
-<!-- index.html - v7.1.0 (Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.2.0 (Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.1.0" />
+  <meta name="app-version" content="v7.2.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.1.0" />
+  <link rel="stylesheet" href="style.css?v=7.2.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -941,6 +941,7 @@
       <div id="pj-maquina" hidden>
         <button type="button" class="env-voltar" id="pj-voltar-projeto">← Voltar ao projeto</button>
         <h3 id="pj-maq-titulo">Máquina</h3>
+        <p id="pj-maq-dica" class="pj-dica" role="status"></p>
         <p id="pj-maq-sub" class="secao-info"></p>
         <label class="campo-label" for="pj-maq-nome">Nome</label>
         <input id="pj-maq-nome" placeholder="Grua 1" />
@@ -964,6 +965,17 @@
           <textarea id="pj-acao-texto" rows="3"></textarea>
           <p id="pj-acao-erro" class="env-aviso" hidden></p>
           <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-acao-ok">Confirmar</button></div>
+        </form>
+      </dialog>
+      <dialog id="pj-dlg-nota" class="pj-dlg">
+        <form method="dialog">
+          <h3 id="pj-nota-titulo"></h3>
+          <label class="campo-label" for="pj-nota-cliente">Ao cliente (pode ir na proposta)</label>
+          <textarea id="pj-nota-cliente" rows="4"></textarea>
+          <label class="campo-label" for="pj-nota-interna">Interna (não divulgar ao cliente)</label>
+          <textarea id="pj-nota-interna" rows="4" class="pj-campo-int"></textarea>
+          <p id="pj-nota-erro" class="env-aviso" hidden></p>
+          <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-nota-ok">Salvar</button></div>
         </form>
       </dialog>
       <dialog id="pj-dlg-ref" class="pj-dlg">
@@ -1011,7 +1023,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.1.0"></script>
+  <script src="app.js?v=7.2.0"></script>
 </body>
 </html>
 

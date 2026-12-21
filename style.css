@@ -1,4 +1,4 @@
-/* style_v7.1.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v7.2.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -29,8 +29,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: var(--topbar);
-  backdrop-filter: blur(8px);
+  background: #1a52e0;   /* sólido: transparente, o texto branco sumia sobre as telas brancas ao rolar */
   border-bottom: 1px solid rgba(255,255,255,.12);
   color: #fff;
 }
@@ -800,8 +799,6 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .pj-etapa legend{ font-weight: 700; padding: 0 6px; }
 .pj-etapa select, .pj-etapa input[type="search"]{ width: 100%; }
 .pj-campo{ display: flex; flex-direction: column; gap: 2px; margin: 6px 0; font-size: 13px; color: #4a5a75; }
-.pj-torre{ display: flex; align-items: center; gap: 6px; margin: 6px 0; }
-.pj-torre select, .pj-torre span{ flex: 1; min-width: 0; font-size: 13px; }
 .pj-qtd{ width: 64px; }
 .pj-sub{ font-weight: 600; margin: 10px 0 2px; font-size: 13px; }
 .pj-resultado{ margin-top: 12px; }
@@ -840,3 +837,33 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .kb-acoes{ display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .kb-acoes button{ font-size: 12px; padding: 6px 8px; margin: 0; background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; }
 .kb-acoes button.kb-perder{ background: #fff; color: #b42318; border-color: #f0c4bf; }
+
+/* ===== v7.2.0: anotações por cenário e máquina ===== */
+.pj-notas{ margin: 6px 0; }
+.pj-nota{ border-radius: 8px; padding: 6px 10px; margin: 4px 0; font-size: 13px; }
+.pj-nota strong{ font-size: 11px; }
+.pj-nota p{ margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pj-nota-cli{ background: #e8f5ec; border-left: 4px solid #15803d; }
+.pj-nota-int, .pj-campo-int{ background: #fff1f0; }
+.pj-nota-int{ border-left: 4px solid #b42318; }
+/* Torres em lista com − / + e a dica de altura da máquina */
+.pj-dica{ position: sticky; top: 60px; z-index: 5; margin: 0 0 6px; background: #0c447c; color: #fff; border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 14px; }
+.pj-maq-cab{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pj-maq-cab .kb-tag{ margin: 0; }
+.pj-tl-tit{ font-size: 13px; font-weight: 700; margin: 10px 0 4px; }
+.pj-tl-sim .pj-tl-tit{ color: #15803d; }
+.pj-tl-nao .pj-tl-tit{ color: #b42318; }
+summary.pj-tl-tit{ cursor: pointer; padding: 8px 0; }
+.pj-tl{ display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid #e1e7f2; }
+.pj-tl.tem{ background: #eef3ff; border-radius: 8px; padding: 6px; }
+.pj-tl-nao .pj-tl.tem{ background: #fff1f0; }
+.pj-tl-txt{ flex: 1; min-width: 0; font-size: 13px; }
+.pj-tl-txt span{ display: block; font-size: 12px; color: #4a5a75; }
+.pj-tl input{ width: 44px; text-align: center; padding: 8px 2px; margin: 0; font-weight: 700; appearance: textfield; -moz-appearance: textfield; }
+.pj-tl input::-webkit-inner-spin-button{ -webkit-appearance: none; }
+.pj-tl-bt{ width: 40px; height: 40px; flex: none; padding: 0; margin: 0; font-size: 20px; line-height: 1; border-radius: 10px; background: #0c447c; color: #fff; border: 0; }
+.pj-tl-bt:disabled{ background: #dbe4f3; color: #7b8aa5; }
+.pj-ordem{ padding-left: 20px; margin: 4px 0; font-size: 13px; }
+.pj-ordem li{ margin: 4px 0; }
+.pj-ordem li > span{ display: inline-block; width: calc(100% - 84px); vertical-align: middle; }
+.pj-ordem .pj-tl-bt{ width: 34px; height: 34px; font-size: 16px; margin-left: 6px; }

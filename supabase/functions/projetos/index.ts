@@ -10,7 +10,7 @@ import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante 
 import { telasDoUsuario } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.2";
+const VERSION = "projetos-v1.3";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -65,7 +65,7 @@ async function obraEcliente(tx: Tx, obraId: number) {
 
 // ---------- Dados do configurador ----------
 async function abaDoModelo(tx: Tx, modelo: string) {
-  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas from estoque.relacao_abas`;
+  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas, gancho_m from estoque.relacao_abas`;
   return abas.find(a => normNome(a.aba) === normNome(modelo)) || null;
 }
 const COLS_PECA = ["codigo", "codigo_exibicao", "descricao", "peso_kg", "comp_m", "snu", "sno", "heff_m", "torre_tipo", "torre_subclasse", "cad_pid"];
@@ -89,7 +89,8 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
                            where componente in ('base', 'lastro')`)
     .filter(r => normNome(r.modelo) === normNome(modelo))
     .map(r => ({ ...r, lastro_t: numOuNulo(r.lastro_t), quantidade: Number(r.quantidade) }));
-  const linhasBase = config.base ? await tx`select * from estoque.base_tipos where lower(modelo) = lower(${modelo}) and lower(nome) = lower(${txt(config.base)}) order by variante` : [];
+  const linhasBase = config.base ? await tx`select t.*, (select b.rotulo from estoque.bases b where lower(b.modelo) = lower(t.modelo) and lower(b.base) = lower(t.nome) limit 1) rotulo
+    from estoque.base_tipos t where lower(t.modelo) = lower(${modelo}) and lower(t.nome) = lower(${txt(config.base)}) order by t.variante` : [];
   const { base, falta: baseFalta } = escolherVariante(linhasBase, txt(config.base_variante));
   const torres = Array.isArray(config.torres) ? config.torres as { codigo: string; qtd: number }[] : [];
   const opc = (Array.isArray(config.opcionais) ? config.opcionais as Record<string, unknown>[] : []).map(o => ({ ...o, qtd: Number(o.qtd) }));
@@ -114,14 +115,15 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
   const baseT = base ? { ...base, heff_m: numOuNulo(base.heff_m), sno: base.sno || [] } : null;
   const { pilha, erros } = montarPilha(config, { pecas, base: baseT, baseFalta });
   const gaiola = config.telescopagem && config.gaiola ? pecas[chaveCodigo(config.gaiola)] || { codigo: txt(config.gaiola), sno: [] } : null;
-  const validacao = validarPilha(pilha, { torresAceitas: aba?.torres_aceitas || [], telescopagem: !!config.telescopagem, gaiola,
+  const validacao = validarPilha(pilha, { torresAceitas: aba?.torres_aceitas || [], telescopagem: !!config.telescopagem, gaiola, semTorreBase: !!config.sem_torre_base,
+                                          torreBase: linhasBase[0]?.torre_base || null,
                                           ancorada: !!config.ancorada });
   validacao.erros.unshift(...erros);
   if (!modelo) validacao.informe.unshift("escolha o modelo da grua");
   else if (!aba) validacao.erros.unshift(`modelo ${modelo} sem aba da RELAÇÃO no Supabase`);
   if (config.lanca_m == null || config.lanca_m === "") validacao.informe.unshift("escolha a lança");
   validacao.valida = !validacao.erros.length && !validacao.informe.length;
-  const resumo = resumoMaquina(config, validacao, baseT);
+  const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m));
   const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha });
   return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosQuadro, ...lista.avisos] };
 }
@@ -144,9 +146,10 @@ async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, o
     return rev;
   }
   for (const x of await tx`select * from estoque.projeto_cenarios where revisao_id = ${origemRev} order by numero`) {
-    const [n] = await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome, obs) values (${rev.id}, ${x.numero}, ${x.nome}, ${x.obs}) returning id`;
-    await tx`insert into estoque.projeto_maquinas (cenario_id, numero, nome, config, resumo, pecas, projeto_ref, atualizado_por)
-             select ${n.id}, numero, nome, config, resumo, pecas, projeto_ref, ${c.usuario} from estoque.projeto_maquinas where cenario_id = ${x.id}`;
+    const [n] = await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome, obs, nota_interna, nota_cliente)
+                         values (${rev.id}, ${x.numero}, ${x.nome}, ${x.obs}, ${x.nota_interna}, ${x.nota_cliente}) returning id`;
+    await tx`insert into estoque.projeto_maquinas (cenario_id, numero, nome, config, resumo, pecas, projeto_ref, nota_interna, nota_cliente, atualizado_por)
+             select ${n.id}, numero, nome, config, resumo, pecas, projeto_ref, nota_interna, nota_cliente, ${c.usuario} from estoque.projeto_maquinas where cenario_id = ${x.id}`;
   }
   return rev;
 }
@@ -244,7 +247,7 @@ const MODOS: Record<string, Modo> = {
       revisoes: revs.map(r => ({ ...r, id: Number(r.id),
         cenarios: cens.filter(x => Number(x.revisao_id) === Number(r.id)).map(x => ({ ...x, id: Number(x.id),
           maquinas: maqs.filter(m => Number(m.cenario_id) === Number(x.id)).map(m => ({ ...m, id: Number(m.id) })) })) })),
-      historico: hist, podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
+      historico: hist, podeAnotar: podeVer(c) && !ENCERRADAS.includes(pr.etapa), podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
       podeRevisar: pode(c, "engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
     };
   },
@@ -297,6 +300,25 @@ const MODOS: Record<string, Modo> = {
     return { cenario: { ...y, id: Number(y.id) } };
   },
 
+  // Anotações do cenário ou da máquina: interna (nunca ao cliente) e ao cliente. Comercial e Engenharia, também em revisão
+  // confirmada (não mudam a configuração técnica); proposta encerrada não.
+  async anotacao_salvar(tx, p, c) {
+    exigir(c, "comercial", "engenharia");
+    const maquina = txt(p.alvo) === "maquina";
+    if (!maquina && txt(p.alvo) !== "cenario") throw new Recusa("alvo inválido");
+    const id = int(p.id), interna = txt(p.nota_interna) || null, cliente = txt(p.nota_cliente) || null;
+    const [x] = maquina
+      ? await tx`select m.numero, r.numero revisao, p.id projeto_id, p.etapa from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
+                 join estoque.projeto_revisoes r on r.id = s.revisao_id join estoque.projetos p on p.id = r.projeto_id where m.id = ${id} for update of m`
+      : await tx`select s.numero, r.numero revisao, p.id projeto_id, p.etapa from estoque.projeto_cenarios s
+                 join estoque.projeto_revisoes r on r.id = s.revisao_id join estoque.projetos p on p.id = r.projeto_id where s.id = ${id} for update of s`;
+    if (!x) throw new Recusa(maquina ? "máquina não existe" : "cenário não existe");
+    if (ENCERRADAS.includes(String(x.etapa))) throw new Recusa(`proposta em ${rotuloEtapa(x.etapa)}: não se edita`);
+    await tx`update ${tx(maquina ? "estoque.projeto_maquinas" : "estoque.projeto_cenarios")} set nota_interna = ${interna}, nota_cliente = ${cliente} where id = ${id}`;
+    await log(tx, c, Number(x.projeto_id), "anotacao", { alvo: maquina ? "maquina" : "cenario", numero: x.numero, revisao: x.revisao, nota_interna: interna, nota_cliente: cliente });
+    return { nota_interna: interna, nota_cliente: cliente };
+  },
+
   // Opções do configurador: modelos; com modelo, bases, lastros, peças de torre (com encaixe) e quadros de ancoragem
   async configurador_opcoes(tx, p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
@@ -304,14 +326,14 @@ const MODOS: Record<string, Modo> = {
       .map(a => ({ ...a, lanca_max: numOuNulo(a.lanca_max), torres_aceitas: a.torres_aceitas || [] }));
     if (!txt(p.modelo)) return { modelos };
     const modelo = txt(p.modelo);
-    const nomesBase = (await tx`select modelo, base from estoque.bases`).filter(b => normNome(b.modelo) === normNome(modelo)).map(b => b.base);
+    const linhasB = (await tx`select modelo, base, rotulo from estoque.bases order by base`).filter(b => normNome(b.modelo) === normNome(modelo));
     const tipos = (await tx`select * from estoque.base_tipos`).filter(b => normNome(b.modelo) === normNome(modelo));
     // Uma entrada por base; versões (estacionária / sobre trilho) em "variantes". Versão única: os dados vão direto na base.
-    const bases = [...new Set(nomesBase)].map(n => {
+    const bases = linhasB.map(({ base: n, rotulo }) => {
       const vs = tipos.filter(x => normNome(x.nome) === normNome(n)).sort((a, b) => String(a.variante).localeCompare(String(b.variante)))
         .map(t => ({ variante: t.variante || "", tipo: t.tipo, movel: t.movel, heff_m: numOuNulo(t.heff_m), sno: t.sno || [], apoio: t.apoio || null }));
       const u = vs.length === 1 ? vs[0] : null;
-      return { nome: n, tipo: vs[0]?.tipo || null, movel: u ? u.movel : null, heff_m: u ? u.heff_m : null,
+      return { nome: n, rotulo: rotulo || n, torre_base: tipos.find(x => normNome(x.nome) === normNome(n))?.torre_base || null, tipo: vs[0]?.tipo || null, movel: u ? u.movel : null, heff_m: u ? u.heff_m : null,
                sno: u ? u.sno : [...new Set(vs.flatMap(v => v.sno))], apoio: u ? u.apoio : null, variantes: vs };
     });
     const lastros = (await tx`select distinct modelo, base, lastro_t from estoque.config_regras where componente = 'lastro' and lastro_t is not null`)
@@ -379,13 +401,20 @@ const MODOS: Record<string, Modo> = {
     exigir(c, "engenharia");
     const rev = await revisaoEditavel(tx, int(p.revisao_id));
     if (rev.projeto_status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de confirmar");
-    const maqs = await tx`select m.numero, m.nome, m.resumo, m.projeto_ref, s.numero cenario, s.nome cenario_nome
+    const maqs = await tx`select m.id, m.config, m.numero, m.nome, m.resumo, m.projeto_ref, s.numero cenario, s.nome cenario_nome
                           from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
                           where s.revisao_id = ${rev.id} order by s.numero, m.numero`;
     if (!maqs.length) throw new Recusa("a revisão não tem máquina");
     const nomeM = (m: Record<string, unknown>) => `${m.cenario_nome || "Cenário " + m.cenario} · ${m.nome || "Grua " + m.numero}`;
-    const invalidas = maqs.filter(m => !(m.resumo as Record<string, unknown>)?.valida);
-    if (invalidas.length) throw new Recusa(`máquina com pendência: ${invalidas.map(nomeM).join(", ")}`, { invalidas: invalidas.map(nomeM) });
+    // Pendente ao salvar: recalcula (o cadastro pode ter sido completado depois) e, se continuar, diz o que falta em cada uma
+    const invalidas: string[] = [];
+    for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida)) {
+      const r = await calcular(tx, m.config as Record<string, unknown>);
+      if (r.resumo.valida) {
+        await tx`update estoque.projeto_maquinas set resumo = ${tx.json(r.resumo as postgres.JSONValue)}, pecas = ${tx.json(r.pecas as postgres.JSONValue)} where id = ${m.id}`;
+      } else invalidas.push(`${nomeM(m)}: ${r.resumo.pendencias_lista.join("; ")}`);
+    }
+    if (invalidas.length) throw new Recusa(`máquina com pendência → ${invalidas.join(" | ")}`, { invalidas });
     const semRef = maqs.filter(m => !txt(m.projeto_ref));
     if (semRef.length && p.confirmar_sem_projeto !== true) {
       throw new Recusa(`sem projeto de engenharia: ${semRef.map(nomeM).join(", ")}`, { semProjeto: semRef.map(nomeM) });
@@ -421,7 +450,7 @@ const MODOS: Record<string, Modo> = {
   },
 };
 
-const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "maquina_salvar", "revisao_confirmar"];
+const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "anotacao_salvar", "maquina_salvar", "revisao_confirmar"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });

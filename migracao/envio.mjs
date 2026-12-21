@@ -176,6 +176,8 @@ function modeloDe(nome, onde) {
 }
 
 const bases = new Set();
+// Mesma base com dois nomes na planilha (confirmado pelo usuário): modelo → { nome na planilha: nome que vale }
+const SINONIMOS_BASE = { "280 EC-H 12 Litronic": { "CARRO INFERIOR": "CARRO INFERIOR 256HC" } };
 const COLS_REGRA = ["modelo", "componente", "lanca_m", "altura_m", "base", "telescopagem", "lastro_t", "codigo",
                     "quantidade", "pai", "ordem", "origem", "extra"];
 // componente: aba → como ler as condições (por título)
@@ -216,7 +218,7 @@ for (const def of ABAS_REGRA) {
     const c = {};
     for (const [campo, j] of Object.entries(cConds)) {
       if (j < 0) { c[campo] = null; continue; }
-      if (campo === "base") c[campo] = txt(r[j]) || null;
+      if (campo === "base") c[campo] = SINONIMOS_BASE[modelo]?.[txt(r[j])] || txt(r[j]) || null;
       else if (campo === "telescopagem") c[campo] = simNao(r[j]);
       else {
         c[campo] = num(r[j]);

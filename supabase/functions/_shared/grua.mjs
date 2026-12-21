@@ -46,7 +46,7 @@ export function montarPilha(config, dados) {
   if (config.base) {
     const b = dados.base;
     if (!b) erros.push(dados.baseFalta || `informe os dados da base "${config.base}" (altura útil e encaixe)`);
-    pilha.push({ papel: "base", codigo: null, rotulo: config.base + (b?.variante ? ` (${b.variante})` : ""), snu: [], sno: lista(b?.sno),
+    pilha.push({ papel: "base", codigo: null, rotulo: (b?.rotulo || config.base) + (b?.variante ? ` (${b.variante})` : ""), snu: [], sno: lista(b?.sno),
                  heff_m: b?.heff_m == null ? null : Number(b.heff_m), qtd: 1, torre_tipo: "", subclasse: null });
   }
   const add = (codigo, papel, qtd = 1) => {
@@ -65,11 +65,17 @@ export function montarPilha(config, dados) {
 const nome = e => e.rotulo || e.papel;
 
 // Confere a pilha (de baixo para cima) e o topo contra o modelo; soma a altura útil.
-export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, gaiola = null, ancorada = false } = {}) {
+export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, gaiola = null, ancorada = false, semTorreBase = false, torreBase = null } = {}) {
   const erros = [], informe = [];
   if (!pilha.length) erros.push("monte a pilha: base e torres");
   if (!pilha.some(e => e.papel === "base")) informe.push("escolha a base (carro inferior, chumbador ou cruciforme)");
-  if (!pilha.some(e => e.papel === "torre_base")) informe.push("escolha a torre base");
+  // torreBase = regra do carro (base_tipos.torre_base): "dispensada" (500HC: torre direto no carro), "obrigatoria" (630 EC-H)
+  // ou vazio (só fica sem torre base por escolha explícita). O encaixe torre × base é conferido abaixo em todos os casos.
+  if (!pilha.some(e => e.papel === "torre_base")) {
+    if (torreBase === "obrigatoria") informe.push(`escolha a torre base: ${nome(pilha.find(e => e.papel === "base") || { papel: "esta base" })} exige`);
+    else if (!semTorreBase && torreBase !== "dispensada") informe.push("escolha a torre base (ou marque \"Sem torre base\", se a torre vai direto na base)");
+    else if (!pilha.some(e => e.papel === "torre")) informe.push("escolha a torre que vai direto na base");
+  }
   for (const e of pilha) if (!(e.qtd > 0)) erros.push(`${nome(e)}: quantidade`);
   // Encaixe entre peças vizinhas (a mesma peça repetida também precisa encaixar nela mesma)
   const seq = [];
@@ -117,13 +123,16 @@ export function opcoesAbaixo(pecas, snuDeCima, filtro = () => true) {
 }
 
 // Resumo da máquina (cartão e lista resumida)
-export function resumoMaquina(config, validacao, base) {
+// gancho_m = do topo da torre até o gancho, por modelo (relacao_abas.gancho_m); sem ele a altura do gancho fica null
+export function resumoMaquina(config, validacao, base, gancho_m = null) {
   const telesc = !!config.telescopagem;
   return {
     modelo: config.modelo || "", lanca_m: config.lanca_m ?? null, altura_m: validacao.altura_m,
-    ancorada: !!config.ancorada, base: config.base || "", base_variante: base?.variante || "", tipo_base: base?.tipo || null,
+    gancho_m: validacao.altura_m == null || gancho_m == null ? null : Math.round((validacao.altura_m + Number(gancho_m)) * 1000) / 1000,
+    ancorada: !!config.ancorada, base: config.base || "", base_rotulo: base?.rotulo || config.base || "", base_variante: base?.variante || "", tipo_base: base?.tipo || null,
     movel: base ? (base.movel == null ? null : !!base.movel) : null, telescopagem: telesc,
     valida: validacao.valida, pendencias: validacao.erros.length + validacao.informe.length,
+    pendencias_lista: [...validacao.erros, ...validacao.informe],
   };
 }
 

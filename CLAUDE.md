@@ -158,19 +158,30 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   "fork" = outro cartão em paralelo, R1 copiada, e o atual volta à etapa de antes); Perdido não vai a Emitir AS (só o admin reabre);
   "AS" são só etapas, sem documento nem aviso. `cartao_mover` (id, acao, texto); confirmar a revisão leva à Elaboração; a Engenharia só
   abre revisão por conta própria até a Elaboração. Uma proposta em andamento por obra, fora os forks.
+- **Anotações de projeto** (v7.2.0, migration `20261224120000_projeto_anotacoes.sql`, projetos v1.3): `nota_interna` (**nunca** pode sair em
+  proposta, PDF ou qualquer coisa que vá ao cliente) e `nota_cliente`, em `projeto_cenarios` e `projeto_maquinas`; modo `anotacao_salvar`
+  (comercial e engenharia, também em revisão confirmada; copiadas na nova revisão e no fork). Tela: `blocoNotas`/`salvarNotas`.
+  Pendências da máquina por extenso em `resumo.pendencias_lista`; `revisao_confirmar` recalcula as pendentes antes de recusar.
+- **Carros inferiores** (migration `20261224130000_carros_inferiores.sql`, romaneio v2.6): nome mostrado = `bases.rotulo` com a bitola, como o
+  usuário fala (120HC 4,6 × 4,6 m; 185HC e 256HC 6 × 6 m; 500HC, 630 EC-H e 24HC1250 10 × 10 m); a chave continua a da Base de Dados Grua
+  ("CARRO INFERIOR 550" = 500HC; "CARRO INFERIOR" da 1000 EC-H = 24HC1250). Na 280 EC-H 12 "CARRO INFERIOR" era o 256HC com outro nome na
+  aba Altura: unido (migration `20261224140000`) e trocado nas cargas por `SINONIMOS_BASE` em `migracao/envio.mjs`. `base_tipos.torre_base`: `dispensada` no 500HC (usa-se sem
+  torre base), `obrigatoria` no 630 EC-H (é o UCr-1000 reforçado), vazio = escolha explícita em `config.sem_torre_base`. Todos têm versão
+  estacionária e sobre trilho.
 - **Configurador de gruas** (`supabase/functions/_shared/grua.mjs`, funções puras): pilha de baixo para cima = base
   (`estoque.base_tipos`, chave modelo + nome da base da `config_regras` + `variante`: tipo, apoio, movel, heff_m, sno, cad_pid) → torre base →
   torres/adaptadores → asa (telescopagem) → grua (`relacao_abas.torres_aceitas`). Encaixe = snu de cima ∩ sno de baixo; gaiola
   (`torre_subclasse` 'gaiola', só sno) precisa abraçar o `torre_tipo` de alguma torre. Altura até o topo da torre = Σ heff_m ×
   qtd; falta dado → "informe …" e a máquina não é válida (não confirma). Lista = parte fixa da RELAÇÃO na lança (sem os grupos
   de torre/adaptador/chumbador/carro inferior/gaiola/ancoragem/telescopagem e sem peça de GT) + pilha + base/lastro da
-  `config_regras` + gaiola + quadros (componentes × qtd; sem Código C ou qtd → "informe") + opcionais. Altura do gancho fora.
+  `config_regras` + gaiola + quadros (componentes × qtd; sem Código C ou qtd → "informe") + opcionais. Altura do gancho = topo da torre + `relacao_abas.gancho_m`
+  (migration `20261224150000_altura_gancho.sql`; deduzido da aba Altura da Base de Dados Grua, ±0,1 m; vazio = mostra só o topo).
   Dados de encaixe de gruas, bases, adaptadores e gaiolas: decididos na página "Fase 2" (artefato `9c0f6120-…`, coleção `decisoes`)
   e carregados em 2026-12-21 (migration `20261222130000_fase2_encaixe.sql`, log `cadplaner-fase2`). Base com mais de uma versão
-  (`variante` = estacionária / sobre trilho, hoje 120HC e 256HC): o configurador pergunta (`config.base_variante`,
+  (`variante` = estacionária / sobre trilho: todos os carros inferiores): o configurador pergunta (`config.base_variante`,
   `escolherVariante`, projetos v1.1). Sem dado, mostram "informe": CHUMBADOR REINF 256HC (**a discutir com o usuário**, não usar
-  analogia), CHUMBADOR 630, CARRO INFERIOR/CHUMBADOR genéricos da 280 EC-H 12, CARRO INFERIOR da 1000 EC-H e adaptador
-  C062.072-335.111. Limites: 185/550/630 só estacionárias; a lista de peças da base não muda com a versão; 85 EC-B sem bases no
+  analogia), CHUMBADOR 630, CHUMBADOR genérico da 280 EC-H 12 e adaptador
+  C062.072-335.111. Limites: a lista de peças da base não muda com a versão; 85 EC-B sem bases no
   configurador (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
@@ -275,7 +286,8 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
 - **projetos** (Comercial e Engenharia, só Supabase via `projPost` = `funcPost("projetos", …)`): `carregarProjetos` →
   `renderQuadro`/`cartaoKanban` (Kanban: botões e arrastar; `acaoCartao` → `moverCartao`; "Nova proposta" do Comercial) → `abrirProjeto` → `renderProjeto` (abas R1, R2…, "+ Nova revisão") →
   `renderRevisao` (cenários, `cartaoMaquina` = resumo, `refProjeto`, `confirmarRevisao`) → `abrirMaquina` (configurador:
-  início por cima ou por baixo, `renderEtapas`, `selectPecas` separa "Encaixam"/"Não encaixam", `recalcularPj` →
+  início por cima ou por baixo, `renderEtapas`, `listaTorres` = torres com − / + em "Compatíveis"/"Não compatíveis"
+  (`pjMelhorVao`/`pjCabe` acham a posição na pilha; `dicaTorres` = total e altura junto do nome), `selectPecas` nas escolhas únicas, `recalcularPj` →
   `configurador_calcular` + `estoque_codigos` → `renderResultadoPj`; `salvarMaquinaPj`; diálogo `pj-dlg-ref`); estado `PJ`.
   Sino no topo (`btn-sino`, `atualizarNotificacoes` a cada 2 min sem pintar o sinal, `renderNotificacoes`; estado `NOTIF`).
   Pedido na obra nova: `#cad-pedir`/`#cad-pedido-obs` em `editarCadastro` (clientes).

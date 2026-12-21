@@ -43,7 +43,7 @@ import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO } fr
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.5";
+const VERSION = "romaneio-v2.6";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -431,7 +431,7 @@ const MODOS: Record<string, Modo> = {
                             where componente = 'torre' and altura_m is not null order by altura_m`;
     const lastros = await tx`select distinct modelo, base, lastro_t from estoque.config_regras
                              where componente = 'lastro' and lastro_t is not null order by lastro_t`;
-    const bases = await tx`select modelo, base from estoque.bases order by base`;
+    const bases = await tx`select modelo, base, rotulo from estoque.bases order by base`;
     return {
       modelos, gts, bases, frota: await frota(tx),
       torres: torres.map(t => ({ ...t, altura_m: Number(t.altura_m) })),

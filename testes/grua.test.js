@@ -88,8 +88,8 @@ const assert = require("assert");
 
   // Resumo
   const r = g.resumoMaquina({ ...cfg, ancorada: true }, g.validarPilha(g.montarPilha(cfg, { pecas, base }).pilha, { torresAceitas: aceitas }), base);
-  assert.deepStrictEqual(r, { modelo: "280 EC-H 12 Litronic", lanca_m: 75, altura_m: 20.85, ancorada: true, base: "CARRO INFERIOR 256HC", base_variante: "",
-    tipo_base: "carro_inferior", movel: false, telescopagem: false, valida: true, pendencias: 0 });
+  assert.deepStrictEqual(r, { modelo: "280 EC-H 12 Litronic", lanca_m: 75, altura_m: 20.85, gancho_m: null, ancorada: true, base: "CARRO INFERIOR 256HC", base_rotulo: "CARRO INFERIOR 256HC", base_variante: "",
+    tipo_base: "carro_inferior", movel: false, telescopagem: false, valida: true, pendencias: 0, pendencias_lista: [] });
 
   // Lista: parte fixa da RELAÇÃO na lança (sem grupos escolhidos à parte nem peça de GT) + pilha + base + lastro + opcionais
   const relacaoItens = [
@@ -117,6 +117,38 @@ const assert = require("assert");
   assert.deepStrictEqual(est.filter(i => ["CLANCA", "CBASE1", "CRADIO"].includes(i.codigo)).map(i => [i.codigo, i.disponivel, i.falta]),
     [["CLANCA", 1, 1], ["CBASE1", 9, 0], ["CRADIO", 0, 1]]);
   assert.ok(g.conferirEstoque(l.itens, {}, true).every(i => i.disponivel === null && i.falta === null));
+
+  // Altura do gancho: 280 EC-H 12, torre base + 9 torres de 4,14 no carro 256HC. A Base de Dados Grua diz 56,7 m (sobre trilho)
+  // e o usuário 56,0 m; gancho_m = 2,07 (deduzido do chumbador)
+  for (const [heff, gancho] of [[4.95, 56.7], [4.3, 56.0]]) {
+    const c9 = { ...cfg, torres: [{ codigo: "C028047332111", qtd: 9 }] }, b9 = { ...base, heff_m: heff };
+    const r9 = g.resumoMaquina(c9, g.validarPilha(g.montarPilha(c9, { pecas, base: b9 }).pilha, { torresAceitas: aceitas }), b9, 2.07);
+    assert.strictEqual(Math.round(r9.gancho_m * 10) / 10, gancho, JSON.stringify(r9));
+  }
+
+  // Sem torre base: só por escolha explícita, e o encaixe da torre na base continua valendo (500HC no carro 550, CAD-Planer)
+  const t500 = { C053002332111: { codigo: "C053002332111", descricao: "TORRE 500HC 5,8 M", snu: ["24HC630", "500HC"], sno: ["24HC630", "500HC"], heff_m: 5.8, torre_tipo: "500HC" }, ...pecas };
+  const b550 = { nome: "CARRO INFERIOR 550", tipo: "carro_inferior", movel: false, heff_m: 7.3, sno: ["24HC630", "355HC", "500HC"] };
+  const c550 = { modelo: "550", base: "CARRO INFERIOR 550", torres: [{ codigo: "C053002332111", qtd: 5 }] };
+  const a550 = ["24HC630", "500HC", "630ECH"], pilha550 = g.montarPilha(c550, { pecas: t500, base: b550 }).pilha;
+  v = g.validarPilha(pilha550, { torresAceitas: a550 });
+  assert.ok(!v.valida && v.informe.some(t => /escolha a torre base/.test(t)));
+  assert.deepStrictEqual(g.resumoMaquina(c550, v, b550).pendencias_lista, v.informe);
+  v = g.validarPilha(pilha550, { torresAceitas: a550, semTorreBase: true });
+  assert.ok(v.valida && Math.abs(v.altura_m - 36.3) < 1e-9, JSON.stringify(v));   // 7,30 + 5 × 5,80
+  // Regra do carro: 500HC dispensa sem precisar marcar; 630 EC-H exige mesmo marcando "sem"
+  assert.ok(g.validarPilha(pilha550, { torresAceitas: a550, torreBase: "dispensada" }).valida);
+  v = g.validarPilha(pilha550, { torresAceitas: a550, semTorreBase: true, torreBase: "obrigatoria" });
+  assert.ok(!v.valida && v.informe.some(t => /CARRO INFERIOR 550 exige/.test(t)), JSON.stringify(v));
+  // 630 reforçado (UCr-1000) + torre base 630 + torre 500HC, valores do CAD-Planer: 7,30 + 12,40 + 5,80
+  const p630 = { ...t500, C048002336000: { codigo: "C048002336000", descricao: "TORRE BASE 630", snu: ["24HC630r", "500HCL", "540HCL", "630ECH"], sno: ["355HC", "500HC"], heff_m: 12.4, torre_subclasse: "base" } };
+  const b630 = { nome: "CARRO INFERIOR 630", rotulo: "Carro inferior 630 EC-H 10 × 10 m", heff_m: 7.3, sno: ["24HC630r", "630ECH"] };
+  const pl630 = g.montarPilha({ base: "CARRO INFERIOR 630", torre_base: "C048002336000", torres: [{ codigo: "C053002332111", qtd: 1 }] }, { pecas: p630, base: b630 }).pilha;
+  v = g.validarPilha(pl630, { torresAceitas: a550, torreBase: "obrigatoria" });
+  assert.ok(v.valida && Math.abs(v.altura_m - 25.5) < 1e-9, JSON.stringify(v));
+  assert.strictEqual(pl630[0].rotulo, "Carro inferior 630 EC-H 10 × 10 m");
+  v = g.validarPilha(g.montarPilha(c550, { pecas: t500, base }).pilha, { torresAceitas: a550, semTorreBase: true });
+  assert.ok(!v.valida && v.erros.some(e => /não encaixa sobre/.test(e)), "sem torre base não dispensa o encaixe");
 
   // Base com duas versões (carro inferior 256HC do CAD-Planer: estacionária 4,30 m, sobre trilho 4,95 m)
   const versoes = [{ ...base, variante: "estacionária", movel: false, heff_m: 4.3 }, { ...base, variante: "sobre trilho", movel: true, heff_m: 4.95 }];
