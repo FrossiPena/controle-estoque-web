@@ -123,6 +123,11 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   "Fase 1: torres no CAD-Planer"); sem ligação: bases 256HC reforçadas C028.073-337/-338 e asas 63LC/85LC C062.071-336/
   C070.071-336 (o usuário duvida que a peça real seja igual). Pendentes: largura do desenho → larg_m/alt_m; comp_m da
   C028.101-337 (12,45 no cadastro, 12,42 é o desenho da C028.047-337). Carga registrada em `cadastro_log` (usuario cadplaner-fase1).
+- Desenhos 2D (vista de frente) só das peças com `pecas.cad_pid`: `node migracao/desenhos_2d.mjs <pasta da cópia do cadl5>
+  <números>` lê LINE/ARC/TEXT do CAD-Planer e grava `migracao/saida/2d/<cad_pid>.svg` (fora do Git); sobem para o bucket
+  **privado** `desenhos`, pasta `2D/` (`npx --yes supabase storage cp -r migracao/saida/2d ss:///desenhos/2D
+  --remote=xmrkwychewovxqsvqxxk --content-type image/svg+xml --experimental --yes`). 26 desenhos (62 kB) em 2026-12-21.
+  Sem tela ainda (a função precisará gerar link assinado: bucket privado, desenho da Liebherr só para uso interno).
 - Curvas de carga (migration `20261221120000_curvas_carga.sql`): `estoque.curvas_carga`, uma linha por modelo (aba da RELAÇÃO)
   + curva (LM1, LM2, telescopagem KE…, 2/4 cabos; `lk_index` 1 = principal, 1001… = telescopagem) + lança, pontos raio × carga
   em `pontos` jsonb. Carga: `node migracao/curvas_carga.mjs` lê o `lkdb.script` do CAD-Planer e gera o SQL (upsert) em
@@ -144,15 +149,29 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   exige toda máquina válida (sem projeto só com `confirmar_sem_projeto`) e avisa o grupo comercial. `notificacoes` (por grupo
   ou usuário) + `notificacao_lidas`. Log em `projeto_log`. O servidor calcula a máquina (`calcular` → `_shared/grua.mjs`); o
   "Disponível" vem da romaneio (`estoque_codigos`, mesmo `statusEstoque` do painel Torres; livro vazio = "sem saldo lançado").
+- **Kanban de propostas** (v7.1.0, migration `20261223120000_kanban_propostas.sql`, projetos v1.2): cartão = linha de `projetos` = uma
+  proposta da obra (`proposta_numero`; `origem_id` = fork). Dois quadros sobre o mesmo cartão: `etapa` (Comercial: dados_iniciais →
+  aguardando_engenharia → elaboracao → aguardando_aprovacao → envio → followup → preparar_as → emitir_as; revisao; perdido) e `status`
+  (Engenharia: solicitado/em_engenharia = Recebido, pendencia, configurado = Devolvido; dados_iniciais = não pedido). Regras puras em
+  `_shared/kanban.mjs` (`aplicarAcao`, `acoesDoCartao`): passagem nova se muda só lá (a tela desenha o que o servidor devolve).
+  Decisões do usuário (2026-12-21): só o admin aprova; **toda revisão passa pela Engenharia** ("retornar" = R nova no mesmo cartão;
+  "fork" = outro cartão em paralelo, R1 copiada, e o atual volta à etapa de antes); Perdido não vai a Emitir AS (só o admin reabre);
+  "AS" são só etapas, sem documento nem aviso. `cartao_mover` (id, acao, texto); confirmar a revisão leva à Elaboração; a Engenharia só
+  abre revisão por conta própria até a Elaboração. Uma proposta em andamento por obra, fora os forks.
 - **Configurador de gruas** (`supabase/functions/_shared/grua.mjs`, funções puras): pilha de baixo para cima = base
-  (`estoque.base_tipos`, chave modelo + nome da base da `config_regras`: tipo, apoio, movel, heff_m, sno, cad_pid) → torre base →
+  (`estoque.base_tipos`, chave modelo + nome da base da `config_regras` + `variante`: tipo, apoio, movel, heff_m, sno, cad_pid) → torre base →
   torres/adaptadores → asa (telescopagem) → grua (`relacao_abas.torres_aceitas`). Encaixe = snu de cima ∩ sno de baixo; gaiola
   (`torre_subclasse` 'gaiola', só sno) precisa abraçar o `torre_tipo` de alguma torre. Altura até o topo da torre = Σ heff_m ×
   qtd; falta dado → "informe …" e a máquina não é válida (não confirma). Lista = parte fixa da RELAÇÃO na lança (sem os grupos
   de torre/adaptador/chumbador/carro inferior/gaiola/ancoragem/telescopagem e sem peça de GT) + pilha + base/lastro da
   `config_regras` + gaiola + quadros (componentes × qtd; sem Código C ou qtd → "informe") + opcionais. Altura do gancho fora.
-  Dados de encaixe de gruas, bases, adaptadores e gaiolas: decididos na página "Fase 2: encaixe de gruas, bases, adaptadores e
-  gaiolas" (artefato `9c0f6120-…`, coleção `decisoes`); até a carga, o configurador mostra "informe".
+  Dados de encaixe de gruas, bases, adaptadores e gaiolas: decididos na página "Fase 2" (artefato `9c0f6120-…`, coleção `decisoes`)
+  e carregados em 2026-12-21 (migration `20261222130000_fase2_encaixe.sql`, log `cadplaner-fase2`). Base com mais de uma versão
+  (`variante` = estacionária / sobre trilho, hoje 120HC e 256HC): o configurador pergunta (`config.base_variante`,
+  `escolherVariante`, projetos v1.1). Sem dado, mostram "informe": CHUMBADOR REINF 256HC (**a discutir com o usuário**, não usar
+  analogia), CHUMBADOR 630, CARRO INFERIOR/CHUMBADOR genéricos da 280 EC-H 12, CARRO INFERIOR da 1000 EC-H e adaptador
+  C062.072-335.111. Limites: 185/550/630 só estacionárias; a lista de peças da base não muda com a versão; 85 EC-B sem bases no
+  configurador (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
@@ -253,8 +272,8 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `historico_codigo` → `renderHistoricoCodigo`), escondido
   para `consulta`. Conferência: `env-qtd` (sem ID), `textoPeca`; pátio do romaneio `env-patio` (em `ENV_CAMPOS_ROM`).
   Novo envio: `env-tipo` (`envTipoMudou`, `envPreencherOrigem`, `envRota` = "Retorno: Obra → Real").
-- **projetos** (Comercial e Engenharia, só Supabase via `projPost` = `funcPost("projetos", …)`): `carregarProjetos` (lista por
-  status, "Pedir dimensionamento" do Comercial) → `abrirProjeto` → `renderProjeto` (abas R1, R2…, "+ Nova revisão") →
+- **projetos** (Comercial e Engenharia, só Supabase via `projPost` = `funcPost("projetos", …)`): `carregarProjetos` →
+  `renderQuadro`/`cartaoKanban` (Kanban: botões e arrastar; `acaoCartao` → `moverCartao`; "Nova proposta" do Comercial) → `abrirProjeto` → `renderProjeto` (abas R1, R2…, "+ Nova revisão") →
   `renderRevisao` (cenários, `cartaoMaquina` = resumo, `refProjeto`, `confirmarRevisao`) → `abrirMaquina` (configurador:
   início por cima ou por baixo, `renderEtapas`, `selectPecas` separa "Encaixam"/"Não encaixam", `recalcularPj` →
   `configurador_calcular` + `estoque_codigos` → `renderResultadoPj`; `salvarMaquinaPj`; diálogo `pj-dlg-ref`); estado `PJ`.
@@ -276,5 +295,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js` e `projetos-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `kanban.test.js` e `projetos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

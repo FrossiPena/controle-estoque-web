@@ -22,6 +22,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 (async () => {
   const { telasDoUsuario, cadastrosDoUsuario } = await import(sh("acesso.mjs"));
   const G = await import(sh("grua.mjs"));
+  const K = await import("../supabase/functions/_shared/kanban.mjs");
 
   // ---------- Dados inventados (medidas do exemplo do CAD-Planer: 4,30 + 12,41 + 4,14) ----------
   const M = "280 EC-H 12 Litronic";
@@ -31,19 +32,25 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     { codigo: "C053060335000", codigo_exibicao: "C053.060-335.000", descricao: "ADAPTADOR 24HC1000/24HC630", snu: ["24HC630"], sno: ["24HC1000"], heff_m: 5.8, torre_subclasse: "adaptador" },
   ];
   const porCod = Object.fromEntries(pecas.map(p => [p.codigo, p]));
-  const bases = [{ nome: "CARRO INFERIOR 256HC", tipo: "carro_inferior", movel: false, heff_m: 4.3, sno: ["185HC", "21HC290", "256HC"] }];
+  // Como a função projetos v1.1 devolve: base com duas versões (estacionária / sobre trilho) em "variantes"
+  const snoB = ["185HC", "21HC290", "256HC"];
+  const bases = [{ nome: "CARRO INFERIOR 256HC", tipo: "carro_inferior", movel: null, heff_m: null, sno: snoB, variantes: [
+    { variante: "estacionária", tipo: "carro_inferior", movel: false, heff_m: 4.3, sno: snoB },
+    { variante: "sobre trilho", tipo: "carro_inferior", movel: true, heff_m: 4.95, sno: snoB }] }];
+  const baseDe = config => G.escolherVariante((bases.find(b => b.nome === config.base)?.variantes || []).map(v => ({ nome: config.base, ...v })), config.base_variante);
   const relacaoItens = [{ codigo: "CLANCA", descricao: "LANÇA 1", grupo: "LANÇA", qtd: { "75m": 2 } }];
   const S = { papeis: ["comercial"], usuario: "ana", clientes: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true }],
               projetos: [], revs: [], cens: [], maqs: [], notifs: [], lidas: new Set(), chamadas: [], seq: 100 };
   const novoId = () => ++S.seq;
   const calcular = config => {
-    const { pilha, erros } = G.montarPilha(config, { pecas: porCod, base: bases.find(b => b.nome === config.base) || null });
+    const ev = baseDe(config);
+    const { pilha, erros } = G.montarPilha(config, { pecas: porCod, base: ev.base, baseFalta: ev.falta });
     const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, ancorada: !!config.ancorada });
     v.erros.unshift(...erros);
     if (!config.modelo) v.informe.unshift("escolha o modelo da grua");
     if (config.lanca_m == null) v.informe.unshift("escolha a lança");
     v.valida = !v.erros.length && !v.informe.length;
-    const resumo = G.resumoMaquina(config, v, bases.find(b => b.nome === config.base));
+    const resumo = G.resumoMaquina(config, v, ev.base);
     const lista = G.listaPecas(config, { relacaoItens: config.modelo ? relacaoItens : [], regras: [], pecas: porCod, pilha });
     return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: lista.avisos };
   };
@@ -59,14 +66,32 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   };
   const PRJ = {
     pedido_criar: (p) => {
-      const pr = { id: novoId(), obra_id: Number(p.obra_id), status: "solicitado", pedido_obs: p.obs, criado_por: S.usuario, criado_em: new Date().toISOString() };
-      S.projetos.push(pr); notificar("engenharia", `Dimensionar: ${obraDe(pr.obra_id).nome}`, pr.id); return { projeto: pr };
+      const pr = { id: novoId(), obra_id: Number(p.obra_id), status: p.pedir === false ? "dados_iniciais" : "solicitado",
+        etapa: p.pedir === false ? "dados_iniciais" : "aguardando_engenharia", proposta_numero: 1, pedido_obs: p.obs, criado_por: S.usuario, criado_em: new Date().toISOString() };
+      S.projetos.push(pr); if (p.pedir !== false) notificar("engenharia", `Dimensionar: ${obraDe(pr.obra_id).nome}`, pr.id); return { projeto: pr };
     },
-    projetos_listar: () => ({ projetos: S.projetos.map(p => ({ ...p, obra: obraDe(p.obra_id).nome, cliente: obraDe(p.obra_id).cliente,
-      revisoes: S.revs.filter(r => r.projeto_id === p.id).length, maquinas: 0 })), obras: [], podeEditar: S.papeis.includes("engenharia"), podePedir: S.papeis.includes("comercial") }),
+    projetos_listar: () => ({ etapas: K.ETAPAS, colunasEng: K.COLUNAS_ENG, projetos: S.projetos.map(p => ({ ...p, obra: obraDe(p.obra_id).nome, cliente: obraDe(p.obra_id).cliente,
+      origem_numero: S.projetos.find(x => x.id === p.origem_id)?.proposta_numero, colunaEng: K.colunaEngenharia(p), acoes: K.acoesDoCartao(p, S.papeis),
+      revisoes: S.revs.filter(r => r.projeto_id === p.id).length, maquinas: 0 })),
+      obras: S.clientes.filter(o => o.tipo === "obra" && !S.projetos.some(p => p.obra_id === o.id)), podeEditar: S.papeis.includes("engenharia"), podePedir: S.papeis.includes("comercial") }),
+    // Mesmas regras da função (kanban.mjs); fork e retorno copiam a última revisão
+    cartao_mover: (p) => {
+      const pr = S.projetos.find(x => x.id === p.id), r = K.aplicarAcao(pr, p.acao, p.texto, S.papeis);
+      if (r.erro) return { ok: false, error: r.erro };
+      let novo = null;
+      if (p.acao === "fork") {
+        novo = novoId();
+        S.projetos.push({ ...pr, id: novo, etapa: "aguardando_engenharia", status: "solicitado", origem_id: pr.id, proposta_numero: S.projetos.length + 1, nota: p.texto });
+        S.revs.push({ id: novoId(), projeto_id: novo, numero: 1, status: "rascunho", criado_por: S.usuario, criado_em: new Date().toISOString() });
+      } else if (p.texto) pr.nota = p.texto;
+      if (p.acao === "retornar") PRJ.revisao_nova({ projeto_id: pr.id });
+      Object.assign(pr, r.mudancas);
+      return { id: novo || pr.id, novo };
+    },
     projeto_abrir: (p) => {
       const pr = S.projetos.find(x => x.id === p.id);
-      return { projeto: pr, obra: obraDe(pr.obra_id), historico: [], podeEditar: S.papeis.includes("engenharia"),
+      return { projeto: pr, obra: obraDe(pr.obra_id), historico: [], podeEditar: S.papeis.includes("engenharia"), etapas: K.ETAPAS, acoes: K.acoesDoCartao(pr, S.papeis),
+        podeRevisar: S.papeis.includes("engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
         revisoes: S.revs.filter(r => r.projeto_id === pr.id).map(r => ({ ...r, cenarios: S.cens.filter(c => c.revisao_id === r.id)
           .map(c => ({ ...c, maquinas: S.maqs.filter(m => m.cenario_id === c.id) })) })) };
     },
@@ -79,7 +104,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
         S.maqs.filter(m => m.cenario_id === c.id).forEach(m => S.maqs.push({ ...m, id: novoId(), cenario_id: n.id }));
       });
       else S.cens.push({ id: novoId(), revisao_id: r.id, numero: 1, nome: "Cenário 1" });
-      S.projetos.find(x => x.id === p.projeto_id).status = "em_engenharia";
+      Object.assign(S.projetos.find(x => x.id === p.projeto_id), { status: "em_engenharia", etapa: "aguardando_engenharia" });
       return { revisao: r };
     },
     configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: [] }
@@ -95,7 +120,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
       const semRef = S.maqs.filter(m => S.cens.some(c => c.id === m.cenario_id && c.revisao_id === r.id) && !m.projeto_ref);
       if (semRef.length && !p.confirmar_sem_projeto) return { ok: false, error: "sem projeto", semProjeto: semRef.map(m => m.nome) };
       Object.assign(r, { status: "confirmada", confirmado_por: S.usuario, confirmado_em: new Date().toISOString() });
-      S.projetos.find(x => x.id === r.projeto_id).status = "configurado";
+      Object.assign(S.projetos.find(x => x.id === r.projeto_id), { status: "configurado", etapa: "elaboracao" });
       notificar("comercial", "Configuração pronta: Obra Sul", r.projeto_id);
       return { confirmada: true };
     },
@@ -192,6 +217,11 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.selectOption("#pj-torre-0", "C028047332111");
     await page.selectOption("#pj-torre-base", "C028047337111");
     await page.selectOption("#pj-base", "CARRO INFERIOR 256HC");
+    // Base com duas versões: o configurador pergunta qual (sem escolha, a máquina fica pendente)
+    await page.waitForFunction(() => /escolha a versão da base/.test(document.getElementById("pj-resultado").textContent));
+    assert.deepStrictEqual(await page.$$eval("#pj-base-versao option", l => l.map(o => o.textContent)),
+      ["Escolha a versão", "estacionária (útil 4,3 m)", "sobre trilho (útil 4,95 m)"]);
+    await page.selectOption("#pj-base-versao", "estacionária");
     await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
     const res = await texto("#pj-resultado");
     assert.match(res, /Altura até o topo da torre\s*20,85 m/);
@@ -209,7 +239,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.waitForFunction(() => /não encaixa sobre/.test(document.getElementById("pj-resultado").textContent));
     await page.click("#pj-etapas .pj-torre:nth-child(2) .pj-link");
     await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
-    console.log("ok - configurador: etapas por cima e por baixo, encaixe, altura 20,85 m, lista e estoque sem saldo");
+    console.log("ok - configurador: etapas por cima e por baixo, encaixe, versão da base, altura 20,85 m, lista e estoque sem saldo");
 
     // D) Projeto de engenharia (só texto), salvar e confirmar a revisão
     await page.click("#pj-btn-ref");
@@ -250,7 +280,60 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     assert.match(await texto("#pj-revisao"), /rascunho[\s\S]*Grua 1/);
     console.log("ok - nova revisão R2 copia cenário e máquina da R1");
 
-    // G) Ativo e sem grupo
+    // G) Kanban: pendência da Engenharia, resposta do Comercial, aprovação do admin, revisão com fork e perda
+    const col = async id => (await texto(`#pj-quadro [data-col="${id}"]`)).replace(/\s+/g, " ");
+    const age = async (coluna, acao, txt) => {
+      const antes = S.chamadas.filter(x => x === "projetos_listar").length;
+      await page.click(`#pj-quadro [data-col="${coluna}"] [data-acao="${acao}"]`);
+      if (txt != null) { await page.fill("#pj-acao-texto", txt); await page.click("#pj-acao-ok"); }
+      while (S.chamadas.filter(x => x === "projetos_listar").length === antes) await page.waitForTimeout(20);
+      await page.waitForFunction(() => !document.getElementById("pj-dlg-acao").open && /feito|paralelo/.test(document.getElementById("pj-status").textContent));
+    };
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForSelector('#pj-quadro [data-col="recebido"] .kb-card');
+    assert.deepStrictEqual(await page.$$eval("#pj-quadro .kb-col", l => l.map(x => x.dataset.col)), ["recebido", "pendencia", "devolvido"], "Engenharia abre no quadro dela");
+    // Texto obrigatório: sem ele nada é enviado
+    await page.click('#pj-quadro [data-acao="pendencia"]');
+    await page.click("#pj-acao-ok");
+    assert.ok(await page.isVisible("#pj-acao-erro") && !S.chamadas.includes("cartao_mover"));
+    await page.click('#pj-dlg-acao button[value="cancelar"]');
+    await age("recebido", "pendencia", "Falta a sondagem");
+    assert.match(await col("pendencia"), /Obra Sul · Construtora X.*Falta a sondagem/);
+    await entrar("ana", ["comercial"], "Comercial");
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForFunction(() => document.querySelectorAll("#pj-quadro .kb-col").length === 10);
+    await age("aguardando_engenharia", "responder", "Sondagem enviada");
+    // A Engenharia confirma (já testado em D) → Elaboração
+    Object.assign(S.projetos[0], { etapa: "elaboracao", status: "configurado" }); S.revs.forEach(r => { r.status = "confirmada"; });
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForSelector('#pj-quadro [data-col="elaboracao"] .kb-card');
+    await age("elaboracao", "aprovacao", "");
+    assert.strictEqual(await page.locator('#pj-quadro [data-acao="aprovar"]').count(), 0, "Comercial não aprova");
+    await entrar("real", ["admin"], "Administrador");
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForSelector('#pj-quadro [data-acao="aprovar"]');
+    await age("aguardando_aprovacao", "aprovar");
+    await age("envio", "enviada");
+    await age("followup", "revisar", "Cliente quer lança maior");
+    await age("revisao", "fork", "Opção com lança de 75 m");
+    assert.match(await col("followup"), /Proposta 1/, "a atual volta para onde estava");
+    assert.match(await col("aguardando_engenharia"), /Proposta 2\s*Fork da Proposta 1.*Opção com lança de 75 m/);
+    // Arrastar no computador: Follow-up → Preparar AS; coluna que não vale (Emitir AS) ignora
+    await page.setViewportSize({ width: 1500, height: 900 });
+    const cartao = '#pj-quadro [data-col="followup"] .kb-card';
+    await page.dragAndDrop(cartao, '#pj-quadro [data-col="emitir_as"] h3');
+    assert.match(await col("followup"), /Proposta 1/);
+    await page.dragAndDrop(cartao, '#pj-quadro [data-col="preparar_as"] h3');
+    await page.waitForSelector('#pj-quadro [data-col="preparar_as"] .kb-card');
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-cel.png") });
+    await age("aguardando_engenharia", "perder", "Preço");
+    assert.match(await col("perdido"), /Proposta 2.*Motivo: Preço/);
+    assert.strictEqual(await page.locator('#pj-quadro [data-col="perdido"] [data-acao="emitir"]').count(), 0);
+    console.log("ok - Kanban: pendência, resposta, aprovação do admin, fork em paralelo, arrastar e perda com motivo");
+
+    // H) Ativo e sem grupo
     await entrar("caio", ["ativo"], "Controle de ativo");
     assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess"]);
     assert.deepStrictEqual(erros, [], "sem erro de página ao trocar de grupo");

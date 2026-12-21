@@ -1,4 +1,4 @@
-/* style_v7.0.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v7.1.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -818,3 +818,25 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .pj-acoes{ position: sticky; bottom: 0; background: #fff; padding: 8px 0; }
 .pj-dlg{ border: 0; border-radius: 14px; box-shadow: var(--shadow); max-width: min(520px, calc(100vw - 24px)); }
 .pj-dlg input{ width: 100%; }
+.pj-dlg textarea{ width: 100%; }
+
+/* ===== v7.1.0: Kanban de propostas ===== */
+.main:has(#screen-projetos:not([hidden]) #pj-lista-painel:not([hidden])){ max-width: 1800px; }
+.kb{ display: flex; gap: 10px; overflow-x: auto; padding-bottom: 10px; align-items: flex-start; scroll-snap-type: x proximity; }
+.kb-col{ flex: 1 0 230px; max-width: 340px; background: #f1f4fa; border: 2px solid transparent; border-radius: 12px; padding: 8px; scroll-snap-align: start; min-height: 120px; }
+.kb-col h3{ font-size: 13px; margin: 2px 4px 8px; display: flex; justify-content: space-between; gap: 6px; }
+.kb-col h3 span{ background: #dbe4f3; border-radius: 999px; padding: 0 8px; }
+.kb-col.kb-perdido{ background: #f7f1f0; }
+.kb-col.kb-pode{ border-color: #9cc0f5; border-style: dashed; }
+.kb-col.kb-sobre{ background: #dfeaff; border-style: solid; }
+.kb-vazia{ font-size: 12px; color: #4a5a75; margin: 0 4px; }
+.kb-card{ background: #fff; border: 1px solid #e1e7f2; border-radius: 10px; padding: 8px; margin-bottom: 8px; font-size: 13px; }
+.kb-card[draggable="true"]{ cursor: grab; }
+.kb-abrir{ display: block; width: 100%; text-align: left; background: none; color: #10233f; border: 0; padding: 0; margin: 0 0 4px; font-weight: 700; font-size: 14px; cursor: pointer; }
+.kb-abrir:hover{ text-decoration: underline; }
+.kb-tag{ display: inline-block; font-size: 11px; font-weight: 700; background: #eef3ff; color: #0c447c; border-radius: 6px; padding: 1px 6px; margin: 0 4px 4px 0; }
+.kb-tag.kb-alerta{ background: #fff1d6; color: #8a5a00; }
+.kb-nota{ background: #fff8e6; border-radius: 6px; padding: 4px 6px; margin: 4px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-acoes{ display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.kb-acoes button{ font-size: 12px; padding: 6px 8px; margin: 0; background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; }
+.kb-acoes button.kb-perder{ background: #fff; color: #b42318; border-color: #f0c4bf; }

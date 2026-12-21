@@ -6,12 +6,12 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
-import { montarPilha, validarPilha, resumoMaquina, listaPecas } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante } from "../_shared/grua.mjs";
 import { telasDoUsuario } from "../_shared/acesso.mjs";
+import { ETAPAS, COLUNAS_ENG, ENCERRADAS, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.0";
+const VERSION = "projetos-v1.2";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
-const STATUS_ABERTOS = ["solicitado", "em_engenharia"];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
 const chavePublica = (() => {
@@ -89,7 +89,8 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
                            where componente in ('base', 'lastro')`)
     .filter(r => normNome(r.modelo) === normNome(modelo))
     .map(r => ({ ...r, lastro_t: numOuNulo(r.lastro_t), quantidade: Number(r.quantidade) }));
-  const [base] = config.base ? await tx`select * from estoque.base_tipos where lower(modelo) = lower(${modelo}) and lower(nome) = lower(${txt(config.base)})` : [];
+  const linhasBase = config.base ? await tx`select * from estoque.base_tipos where lower(modelo) = lower(${modelo}) and lower(nome) = lower(${txt(config.base)}) order by variante` : [];
+  const { base, falta: baseFalta } = escolherVariante(linhasBase, txt(config.base_variante));
   const torres = Array.isArray(config.torres) ? config.torres as { codigo: string; qtd: number }[] : [];
   const opc = (Array.isArray(config.opcionais) ? config.opcionais as Record<string, unknown>[] : []).map(o => ({ ...o, qtd: Number(o.qtd) }));
   // Quadros de ancoragem: cada quadro vira as peças do conjunto (acessorio_componentes) × quantidade de quadros
@@ -111,7 +112,7 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
                    ...relacaoItens.map(i => txt(i.codigo)), ...regras.map(r => txt(r.codigo))].filter(Boolean);
   const pecas = await pecasPorCodigo(tx, codigos);
   const baseT = base ? { ...base, heff_m: numOuNulo(base.heff_m), sno: base.sno || [] } : null;
-  const { pilha, erros } = montarPilha(config, { pecas, base: baseT });
+  const { pilha, erros } = montarPilha(config, { pecas, base: baseT, baseFalta });
   const gaiola = config.telescopagem && config.gaiola ? pecas[chaveCodigo(config.gaiola)] || { codigo: txt(config.gaiola), sno: [] } : null;
   const validacao = validarPilha(pilha, { torresAceitas: aba?.torres_aceitas || [], telescopagem: !!config.telescopagem, gaiola,
                                           ancorada: !!config.ancorada });
@@ -126,13 +127,32 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
 }
 
 async function revisaoEditavel(tx: Tx, revisaoId: number) {
-  const [r] = await tx`select r.*, p.status projeto_status from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id
-                       where r.id = ${revisaoId} for update of r`;
+  const [r] = await tx`select r.*, p.status projeto_status, p.etapa from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id
+                       where r.id = ${revisaoId} for update`;
   if (!r) throw new Recusa("revisão não existe");
   if (r.status !== "rascunho") throw new Recusa(`revisão R${r.numero} já confirmada: crie uma nova revisão`);
-  if (r.projeto_status === "cancelado") throw new Recusa("projeto cancelado");
+  if (ENCERRADAS.includes(String(r.etapa))) throw new Recusa(`proposta em ${rotuloEtapa(r.etapa)}: não se edita`);
+  if (r.projeto_status === "solicitado") await tx`update estoque.projetos set status = 'em_engenharia', atualizado_em = now() where id = ${r.projeto_id}`;
   return r;
 }
+// Copia uma revisão (cenários e máquinas) como rascunho novo; sem origem nasce com o Cenário 1 vazio
+async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, obs: string, origemRev: number | null) {
+  const [rev] = await tx`insert into estoque.projeto_revisoes (projeto_id, numero, obs, criado_por)
+                         values (${projetoId}, ${numero}, ${obs || null}, ${c.usuario}) returning *`;
+  if (origemRev == null) {
+    await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome) values (${rev.id}, 1, 'Cenário 1')`;
+    return rev;
+  }
+  for (const x of await tx`select * from estoque.projeto_cenarios where revisao_id = ${origemRev} order by numero`) {
+    const [n] = await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome, obs) values (${rev.id}, ${x.numero}, ${x.nome}, ${x.obs}) returning id`;
+    await tx`insert into estoque.projeto_maquinas (cenario_id, numero, nome, config, resumo, pecas, projeto_ref, atualizado_por)
+             select ${n.id}, numero, nome, config, resumo, pecas, projeto_ref, ${c.usuario} from estoque.projeto_maquinas where cenario_id = ${x.id}`;
+  }
+  return rev;
+}
+const ultimaRevisao = async (tx: Tx, projetoId: number) =>
+  (await tx`select * from estoque.projeto_revisoes where projeto_id = ${projetoId} order by numero desc limit 1`)[0] || null;
+const nomeObra = (o: Record<string, unknown> | null) => `${o?.nome || "obra"}${o?.cliente ? " · " + o.cliente : ""}`;
 async function revisaoDoCenario(tx: Tx, cenarioId: number) {
   const [c] = await tx`select revisao_id from estoque.projeto_cenarios where id = ${cenarioId}`;
   if (!c) throw new Recusa("cenário não existe");
@@ -140,37 +160,73 @@ async function revisaoDoCenario(tx: Tx, cenarioId: number) {
 }
 
 const MODOS: Record<string, Modo> = {
-  // Comercial pede o dimensionamento de uma obra (uma pendência aberta por obra)
+  // Proposta nova de uma obra (uma em andamento por obra; em paralelo só pelo fork). pedir = false: fica em Dados iniciais.
   async pedido_criar(tx, p, c) {
     exigir(c, "comercial");
     const obra = await obraEcliente(tx, int(p.obra_id));
     if (!obra) throw new Recusa("obra não existe");
     if (obra.tipo !== "obra") throw new Recusa("escolha uma obra (cadastro de cliente do tipo obra)");
-    const [aberto] = await tx`select id from estoque.projetos where obra_id = ${obra.id} and status = any(${STATUS_ABERTOS})`;
-    if (aberto) throw new Recusa(`esta obra já tem um pedido em andamento (projeto ${aberto.id})`, { projeto_id: Number(aberto.id) });
-    const [pr] = await tx`insert into estoque.projetos (obra_id, pedido_obs, criado_por) values (${obra.id}, ${txt(p.obs) || null}, ${c.usuario}) returning *`;
-    await log(tx, c, pr.id, "pedido", { obs: txt(p.obs) });
-    await notificar(tx, c, "engenharia", "pedido", `Dimensionar: ${obra.nome}${obra.cliente ? " · " + obra.cliente : ""}`,
-                    txt(p.obs) || `Pedido de ${c.usuario}`, pr.id);
+    await tx`select id from estoque.clientes where id = ${obra.id} for update`;
+    const [aberto] = await tx`select id from estoque.projetos where obra_id = ${obra.id} and etapa <> all(${ENCERRADAS})`;
+    if (aberto) throw new Recusa(`esta obra já tem uma proposta em andamento (projeto ${aberto.id})`, { projeto_id: Number(aberto.id) });
+    const pedir = p.pedir !== false, obs = txt(p.obs) || null;
+    const [pr] = await tx`insert into estoque.projetos (obra_id, pedido_obs, criado_por, etapa, status, proposta_numero)
+                          values (${obra.id}, ${obs}, ${c.usuario}, ${pedir ? "aguardando_engenharia" : "dados_iniciais"}, ${pedir ? "solicitado" : "dados_iniciais"},
+                                  (select coalesce(max(proposta_numero), 0) + 1 from estoque.projetos where obra_id = ${obra.id})) returning *`;
+    await log(tx, c, pr.id, pedir ? "pedido" : "dados_iniciais", { obs });
+    if (pedir) await notificar(tx, c, "engenharia", "pedido", `Dimensionar: ${nomeObra(obra)}`, obs || `Pedido de ${c.usuario}`, pr.id);
     return { projeto: { ...pr, id: Number(pr.id) } };
+  },
+
+  // Kanban: passagem de um cartão (regras em _shared/kanban.mjs). Retornar e fork já criam a revisão técnica copiada da última.
+  async cartao_mover(tx, p, c) {
+    if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
+    const [pr] = await tx`select * from estoque.projetos where id = ${int(p.id)} for update`;
+    if (!pr) throw new Recusa("projeto não existe");
+    const texto = txt(p.texto);
+    const { acao, mudancas, erro, semPermissao } = aplicarAcao(pr, txt(p.acao), texto, c.papeis);
+    if (!acao || !mudancas) throw new Recusa(erro || "ação inválida", semPermissao ? { semPermissao } : {});
+    const obra = await obraEcliente(tx, Number(pr.obra_id));
+    let alvo = Number(pr.id), novo: number | null = null;
+    if (acao.id === "retornar" || acao.id === "fork") {
+      const ult = await ultimaRevisao(tx, Number(pr.id));
+      if (ult && ult.status === "rascunho") throw new Recusa(`a revisão R${ult.numero} ainda está em rascunho na Engenharia`);
+      if (acao.id === "fork") {
+        await tx`select id from estoque.clientes where id = ${pr.obra_id} for update`;
+        const [f] = await tx`insert into estoque.projetos (obra_id, pedido_obs, criado_por, etapa, status, origem_id, nota, proposta_numero)
+                             values (${pr.obra_id}, ${pr.pedido_obs}, ${c.usuario}, 'aguardando_engenharia', 'solicitado', ${pr.id}, ${texto},
+                                     (select max(proposta_numero) + 1 from estoque.projetos where obra_id = ${pr.obra_id})) returning *`;
+        novo = alvo = Number(f.id);
+        await criarRevisao(tx, c, novo, 1, texto, ult ? Number(ult.id) : null);
+        await log(tx, c, novo, "fork_de", { proposta: pr.proposta_numero, revisao: ult?.numero ?? null, obs: texto });
+      } else await criarRevisao(tx, c, Number(pr.id), ult ? Number(ult.numero) + 1 : 1, texto, ult ? Number(ult.id) : null);
+    }
+    const m = { ...mudancas, atualizado_em: new Date(), ...("etapa" in mudancas ? { etapa_em: new Date() } : {}),
+                ...(texto && acao.id !== "fork" ? { nota: texto } : {}) } as Record<string, unknown>;
+    await tx`update estoque.projetos set ${tx(m, ...Object.keys(m))} where id = ${pr.id}`;
+    await log(tx, c, Number(pr.id), acao.id, { de: pr.etapa, para: mudancas.etapa ?? pr.etapa, obs: texto || null, proposta_nova: novo });
+    if (acao.avisa) await notificar(tx, c, acao.avisa, acao.id, `${acao.rotulo}: ${nomeObra(obra)}`, texto || `Por ${c.usuario}`, alvo);
+    return { id: alvo, novo };
   },
 
   async projetos_listar(tx, _p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
-    const rows = await tx`select p.id, p.status, p.pedido_obs, p.criado_por, p.criado_em, p.atualizado_em, p.obra_id,
-                                 o.nome obra, c.nome cliente,
-                                 (select max(numero) from estoque.projeto_revisoes r where r.projeto_id = p.id) revisoes,
+    const rows = await tx`select p.id, p.status, p.etapa, p.etapa_em, p.nota, p.motivo_perda, p.proposta_numero, p.pedido_obs, p.criado_por, p.criado_em,
+                                 p.atualizado_em, p.obra_id, p.origem_id, g.proposta_numero origem_numero, o.nome obra, c.nome cliente,
+                                 r.numero revisoes, r.status revisao_status,
                                  (select count(*)::int from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
-                                    join estoque.projeto_revisoes r on r.id = s.revisao_id where r.projeto_id = p.id
-                                    and r.numero = (select max(numero) from estoque.projeto_revisoes r2 where r2.projeto_id = p.id)) maquinas
+                                    where s.revisao_id = r.id) maquinas
                           from estoque.projetos p join estoque.clientes o on o.id = p.obra_id left join estoque.clientes c on c.id = o.pai_id
-                          order by case p.status when 'solicitado' then 0 when 'em_engenharia' then 1 when 'configurado' then 2 else 3 end,
-                                   p.atualizado_em desc`;
-    // Obras sem pedido em andamento (botão "Pedir dimensionamento" do Comercial)
+                          left join estoque.projetos g on g.id = p.origem_id
+                          left join lateral (select id, numero, status from estoque.projeto_revisoes where projeto_id = p.id order by numero desc limit 1) r on true
+                          order by p.etapa_em`;
+    // Obras sem proposta em andamento (botão do Comercial)
     const obras = await tx`select o.id, o.nome, c.nome cliente from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id
                            where o.tipo = 'obra' and o.ativo and not exists (select 1 from estoque.projetos p where p.obra_id = o.id
-                           and p.status = any(${STATUS_ABERTOS})) order by c.nome, o.nome`;
-    return { projetos: rows.map(r => ({ ...r, id: Number(r.id), obra_id: Number(r.obra_id), revisoes: r.revisoes == null ? 0 : Number(r.revisoes) })),
+                           and p.etapa <> all(${ENCERRADAS})) order by c.nome, o.nome`;
+    return { etapas: ETAPAS, colunasEng: COLUNAS_ENG,
+             projetos: rows.map(r => ({ ...r, id: Number(r.id), obra_id: Number(r.obra_id), origem_id: r.origem_id == null ? null : Number(r.origem_id),
+                                        revisoes: r.revisoes == null ? 0 : Number(r.revisoes), colunaEng: colunaEngenharia(r), acoes: acoesDoCartao(r, c.papeis) })),
              obras: obras.map(o => ({ ...o, id: Number(o.id) })), podeEditar: pode(c, "engenharia"), podePedir: pode(c, "comercial") };
   },
 
@@ -188,7 +244,8 @@ const MODOS: Record<string, Modo> = {
       revisoes: revs.map(r => ({ ...r, id: Number(r.id),
         cenarios: cens.filter(x => Number(x.revisao_id) === Number(r.id)).map(x => ({ ...x, id: Number(x.id),
           maquinas: maqs.filter(m => Number(m.cenario_id) === Number(x.id)).map(m => ({ ...m, id: Number(m.id) })) })) })),
-      historico: hist, podeEditar: pode(c, "engenharia"),
+      historico: hist, podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
+      podeRevisar: pode(c, "engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
     };
   },
 
@@ -197,21 +254,21 @@ const MODOS: Record<string, Modo> = {
     exigir(c, "engenharia");
     const [pr] = await tx`select * from estoque.projetos where id = ${int(p.projeto_id)} for update`;
     if (!pr) throw new Recusa("projeto não existe");
-    if (pr.status === "cancelado") throw new Recusa("projeto cancelado");
-    const [ult] = await tx`select * from estoque.projeto_revisoes where projeto_id = ${pr.id} order by numero desc limit 1`;
+    // Depois da Elaboração quem reabre é o Comercial (etapa Revisão): a proposta pode já estar com o cliente
+    if (!["aguardando_engenharia", "elaboracao"].includes(pr.etapa)) {
+      throw new Recusa(`a proposta está em ${rotuloEtapa(pr.etapa)}: a nova revisão nasce quando o Comercial a pede`);
+    }
+    if (pr.status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de abrir a revisão");
+    const ult = await ultimaRevisao(tx, Number(pr.id));
     if (ult && ult.status === "rascunho") throw new Recusa(`a revisão R${ult.numero} ainda está em rascunho: edite-a ou confirme antes`);
     const numero = ult ? Number(ult.numero) + 1 : 1;
-    const [rev] = await tx`insert into estoque.projeto_revisoes (projeto_id, numero, obs, criado_por)
-                           values (${pr.id}, ${numero}, ${txt(p.obs) || null}, ${c.usuario}) returning *`;
-    if (ult) {
-      const cens = await tx`select * from estoque.projeto_cenarios where revisao_id = ${ult.id} order by numero`;
-      for (const x of cens) {
-        const [n] = await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome, obs) values (${rev.id}, ${x.numero}, ${x.nome}, ${x.obs}) returning id`;
-        await tx`insert into estoque.projeto_maquinas (cenario_id, numero, nome, config, resumo, pecas, projeto_ref, atualizado_por)
-                 select ${n.id}, numero, nome, config, resumo, pecas, projeto_ref, ${c.usuario} from estoque.projeto_maquinas where cenario_id = ${x.id}`;
-      }
-    } else await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome) values (${rev.id}, 1, 'Cenário 1')`;
-    await tx`update estoque.projetos set status = 'em_engenharia', atualizado_em = now() where id = ${pr.id}`;
+    const rev = await criarRevisao(tx, c, Number(pr.id), numero, txt(p.obs), ult ? Number(ult.id) : null);
+    await tx`update estoque.projetos set status = 'em_engenharia', etapa = 'aguardando_engenharia', atualizado_em = now(),
+               etapa_em = case when etapa = 'aguardando_engenharia' then etapa_em else now() end where id = ${pr.id}`;
+    if (pr.etapa === "elaboracao") {
+      await notificar(tx, c, "comercial", "revisao_engenharia", `A Engenharia reabriu: ${nomeObra(await obraEcliente(tx, Number(pr.obra_id)))}`,
+                      `Revisão R${numero} aberta por ${c.usuario}: aguarde antes de seguir com a proposta`, Number(pr.id));
+    }
     await log(tx, c, pr.id, "revisao_nova", { numero, copiada_de: ult ? Number(ult.numero) : null });
     return { revisao: { ...rev, id: Number(rev.id) } };
   },
@@ -249,8 +306,14 @@ const MODOS: Record<string, Modo> = {
     const modelo = txt(p.modelo);
     const nomesBase = (await tx`select modelo, base from estoque.bases`).filter(b => normNome(b.modelo) === normNome(modelo)).map(b => b.base);
     const tipos = (await tx`select * from estoque.base_tipos`).filter(b => normNome(b.modelo) === normNome(modelo));
-    const bases = nomesBase.map(n => { const t = tipos.find(x => normNome(x.nome) === normNome(n));
-      return { nome: n, tipo: t?.tipo || null, movel: t ? t.movel : null, heff_m: numOuNulo(t?.heff_m), sno: t?.sno || [], apoio: t?.apoio || null }; });
+    // Uma entrada por base; versões (estacionária / sobre trilho) em "variantes". Versão única: os dados vão direto na base.
+    const bases = [...new Set(nomesBase)].map(n => {
+      const vs = tipos.filter(x => normNome(x.nome) === normNome(n)).sort((a, b) => String(a.variante).localeCompare(String(b.variante)))
+        .map(t => ({ variante: t.variante || "", tipo: t.tipo, movel: t.movel, heff_m: numOuNulo(t.heff_m), sno: t.sno || [], apoio: t.apoio || null }));
+      const u = vs.length === 1 ? vs[0] : null;
+      return { nome: n, tipo: vs[0]?.tipo || null, movel: u ? u.movel : null, heff_m: u ? u.heff_m : null,
+               sno: u ? u.sno : [...new Set(vs.flatMap(v => v.sno))], apoio: u ? u.apoio : null, variantes: vs };
+    });
     const lastros = (await tx`select distinct modelo, base, lastro_t from estoque.config_regras where componente = 'lastro' and lastro_t is not null`)
       .filter(r => normNome(r.modelo) === normNome(modelo)).map(r => ({ base: r.base, lastro_t: Number(r.lastro_t) }));
     const pecas = (await tx`select ${tx(COLS_PECA)} from estoque.pecas
@@ -315,6 +378,7 @@ const MODOS: Record<string, Modo> = {
   async revisao_confirmar(tx, p, c) {
     exigir(c, "engenharia");
     const rev = await revisaoEditavel(tx, int(p.revisao_id));
+    if (rev.projeto_status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de confirmar");
     const maqs = await tx`select m.numero, m.nome, m.resumo, m.projeto_ref, s.numero cenario, s.nome cenario_nome
                           from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
                           where s.revisao_id = ${rev.id} order by s.numero, m.numero`;
@@ -327,7 +391,7 @@ const MODOS: Record<string, Modo> = {
       throw new Recusa(`sem projeto de engenharia: ${semRef.map(nomeM).join(", ")}`, { semProjeto: semRef.map(nomeM) });
     }
     await tx`update estoque.projeto_revisoes set status = 'confirmada', confirmado_por = ${c.usuario}, confirmado_em = now() where id = ${rev.id}`;
-    await tx`update estoque.projetos set status = 'configurado', atualizado_em = now() where id = ${rev.projeto_id}`;
+    await tx`update estoque.projetos set status = 'configurado', etapa = 'elaboracao', etapa_em = now(), atualizado_em = now() where id = ${rev.projeto_id}`;
     const [pr] = await tx`select obra_id from estoque.projetos where id = ${rev.projeto_id}`;
     const obra = await obraEcliente(tx, Number(pr.obra_id));
     await log(tx, c, Number(rev.projeto_id), "revisao_confirmada", { numero: rev.numero, maquinas: maqs.length, sem_projeto: semRef.length });
@@ -357,7 +421,7 @@ const MODOS: Record<string, Modo> = {
   },
 };
 
-const MODOS_GRAVACAO = ["pedido_criar", "revisao_nova", "cenario_salvar", "maquina_salvar", "revisao_confirmar"];
+const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "maquina_salvar", "revisao_confirmar"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
@@ -369,7 +433,7 @@ Deno.serve(async (req) => {
 
   if (modo === "diag") {
     const [r] = await sql`select (select count(*)::int from estoque.projetos) as projetos,
-                                 (select count(*)::int from estoque.projetos where status = any(${STATUS_ABERTOS})) as abertos,
+                                 (select count(*)::int from estoque.projetos where etapa <> all(${ENCERRADAS})) as abertos,
                                  (select count(*)::int from estoque.base_tipos) as base_tipos,
                                  (select count(*)::int from estoque.relacao_abas where torres_aceitas is not null) as modelos_com_familias`;
     return json(req, { ok: true, version: VERSION, mode: "diag", ...r });

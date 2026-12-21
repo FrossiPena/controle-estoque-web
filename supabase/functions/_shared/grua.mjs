@@ -27,16 +27,26 @@ const elemento = (p, papel, qtd = 1) => ({
   torre_tipo: fam(p?.torre_tipo), subclasse: p?.torre_subclasse || null,
 });
 
-// config: { modelo, base, torre_base, torres: [{codigo, qtd}] (de baixo para cima), telescopagem, asa, gaiola }
-// dados: { pecas: {codigo → peça}, base: linha de base_tipos (ou null), torresAceitas: text[] }
+// Base com mais de uma versão (estacionária / sobre trilho): linhas de base_tipos do mesmo modelo + nome.
+// Uma linha só = ela; várias = a da versão escolhida; sem escolha → falta (o configurador pergunta).
+export function escolherVariante(linhas, variante) {
+  const ls = linhas || [];
+  if (ls.length <= 1) return { base: ls[0] || null, falta: null };
+  const b = ls.find(l => String(l.variante || "") === String(variante || ""));
+  return b ? { base: b, falta: null }
+    : { base: null, falta: `escolha a versão da base "${ls[0].nome}" (${ls.map(l => l.variante).join(" ou ")})` };
+}
+
+// config: { modelo, base, base_variante, torre_base, torres: [{codigo, qtd}] (de baixo para cima), telescopagem, asa, gaiola }
+// dados: { pecas: {codigo → peça}, base: linha de base_tipos (ou null), baseFalta: texto, torresAceitas: text[] }
 export function montarPilha(config, dados) {
   const pc = c => (c ? dados.pecas[chaveCodigo(c)] || null : null);
   const pilha = [];
   const erros = [];
   if (config.base) {
     const b = dados.base;
-    if (!b) erros.push(`informe os dados da base "${config.base}" (altura útil e encaixe)`);
-    pilha.push({ papel: "base", codigo: null, rotulo: config.base, snu: [], sno: lista(b?.sno),
+    if (!b) erros.push(dados.baseFalta || `informe os dados da base "${config.base}" (altura útil e encaixe)`);
+    pilha.push({ papel: "base", codigo: null, rotulo: config.base + (b?.variante ? ` (${b.variante})` : ""), snu: [], sno: lista(b?.sno),
                  heff_m: b?.heff_m == null ? null : Number(b.heff_m), qtd: 1, torre_tipo: "", subclasse: null });
   }
   const add = (codigo, papel, qtd = 1) => {
@@ -111,7 +121,7 @@ export function resumoMaquina(config, validacao, base) {
   const telesc = !!config.telescopagem;
   return {
     modelo: config.modelo || "", lanca_m: config.lanca_m ?? null, altura_m: validacao.altura_m,
-    ancorada: !!config.ancorada, base: config.base || "", tipo_base: base?.tipo || null,
+    ancorada: !!config.ancorada, base: config.base || "", base_variante: base?.variante || "", tipo_base: base?.tipo || null,
     movel: base ? (base.movel == null ? null : !!base.movel) : null, telescopagem: telesc,
     valida: validacao.valida, pendencias: validacao.erros.length + validacao.informe.length,
   };

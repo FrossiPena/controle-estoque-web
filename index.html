@@ -1,13 +1,13 @@
-<!-- index.html - v7.0.0 (Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.1.0 (Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.0.0" />
+  <meta name="app-version" content="v7.1.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.0.0" />
+  <link rel="stylesheet" href="style.css?v=7.1.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -918,14 +918,18 @@
       <p id="pj-status" class="secao-info"></p>
       <div id="pj-lista-painel">
         <div id="pj-pedir" class="pj-pedir" hidden>
-          <h3>Pedir dimensionamento</h3>
+          <h3>Nova proposta</h3>
           <label class="campo-label" for="pj-pedir-obra">Obra (cadastre em Cadastros → Clientes e obras)</label>
           <select id="pj-pedir-obra"></select>
           <label class="campo-label" for="pj-pedir-obs">Observação para a Engenharia</label>
           <textarea id="pj-pedir-obs" rows="2"></textarea>
-          <div class="env-acoes"><button type="button" id="pj-btn-pedir">Pedir à Engenharia</button></div>
+          <div class="env-acoes"><button type="button" id="pj-btn-pedir">Pedir à Engenharia</button><button type="button" id="pj-btn-iniciais">Só dados iniciais</button></div>
         </div>
-        <div id="pj-lista"></div>
+        <div id="pj-vistas" class="pj-abas" role="tablist" aria-label="Quadro">
+          <button type="button" class="pj-aba" role="tab" data-quadro="comercial">Quadro do Comercial</button>
+          <button type="button" class="pj-aba" role="tab" data-quadro="engenharia">Quadro da Engenharia</button>
+        </div>
+        <div id="pj-quadro" class="kb" tabindex="0" aria-label="Quadro de propostas"></div>
       </div>
       <div id="pj-detalhe" hidden>
         <button type="button" class="env-voltar" id="pj-voltar-lista">← Projetos</button>
@@ -952,6 +956,16 @@
         </div>
         <p id="pj-ref-atual" class="secao-info"></p>
       </div>
+      <dialog id="pj-dlg-acao" class="pj-dlg">
+        <form method="dialog">
+          <h3 id="pj-acao-titulo"></h3>
+          <p id="pj-acao-cartao" class="secao-info"></p>
+          <label class="campo-label" for="pj-acao-texto" id="pj-acao-pergunta"></label>
+          <textarea id="pj-acao-texto" rows="3"></textarea>
+          <p id="pj-acao-erro" class="env-aviso" hidden></p>
+          <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-acao-ok">Confirmar</button></div>
+        </form>
+      </dialog>
       <dialog id="pj-dlg-ref" class="pj-dlg">
         <form method="dialog">
           <h3>Projeto de engenharia</h3>
@@ -997,7 +1011,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.0.0"></script>
+  <script src="app.js?v=7.1.0"></script>
 </body>
 </html>
 

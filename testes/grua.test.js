@@ -88,7 +88,7 @@ const assert = require("assert");
 
   // Resumo
   const r = g.resumoMaquina({ ...cfg, ancorada: true }, g.validarPilha(g.montarPilha(cfg, { pecas, base }).pilha, { torresAceitas: aceitas }), base);
-  assert.deepStrictEqual(r, { modelo: "280 EC-H 12 Litronic", lanca_m: 75, altura_m: 20.85, ancorada: true, base: "CARRO INFERIOR 256HC",
+  assert.deepStrictEqual(r, { modelo: "280 EC-H 12 Litronic", lanca_m: 75, altura_m: 20.85, ancorada: true, base: "CARRO INFERIOR 256HC", base_variante: "",
     tipo_base: "carro_inferior", movel: false, telescopagem: false, valida: true, pendencias: 0 });
 
   // Lista: parte fixa da RELAÇÃO na lança (sem grupos escolhidos à parte nem peça de GT) + pilha + base + lastro + opcionais
@@ -118,5 +118,21 @@ const assert = require("assert");
     [["CLANCA", 1, 1], ["CBASE1", 9, 0], ["CRADIO", 0, 1]]);
   assert.ok(g.conferirEstoque(l.itens, {}, true).every(i => i.disponivel === null && i.falta === null));
 
-  console.log("ok grua: encaixe, pilha, altura, informe, telescopagem, opções, resumo, lista e estoque");
+  // Base com duas versões (carro inferior 256HC do CAD-Planer: estacionária 4,30 m, sobre trilho 4,95 m)
+  const versoes = [{ ...base, variante: "estacionária", movel: false, heff_m: 4.3 }, { ...base, variante: "sobre trilho", movel: true, heff_m: 4.95 }];
+  assert.strictEqual(g.escolherVariante([base], "").base, base, "versão única dispensa escolha");
+  assert.strictEqual(g.escolherVariante([], "x").base, null);
+  let ev = g.escolherVariante(versoes, "");
+  assert.ok(!ev.base && /escolha a versão da base "CARRO INFERIOR 256HC" \(estacionária ou sobre trilho\)/.test(ev.falta));
+  ({ pilha, erros } = g.montarPilha(cfg, { pecas, base: ev.base, baseFalta: ev.falta }));
+  assert.ok(erros.some(e => /escolha a versão da base/.test(e)));
+  ev = g.escolherVariante(versoes, "sobre trilho");
+  ({ pilha, erros } = g.montarPilha({ ...cfg, base_variante: "sobre trilho" }, { pecas, base: ev.base }));
+  v = g.validarPilha(pilha, { torresAceitas: aceitas });
+  assert.ok(v.valida && Math.abs(v.altura_m - 21.5) < 1e-9, JSON.stringify(v));   // 4,95 + 12,41 + 4,14
+  assert.strictEqual(pilha[0].rotulo, "CARRO INFERIOR 256HC (sobre trilho)");
+  const rs = g.resumoMaquina({ ...cfg, base_variante: "sobre trilho" }, v, ev.base);
+  assert.ok(rs.movel === true && rs.base_variante === "sobre trilho");
+
+  console.log("ok grua: encaixe, pilha, altura, informe, telescopagem, opções, resumo, versão da base, lista e estoque");
 })().catch(e => { console.error(e); process.exit(1); });
