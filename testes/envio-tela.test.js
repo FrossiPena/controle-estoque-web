@@ -20,6 +20,7 @@ const servidor = http.createServer((req, res) => {
 (async () => {
   const { montarLista, distribuirVeiculos } =
     await import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", "configurador.mjs")).href);
+  const { telasDoUsuario, cadastrosDoUsuario } = await import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", "acesso.mjs")).href);
 
   // ---------- Dados inventados ----------
   const M = "Grua X 10";
@@ -41,7 +42,7 @@ const servidor = http.createServer((req, res) => {
   const S = { papeis: ["admin"], usuario: "real", envios: [], roms: [], leituras: [], fotos: 0, chamadas: [], cad: [] };
   const lidos = (rid, cod) => S.leituras.filter(l => l.romaneio_id === rid && l.codigo === cod).reduce((t, l) => t + (l.qtd || 1), 0);
   const MODOS = {
-    me: () => ({ usuario: S.usuario, papeis: S.papeis }),
+    me: () => ({ usuario: S.usuario, papeis: S.papeis, telas: telasDoUsuario(S.papeis), cadastros: cadastrosDoUsuario(S.papeis) }),
     opcoes: () => ({ modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
       bases: [{ modelo: M, base: "CHUMBADOR X" }], torres: [{ modelo: M, base: "CHUMBADOR X", telescopagem: false, altura_m: 20.7 }],
       lastros: [], frota, clientes: [{ id: 1, tipo: "empresa", nome: "S11D", endereco_envio: "Canaã dos Carajás - PA" },
@@ -219,7 +220,7 @@ const servidor = http.createServer((req, res) => {
 
     // A) Menu e lista
     await page.evaluate(() => showScreen("envio"));
-    await page.waitForFunction(() => /Papéis: admin/.test(document.getElementById("env-status").textContent));
+    await page.waitForFunction(() => /Grupos: Administrador/.test(document.getElementById("env-status").textContent));
     assert.ok(await page.isVisible("#env-btn-novo"));
     assert.match(await texto("#env-envios"), /Nenhum envio com romaneio nos status marcados/);
     assert.deepStrictEqual(await page.$$eval("#env-filtro input:checked", l => l.map(i => i.value)),
@@ -461,7 +462,7 @@ const servidor = http.createServer((req, res) => {
 
     // E) Cadastros
     await page.evaluate(() => { document.getElementById("cad-lista").replaceChildren(); showScreen("cadastros"); });
-    await page.waitForFunction(() => /papéis/.test(document.getElementById("cad-status").textContent));
+    await page.waitForFunction(() => /grupos/.test(document.getElementById("cad-status").textContent));
     await page.waitForFunction(() => /peso_kg diferente/.test(document.getElementById("cad-lista").textContent));
     await page.click("#cad-lista .env-card");
     assert.strictEqual(await page.inputValue("#cad-f-snu"), "21HC290; 256HC");   // lista do encaixe vira texto com "; "
@@ -663,7 +664,21 @@ const servidor = http.createServer((req, res) => {
     S.papeis = [];
     await page.evaluate(() => showScreen("consulta"));
     await page.evaluate(() => showScreen("envio"));
-    await page.waitForFunction(() => /sem papel/.test(document.getElementById("env-status").textContent));
+    await page.waitForFunction(() => /sem grupo/.test(document.getElementById("env-status").textContent));
+    // Sem grupo: o menu fica só com as telas de consulta
+    await page.evaluate(() => carregarAcesso());
+    await page.waitForFunction(() => document.getElementById("user-perfil").textContent === "Sem grupo: só consulta");
+    assert.deepStrictEqual(await page.$$eval(".nav button:not([hidden])", l => l.map(b => b.dataset.screen)), ["consulta", "equipamento", "acessorios"]);
+    // Logística: envio, estoque por local e cadastros da frota/clientes; sem inventário nem Projetos
+    S.papeis = ["logistica"];
+    await page.evaluate(() => carregarAcesso());
+    await page.waitForFunction(() => document.getElementById("user-perfil").textContent === "Logística");
+    assert.deepStrictEqual(await page.$$eval(".nav button:not([hidden])", l => l.map(b => b.dataset.screen)),
+      ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "envio", "cadastros"]);
+    await page.evaluate(() => showScreen("cadastros"));
+    await page.waitForFunction(() => /Logística/.test(document.getElementById("cad-status").textContent));
+    assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)),
+      ["veiculos", "clientes", "transportadoras", "motoristas"]);
     await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });
     assert.ok(await page.locator('.nav button[data-screen="envio"]').isHidden());
     assert.ok(await page.locator('.nav button[data-screen="cadastros"]').isHidden());

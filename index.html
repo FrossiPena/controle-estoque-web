@@ -1,13 +1,13 @@
-<!-- index.html - v6.13.0 (Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.0.0 (Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v6.13.0" />
+  <meta name="app-version" content="v7.0.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=6.13.0" />
+  <link rel="stylesheet" href="style.css?v=7.0.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -25,6 +25,15 @@
       <div class="subtitle" id="screenName">Consultar ítem</div>
     </div>
 
+    <!-- Avisos (pedidos de dimensionamento, configuração pronta): grupos Comercial e Engenharia -->
+    <button type="button" class="sino" id="btn-sino" aria-label="Avisos" aria-expanded="false" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#ic-sino"/></svg><span class="sino-n" id="sino-n" hidden></span>
+    </button>
+    <div class="sino-painel" id="sino-painel" hidden>
+      <div class="sino-topo"><strong>Avisos</strong><button type="button" id="sino-ler-todas">Marcar todos como lidos</button></div>
+      <div id="sino-lista"></div>
+    </div>
+
     <!-- Sinal de comunicação com as planilhas -->
     <div class="net-status" id="net-status" data-estado="pronto" role="status" aria-live="polite" title="Pronto">
       <span class="net-dot" aria-hidden="true"></span>
@@ -35,6 +44,8 @@
   <!-- Ícones do menu (SVG embutido, sem biblioteca externa) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
+      <symbol id="ic-sino" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></symbol>
+      <symbol id="ic-projeto" viewBox="0 0 24 24"><path d="M5 21V4h9l5 5v12zM14 4v5h5M8 13h8M8 17h5"/></symbol>
       <symbol id="ic-caixa" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
       <symbol id="ic-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 20h2M20 14v2"/></symbol>
       <symbol id="ic-lista" viewBox="0 0 24 24"><path d="M4 6h12M4 12h6M4 18h6"/><circle cx="16" cy="15" r="3"/><path d="M18.2 17.2L21 20"/></symbol>
@@ -70,24 +81,31 @@
       <div class="nav-grupo">
         <div class="nav-titulo">Consultar</div>
         <button type="button" data-screen="consulta" class="active"><svg class="ico" aria-hidden="true"><use href="#ic-qr"/></svg>Consultar ítem</button>
-        <button type="button" data-screen="inventario"><svg class="ico" aria-hidden="true"><use href="#ic-lista"/></svg>Consultar inventário</button>
         <button type="button" data-screen="equipamento"><svg class="ico" aria-hidden="true"><use href="#ic-grua"/></svg>Equipamento</button>
         <button type="button" data-screen="acessorios"><svg class="ico" aria-hidden="true"><use href="#ic-chave"/></svg>Acessórios</button>
       </div>
       <div class="nav-grupo">
-        <div class="nav-titulo">Inventariar</div>
-        <button type="button" data-screen="cadacess"><svg class="ico" aria-hidden="true"><use href="#ic-etiqueta"/></svg>Cadastro Acessórios</button>
-        <button type="button" data-screen="cadastro"><svg class="ico" aria-hidden="true"><use href="#ic-prancheta"/></svg>Inventário ítem</button>
-      </div>
-      <div class="nav-grupo">
         <div class="nav-titulo">Painéis</div>
         <button type="button" data-screen="dashboard"><svg class="ico" aria-hidden="true"><use href="#ic-painel"/></svg><span class="nav-txt">Dashboard<small>% inventariado por máquina</small></span></button>
+        <button type="button" data-screen="estoquelocal"><svg class="ico" aria-hidden="true"><use href="#ic-pino"/></svg><span class="nav-txt">Estoque por local<small>pátios, obras e histórico das peças</small></span></button>
       </div>
       <div class="nav-grupo">
-        <div class="nav-titulo">Remessa de grua</div>
+        <div class="nav-titulo">Controle de ativo</div>
+        <button type="button" data-screen="inventario"><svg class="ico" aria-hidden="true"><use href="#ic-lista"/></svg>Consultar inventário</button>
+        <button type="button" data-screen="cadastro"><svg class="ico" aria-hidden="true"><use href="#ic-prancheta"/></svg>Inventário ítem</button>
+        <button type="button" data-screen="cadacess"><svg class="ico" aria-hidden="true"><use href="#ic-etiqueta"/></svg>Cadastro Acessórios</button>
+      </div>
+      <div class="nav-grupo">
+        <div class="nav-titulo">Comercial e Engenharia</div>
+        <button type="button" data-screen="projetos"><svg class="ico" aria-hidden="true"><use href="#ic-projeto"/></svg><span class="nav-txt">Projetos<small>pedidos, revisões, cenários e máquinas</small></span></button>
+      </div>
+      <div class="nav-grupo">
+        <div class="nav-titulo">Logística</div>
         <button type="button" data-screen="envio"><svg class="ico" aria-hidden="true"><use href="#ic-caminhao"/></svg><span class="nav-txt">Envio de grua<small>romaneios</small></span></button>
-        <button type="button" data-screen="estoquelocal"><svg class="ico" aria-hidden="true"><use href="#ic-pino"/></svg><span class="nav-txt">Estoque por local<small>pátios, obras e histórico das peças</small></span></button>
-        <button type="button" data-screen="cadastros"><svg class="ico" aria-hidden="true"><use href="#ic-pessoas"/></svg><span class="nav-txt">Cadastros<small>clientes, obras, transportadoras, etc.</small></span></button>
+      </div>
+      <div class="nav-grupo">
+        <div class="nav-titulo">Cadastros</div>
+        <button type="button" data-screen="cadastros"><svg class="ico" aria-hidden="true"><use href="#ic-pessoas"/></svg><span class="nav-txt">Cadastros<small>clientes, obras, peças, frota, usuários</small></span></button>
       </div>
       <div class="nav-grupo">
         <div class="nav-titulo">Suporte</div>
@@ -880,7 +898,7 @@
         <option value="clientes">Clientes e obras</option>
         <option value="transportadoras">Transportadoras</option>
         <option value="motoristas">Motoristas (e últimas placas)</option>
-        <option value="usuario_papeis">Usuários e papéis</option>
+        <option value="usuario_papeis">Usuários e grupos</option>
         <option value="composicao">Composição da máquina (lança máxima)</option>
         <option value="quadros">Quadros de ancoragem</option>
       </select>
@@ -892,6 +910,56 @@
       <form id="cad-form" class="cad-form" hidden></form>
       <p id="cad-total" class="secao-info"></p>
       <div id="cad-lista"></div>
+    </section>
+
+    <!-- Projetos: Comercial pede, Engenharia dimensiona (revisão → cenários → máquinas), só Supabase (função "projetos") -->
+    <section class="frame" id="screen-projetos" hidden>
+      <h2>Projetos</h2>
+      <p id="pj-status" class="secao-info"></p>
+      <div id="pj-lista-painel">
+        <div id="pj-pedir" class="pj-pedir" hidden>
+          <h3>Pedir dimensionamento</h3>
+          <label class="campo-label" for="pj-pedir-obra">Obra (cadastre em Cadastros → Clientes e obras)</label>
+          <select id="pj-pedir-obra"></select>
+          <label class="campo-label" for="pj-pedir-obs">Observação para a Engenharia</label>
+          <textarea id="pj-pedir-obs" rows="2"></textarea>
+          <div class="env-acoes"><button type="button" id="pj-btn-pedir">Pedir à Engenharia</button></div>
+        </div>
+        <div id="pj-lista"></div>
+      </div>
+      <div id="pj-detalhe" hidden>
+        <button type="button" class="env-voltar" id="pj-voltar-lista">← Projetos</button>
+        <div id="pj-cabecalho"></div>
+        <div id="pj-revisoes" class="pj-abas" role="tablist"></div>
+        <div id="pj-revisao"></div>
+        <details class="pj-hist"><summary>Histórico</summary><div id="pj-historico"></div></details>
+      </div>
+      <div id="pj-maquina" hidden>
+        <button type="button" class="env-voltar" id="pj-voltar-projeto">← Voltar ao projeto</button>
+        <h3 id="pj-maq-titulo">Máquina</h3>
+        <p id="pj-maq-sub" class="secao-info"></p>
+        <label class="campo-label" for="pj-maq-nome">Nome</label>
+        <input id="pj-maq-nome" placeholder="Grua 1" />
+        <div class="pj-inicio" role="radiogroup" aria-label="Começar a configurar">
+          <label><input type="radio" name="pj-inicio" value="cima" checked /> Pela parte superior (grua → base)</label>
+          <label><input type="radio" name="pj-inicio" value="baixo" /> Pela parte inferior (base → grua)</label>
+        </div>
+        <div id="pj-etapas"></div>
+        <div id="pj-resultado" class="pj-resultado"></div>
+        <div class="env-acoes pj-acoes">
+          <button type="button" id="pj-btn-ref">Projeto de engenharia…</button>
+          <button type="button" id="pj-btn-salvar-maq">Salvar máquina</button>
+        </div>
+        <p id="pj-ref-atual" class="secao-info"></p>
+      </div>
+      <dialog id="pj-dlg-ref" class="pj-dlg">
+        <form method="dialog">
+          <h3>Projeto de engenharia</h3>
+          <p class="secao-info">Cole o caminho de rede (\\servidor\pasta\projeto.pdf) ou o link do Drive do desenho feito para esta configuração. Só o texto fica gravado: o arquivo continua onde está.</p>
+          <input id="pj-ref-texto" placeholder="\\servidor\projetos\obra\grua1.pdf ou https://…" />
+          <div class="env-acoes"><button value="cancelar">Cancelar</button><button value="ok" id="pj-ref-ok">Usar</button></div>
+        </form>
+      </dialog>
     </section>
 
     <!-- 8) Debug -->
@@ -929,7 +997,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.13.0"></script>
+  <script src="app.js?v=7.0.0"></script>
 </body>
 </html>
 

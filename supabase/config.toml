@@ -8,3 +8,7 @@ verify_jwt = false
 [functions.romaneio]
 # Envio de grua: valida o token do Supabase Auth e os papéis (estoque.usuario_papeis) ela mesma
 verify_jwt = false
+
+[functions.projetos]
+# Projetos (Comercial → Engenharia) e configurador de gruas: valida o token e os grupos (estoque.usuario_papeis) ela mesma
+verify_jwt = false

@@ -1,0 +1,268 @@
+// Teste dos grupos de acesso e da tela Projetos (Comercial → Engenharia), no navegador:
+//   node testes/projetos-tela.test.js
+// Supabase simulado: funções "romaneio" (me, cadastros, estoque) e "projetos" em memória; o configurador usa o
+// _shared/grua.mjs de verdade. Confere: menu por grupo; Comercial cadastra obra com o pedido marcado → aviso no sino
+// da Engenharia; Engenharia começa R1, monta a máquina por cima (encaixe, altura 20,85 m, lista), anota o projeto,
+// salva e confirma; Comercial recebe o aviso e vê só leitura; nova revisão copia a anterior.
+const assert = require("assert");
+const http = require("http"), fs = require("fs"), path = require("path");
+const { pathToFileURL } = require("url");
+const { chromium } = require("playwright");
+
+const RAIZ = path.join(__dirname, "..");
+const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const servidor = http.createServer((req, res) => {
+  const arq = path.join(RAIZ, decodeURIComponent(new URL(req.url, "http://x").pathname));
+  if (!arq.startsWith(RAIZ) || !fs.existsSync(arq) || fs.statSync(arq).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "Content-Type": TIPOS[path.extname(arq)] || "application/octet-stream" });
+  fs.createReadStream(arq).pipe(res);
+});
+const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", n)).href;
+
+(async () => {
+  const { telasDoUsuario, cadastrosDoUsuario } = await import(sh("acesso.mjs"));
+  const G = await import(sh("grua.mjs"));
+
+  // ---------- Dados inventados (medidas do exemplo do CAD-Planer: 4,30 + 12,41 + 4,14) ----------
+  const M = "280 EC-H 12 Litronic";
+  const pecas = [
+    { codigo: "C028047337111", codigo_exibicao: "C028.047-337.111", descricao: "TORRE BASE 256HC", snu: ["185HC", "21HC290", "256HC"], sno: ["256HC", "185HC"], heff_m: 12.41, torre_tipo: "256HC", torre_subclasse: "base" },
+    { codigo: "C028047332111", codigo_exibicao: "C028.047-332.111", descricao: "TORRE 256HC 4,14", snu: ["256HC"], sno: ["256HC", "185HC"], heff_m: 4.14, torre_tipo: "256HC", torre_subclasse: "torre" },
+    { codigo: "C053060335000", codigo_exibicao: "C053.060-335.000", descricao: "ADAPTADOR 24HC1000/24HC630", snu: ["24HC630"], sno: ["24HC1000"], heff_m: 5.8, torre_subclasse: "adaptador" },
+  ];
+  const porCod = Object.fromEntries(pecas.map(p => [p.codigo, p]));
+  const bases = [{ nome: "CARRO INFERIOR 256HC", tipo: "carro_inferior", movel: false, heff_m: 4.3, sno: ["185HC", "21HC290", "256HC"] }];
+  const relacaoItens = [{ codigo: "CLANCA", descricao: "LANÇA 1", grupo: "LANÇA", qtd: { "75m": 2 } }];
+  const S = { papeis: ["comercial"], usuario: "ana", clientes: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true }],
+              projetos: [], revs: [], cens: [], maqs: [], notifs: [], lidas: new Set(), chamadas: [], seq: 100 };
+  const novoId = () => ++S.seq;
+  const calcular = config => {
+    const { pilha, erros } = G.montarPilha(config, { pecas: porCod, base: bases.find(b => b.nome === config.base) || null });
+    const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, ancorada: !!config.ancorada });
+    v.erros.unshift(...erros);
+    if (!config.modelo) v.informe.unshift("escolha o modelo da grua");
+    if (config.lanca_m == null) v.informe.unshift("escolha a lança");
+    v.valida = !v.erros.length && !v.informe.length;
+    const resumo = G.resumoMaquina(config, v, bases.find(b => b.nome === config.base));
+    const lista = G.listaPecas(config, { relacaoItens: config.modelo ? relacaoItens : [], regras: [], pecas: porCod, pilha });
+    return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: lista.avisos };
+  };
+  const obraDe = id => { const o = S.clientes.find(c => c.id === id); const c = S.clientes.find(x => x.id === o.pai_id); return { ...o, cliente: c?.nome }; };
+  const notificar = (grupo, titulo, projeto_id) => S.notifs.unshift({ id: novoId(), grupo, tipo: "x", titulo, texto: "", projeto_id, criado_em: new Date().toISOString() });
+
+  const ROM = {
+    me: () => ({ usuario: S.usuario, papeis: S.papeis, telas: telasDoUsuario(S.papeis), cadastros: cadastrosDoUsuario(S.papeis) }),
+    opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: S.clientes, transportadoras: [], motoristas: [], placas: [] }),
+    cad_listar: () => ({ colunas: ["id", "tipo", "nome", "pai_id", "cnpj", "cidade", "uf", "endereco_envio", "obs", "ativo"], linhas: S.clientes, total: S.clientes.length, podeEditar: S.papeis.includes("comercial") }),
+    cad_salvar: (p) => { const l = { id: novoId(), ...p.dados, pai_id: p.dados.pai_id ? Number(p.dados.pai_id) : null }; S.clientes.push(l); return { linha: l }; },
+    estoque_codigos: () => ({ semSaldo: true, status: {} }),
+  };
+  const PRJ = {
+    pedido_criar: (p) => {
+      const pr = { id: novoId(), obra_id: Number(p.obra_id), status: "solicitado", pedido_obs: p.obs, criado_por: S.usuario, criado_em: new Date().toISOString() };
+      S.projetos.push(pr); notificar("engenharia", `Dimensionar: ${obraDe(pr.obra_id).nome}`, pr.id); return { projeto: pr };
+    },
+    projetos_listar: () => ({ projetos: S.projetos.map(p => ({ ...p, obra: obraDe(p.obra_id).nome, cliente: obraDe(p.obra_id).cliente,
+      revisoes: S.revs.filter(r => r.projeto_id === p.id).length, maquinas: 0 })), obras: [], podeEditar: S.papeis.includes("engenharia"), podePedir: S.papeis.includes("comercial") }),
+    projeto_abrir: (p) => {
+      const pr = S.projetos.find(x => x.id === p.id);
+      return { projeto: pr, obra: obraDe(pr.obra_id), historico: [], podeEditar: S.papeis.includes("engenharia"),
+        revisoes: S.revs.filter(r => r.projeto_id === pr.id).map(r => ({ ...r, cenarios: S.cens.filter(c => c.revisao_id === r.id)
+          .map(c => ({ ...c, maquinas: S.maqs.filter(m => m.cenario_id === c.id) })) })) };
+    },
+    revisao_nova: (p) => {
+      const ant = S.revs.filter(r => r.projeto_id === p.projeto_id).pop();
+      const r = { id: novoId(), projeto_id: p.projeto_id, numero: ant ? ant.numero + 1 : 1, status: "rascunho", criado_por: S.usuario, criado_em: new Date().toISOString() };
+      S.revs.push(r);
+      if (ant) S.cens.filter(c => c.revisao_id === ant.id).forEach(c => {
+        const n = { ...c, id: novoId(), revisao_id: r.id }; S.cens.push(n);
+        S.maqs.filter(m => m.cenario_id === c.id).forEach(m => S.maqs.push({ ...m, id: novoId(), cenario_id: n.id }));
+      });
+      else S.cens.push({ id: novoId(), revisao_id: r.id, numero: 1, nome: "Cenário 1" });
+      S.projetos.find(x => x.id === p.projeto_id).status = "em_engenharia";
+      return { revisao: r };
+    },
+    configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: [] }
+      : { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }] },
+    configurador_calcular: (p) => calcular(p.config),
+    maquina_salvar: (p) => {
+      const r = calcular(p.config);
+      const m = { id: novoId(), cenario_id: p.cenario_id, numero: 1, nome: p.nome || "Grua 1", config: p.config, resumo: r.resumo, pecas: r.pecas, projeto_ref: p.projeto_ref };
+      S.maqs.push(m); return { maquina: m, ...r };
+    },
+    revisao_confirmar: (p) => {
+      const r = S.revs.find(x => x.id === p.revisao_id);
+      const semRef = S.maqs.filter(m => S.cens.some(c => c.id === m.cenario_id && c.revisao_id === r.id) && !m.projeto_ref);
+      if (semRef.length && !p.confirmar_sem_projeto) return { ok: false, error: "sem projeto", semProjeto: semRef.map(m => m.nome) };
+      Object.assign(r, { status: "confirmada", confirmado_por: S.usuario, confirmado_em: new Date().toISOString() });
+      S.projetos.find(x => x.id === r.projeto_id).status = "configurado";
+      notificar("comercial", "Configuração pronta: Obra Sul", r.projeto_id);
+      return { confirmada: true };
+    },
+    notificacoes_listar: () => {
+      const l = S.notifs.filter(n => S.papeis.includes(n.grupo)).map(n => ({ ...n, lida: S.lidas.has(S.usuario + n.id) }));
+      return { notificacoes: l, naoLidas: l.filter(n => !n.lida).length };
+    },
+    notificacoes_ler: (p) => { p.ids.forEach(i => S.lidas.add(S.usuario + i)); return { lidas: p.ids.length }; },
+  };
+
+  await new Promise(r => servidor.listen(0, r));
+  const url = `http://localhost:${servidor.address().port}/index.html`;
+  const b = await chromium.launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+    await ctx.addInitScript(() => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify({ user: "ana", pass: "x" })); });
+    await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
+    await ctx.route("https://script.google.com/**", r => r.fulfill({ body: JSON.stringify({ ok: true, version: "mock", gts: [] }), contentType: "application/json" }));
+    await ctx.route("https://*.supabase.co/**", r => {
+      const req = r.request(), u = new URL(req.url());
+      const cab = { "Access-Control-Allow-Origin": "*" };
+      if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
+      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok", expires_in: 3600 }) });
+      const funcs = { "/functions/v1/romaneio": ROM, "/functions/v1/projetos": PRJ };
+      if (funcs[u.pathname]) {
+        const p = JSON.parse(req.postData());
+        S.chamadas.push(p.modo);
+        const fn = funcs[u.pathname][p.modo];
+        const out = fn ? fn(p) : { ok: false, error: "modo " + p.modo };
+        return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(out.ok === false ? out : { ok: true, ...out }) });
+      }
+      r.fulfill({ status: 404, body: "" });
+    });
+
+    const page = await ctx.newPage();
+    const erros = [];
+    page.on("pageerror", e => erros.push(e.message));
+    page.on("dialog", d => d.type() === "confirm" ? d.accept() : d.dismiss());
+    await page.goto(url);
+    const texto = sel => page.locator(sel).innerText();
+    const menu = () => page.$$eval(".nav button:not([hidden])", l => l.map(x => x.dataset.screen));
+    const entrar = async (usuario, papeis, perfil) => {
+      Object.assign(S, { usuario, papeis });
+      await page.evaluate(u => { AUTH.user = u; carregarAcesso(); }, usuario);
+      await page.waitForFunction(t => document.getElementById("user-perfil").textContent === t, perfil);
+    };
+
+    // A) Comercial: menu do grupo; obra nova com o pedido já marcado → pedido à Engenharia
+    await page.waitForFunction(() => document.getElementById("user-perfil").textContent === "Comercial");
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "projetos", "cadastros"]);
+    assert.ok(await page.isVisible("#btn-sino"), "Comercial tem o sino");
+    await page.evaluate(() => showScreen("cadastros"));
+    await page.waitForFunction(() => /Comercial/.test(document.getElementById("cad-status").textContent));
+    assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)), ["clientes"]);
+    await page.waitForSelector("#cad-lista .env-card");
+    await page.click("#cad-btn-novo");
+    await page.selectOption("#cad-f-tipo", "obra");
+    assert.ok(await page.isChecked("#cad-pedir"), "pedido vem marcado");
+    await page.selectOption("#cad-f-pai_id", "7");
+    await page.fill("#cad-f-nome", "Obra Sul");
+    await page.fill("#cad-pedido-obs", "Altura livre de 40 m");
+    await page.click("#cad-btn-salvar");
+    await page.waitForFunction(() => /Pedido de dimensionamento enviado à Engenharia/.test(document.getElementById("cad-status").textContent));
+    assert.strictEqual(S.projetos.length, 1);
+    assert.strictEqual(S.projetos[0].pedido_obs, "Altura livre de 40 m");
+    console.log("ok - Comercial: menu do grupo, obra nova com o pedido marcado → pedido à Engenharia");
+
+    // B) Engenharia: aviso no sino, abre o projeto e começa R1
+    await entrar("beto", ["engenharia"], "Engenharia");
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "projetos", "cadastros"]);
+    await page.waitForFunction(() => document.getElementById("sino-n").textContent === "1");
+    await page.click("#btn-sino");
+    assert.match(await texto("#sino-lista"), /Dimensionar: Obra Sul/);
+    await page.click("#sino-lista .sino-item");
+    await page.waitForSelector("#pj-detalhe:not([hidden])");
+    assert.match(await texto("#pj-cabecalho"), /Obra Sul · Construtora X[\s\S]*Altura livre de 40 m/);
+    await page.waitForFunction(() => document.getElementById("sino-n").hidden, null, { timeout: 5000 });
+    await page.click("#pj-btn-revisao");
+    await page.waitForSelector("#pj-revisao .pj-add-maq");
+    assert.match(await texto("#pj-revisoes"), /R1/);
+    console.log("ok - Engenharia: aviso no sino abre o projeto; R1 com Cenário 1");
+
+    // C) Configurador pela parte superior: modelo → lança → torre → torre base → base
+    await page.click("#pj-revisao .pj-add-maq");
+    await page.waitForSelector("#pj-maquina:not([hidden])");
+    assert.deepStrictEqual(await page.$$eval("#pj-etapas legend", l => l.map(x => x.textContent)),
+      ["Grua", "Telescopagem", "Torres e adaptadores (de cima para baixo)", "Torre base", "Carro inferior ou chumbador", "Opcionais"]);
+    await page.selectOption("#pj-modelo", M);
+    await page.waitForFunction(() => document.querySelectorAll("#pj-lanca option").length === 3);
+    await page.selectOption("#pj-lanca", "75");
+    await page.click("#pj-add-torre");
+    // Abaixo da grua (aceita 21HC290; 256HC): o adaptador 24HC1000 fica em "Não encaixam"
+    assert.deepStrictEqual(await page.$$eval("#pj-torre-0 optgroup", l => l.map(g => g.label + ":" + g.children.length)), ["Encaixam:1", "Não encaixam:1"]);
+    await page.selectOption("#pj-torre-0", "C028047332111");
+    await page.selectOption("#pj-torre-base", "C028047337111");
+    await page.selectOption("#pj-base", "CARRO INFERIOR 256HC");
+    await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
+    const res = await texto("#pj-resultado");
+    assert.match(res, /Altura até o topo da torre\s*20,85 m/);
+    assert.match(res, /Estacionária/);
+    assert.match(res, /Estoque sem saldo lançado/);
+    assert.deepStrictEqual(await page.$$eval("#pj-lista-pecas tr td:first-child", l => l.map(x => x.textContent)),
+      ["CLANCA", "C028.047-337.111", "C028.047-332.111"]);
+    // Trocar o início para a parte inferior reordena as etapas e mantém as escolhas
+    await page.check('input[name="pj-inicio"][value="baixo"]');
+    assert.strictEqual(await page.$eval("#pj-etapas legend", x => x.textContent), "Carro inferior ou chumbador");
+    assert.strictEqual(await page.inputValue("#pj-torre-base"), "C028047337111");
+    // Adaptador que não encaixa: pendência vinda do cálculo
+    await page.click("#pj-add-torre");
+    await page.selectOption("#pj-torre-1", "C053060335000");
+    await page.waitForFunction(() => /não encaixa sobre/.test(document.getElementById("pj-resultado").textContent));
+    await page.click("#pj-etapas .pj-torre:nth-child(2) .pj-link");
+    await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
+    console.log("ok - configurador: etapas por cima e por baixo, encaixe, altura 20,85 m, lista e estoque sem saldo");
+
+    // D) Projeto de engenharia (só texto), salvar e confirmar a revisão
+    await page.click("#pj-btn-ref");
+    await page.fill("#pj-ref-texto", "\\\\servidor\\projetos\\obra-sul\\grua1.pdf");
+    await page.click("#pj-ref-ok");
+    await page.waitForFunction(() => /grua1/.test(document.getElementById("pj-ref-atual").textContent));
+    assert.match(await texto("#pj-ref-atual"), /servidor\\projetos\\obra-sul\\grua1\.pdf/);
+    await page.fill("#pj-maq-nome", "Grua 1");
+    await page.click("#pj-btn-salvar-maq");
+    await page.waitForSelector("#pj-detalhe:not([hidden]) .pj-maq");
+    assert.match(await texto("#pj-revisao .pj-maq"), /Grua 1[\s\S]*280 EC-H 12 Litronic[\s\S]*75 m[\s\S]*20,85 m[\s\S]*Estacionária[\s\S]*grua1\.pdf/);
+    await page.click("#pj-btn-confirmar");
+    await page.waitForFunction(() => /confirmada. O Comercial foi avisado/.test(document.getElementById("pj-status").textContent));
+    assert.match(await texto("#pj-revisoes"), /R1 ✓/);
+    assert.ok(await page.isHidden("#pj-revisao .pj-add-maq"), "revisão confirmada não se edita");
+    console.log("ok - projeto de engenharia por caminho de rede; salvar; confirmar a revisão");
+
+    // E) Comercial: aviso de configuração pronta e só leitura
+    await entrar("ana", ["comercial"], "Comercial");
+    await page.evaluate(() => pjView("lista"));   // a tela da Engenharia não fica na frente
+    await page.waitForFunction(() => document.getElementById("sino-n").textContent === "1");
+    await page.click("#btn-sino");
+    assert.match(await texto("#sino-lista"), /Configuração pronta: Obra Sul/);
+    await page.click("#sino-lista .sino-item.nao-lida");
+    await page.waitForSelector("#pj-detalhe:not([hidden]) .pj-maq");
+    assert.strictEqual(await page.locator("#pj-btn-revisao").count(), 0, "Comercial não cria revisão");
+    await page.click("#pj-revisao .pj-maq >> text=Ver configuração");
+    await page.waitForSelector("#pj-maquina:not([hidden])");
+    assert.ok(await page.isDisabled("#pj-modelo") && await page.isHidden("#pj-btn-salvar-maq"), "configurador só leitura");
+    console.log("ok - Comercial: aviso da configuração pronta e configurador só leitura");
+
+    // F) Nova revisão copia a anterior (cenário e máquina)
+    await entrar("beto", ["engenharia"], "Engenharia");
+    await page.evaluate(() => abrirProjeto(PJ.dados.projeto.id));
+    await page.waitForSelector("#pj-btn-revisao");
+    await page.click("#pj-btn-revisao");
+    await page.waitForFunction(() => /R2/.test(document.getElementById("pj-revisoes").textContent) && document.querySelector("#pj-revisao .pj-maq"));
+    assert.match(await texto("#pj-revisao"), /rascunho[\s\S]*Grua 1/);
+    console.log("ok - nova revisão R2 copia cenário e máquina da R1");
+
+    // G) Ativo e sem grupo
+    await entrar("caio", ["ativo"], "Controle de ativo");
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess"]);
+    assert.deepStrictEqual(erros, [], "sem erro de página ao trocar de grupo");
+    assert.ok(await page.isHidden("#btn-sino"));
+    await entrar("dora", [], "Sem grupo: só consulta");
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios"]);
+    console.log("ok - Controle de ativo: inventário sem Projetos; sem grupo: só consulta");
+
+    assert.deepStrictEqual(erros, []);
+    console.log("\nprojetos-tela OK");
+  } finally {
+    await b.close();
+    servidor.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });

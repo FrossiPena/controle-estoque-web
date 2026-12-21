@@ -47,7 +47,16 @@ const servidor = http.createServer((req, res) => {
       const body = u.pathname.includes("AKfycbxClcs2") ? (inventario[p.mode] || { ok: true }) : m.q(p);
       r.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
     });
-    await ctx.route("https://*.supabase.co/**", r => r.fulfill({ status: 503, body: '{"ok":false}', contentType: "application/json" }));
+    // Supabase: só o login e o "me" (grupo admin, telas de acesso.mjs); o resto fora do ar (o Google segue funcionando)
+    const { telasDoUsuario, cadastrosDoUsuario } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "supabase", "functions", "_shared", "acesso.mjs")).href);
+    await ctx.route("https://*.supabase.co/**", r => {
+      const req = r.request(), u = new URL(req.url()), cab = { "Access-Control-Allow-Origin": "*" };
+      if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
+      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok", expires_in: 3600 }) });
+      if (u.pathname === "/functions/v1/romaneio" && JSON.parse(req.postData()).modo === "me") return r.fulfill({ headers: cab, contentType: "application/json",
+        body: JSON.stringify({ ok: true, usuario: "real", papeis: ["admin"], telas: telasDoUsuario(["admin"]), cadastros: cadastrosDoUsuario(["admin"]) }) });
+      r.fulfill({ status: 503, headers: cab, body: '{"ok":false}', contentType: "application/json" });
+    });
     await page.goto(url);
 
     const registrar = async (c9, id) => {

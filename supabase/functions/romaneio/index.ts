@@ -1,3 +1,6 @@
+// romaneio v2.5 - grupos de acesso (v7.0.0): comercial, engenharia, ativo, logistica (+ admin, consulta), matriz em
+//                  _shared/acesso.mjs. "me" devolve telas e cadastros do usuário; expedicao/operacional → logistica,
+//                  cadastro → por cadastro (clientes = comercial; peças/composição/quadros = engenharia; frota = logistica)
 // romaneio v2.4 - Cadastros → Peças: encaixe pelo CAD-Planer (cad_pid, snu, sno = listas de famílias, heff_m = altura útil);
 //                  torre_tipo passa a tirar os espaços (a regex antiga /s+/ não tirava nada)
 // romaneio v2.3 - conjuntos_listar com leituras:true devolve as leituras do inventário (movimentacoes) das peças dos
@@ -36,10 +39,11 @@ import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
 import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPorCodigo, agruparTipos,
          PAINEIS_TIPOS } from "../_shared/dashboard.mjs";
+import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO } from "../_shared/acesso.mjs";
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.4";
+const VERSION = "romaneio-v2.5";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -90,6 +94,25 @@ function exigir(c: Ctx, ...papeis: string[]) {
 async function log(tx: Tx, c: Ctx, acao: string, envio: number | null, romaneio: number | null, detalhe: unknown = {}) {
   await tx`insert into estoque.romaneio_log (envio_id, romaneio_id, usuario, acao, detalhe)
            values (${envio}, ${romaneio}, ${c.usuario}, ${acao}, ${tx.json(detalhe as postgres.JSONValue)})`;
+}
+
+// Status de estoque por Código C (Disponível/Em obra/Reservado/Sinistro), como no painel Torres; semSaldo = livro vazio
+async function statusEstoque(tx: Tx) {
+  const locais = await locaisTodos(tx);
+  const saldoBruto = (await tx`select local_id, codigo9, sum(qtd)::numeric qtd from estoque.saldo group by local_id, codigo9`);
+  const ident = await identificarCodigos(tx, saldoBruto.map(s => String(s.codigo9)));
+  const saldo = saldoBruto.map(s => ({ local_id: Number(s.local_id), qtd: Number(s.qtd), codigo: ident.get(String(s.codigo9))?.codigo || "" }));
+  const leit = await tx`select l.codigo9, l.codigo, sum(l.qtd)::int qtd from estoque.romaneio_leituras l
+    join estoque.romaneios r on r.id = l.romaneio_id join estoque.envios e on e.id = l.envio_id
+    where r.status in ('conferido', 'aguardando_nota') and coalesce(e.tipo, 'remessa') = 'remessa' group by l.codigo9, l.codigo`;
+  const identL = await identificarCodigos(tx, leit.filter(l => !txt(l.codigo)).map(l => String(l.codigo9)));
+  const transito = leit.map(l => ({ codigo: txt(l.codigo) ? chaveCodigo(l.codigo) : identL.get(normCod(l.codigo9))?.codigo || "", qtd: Number(l.qtd) }));
+  const reservado = (await tx`select i.codigo, sum(i.qtd)::int qtd from estoque.romaneio_itens i
+    join estoque.romaneios r on r.id = i.romaneio_id join estoque.envios e on e.id = r.envio_id
+    where e.status = 'aberto' and coalesce(e.tipo, 'remessa') = 'remessa' and r.numero > 0
+      and r.status in ('planejado', 'iniciado') group by i.codigo`).map(r => ({ codigo: chaveCodigo(r.codigo), qtd: Number(r.qtd) }));
+  const [{ n }] = await tx`select count(*)::int n from estoque.livro`;
+  return { status: statusPorCodigo({ saldo, locais, transito, reservado }), semSaldo: !n };
 }
 
 // ---------- Dados do configurador ----------
@@ -361,16 +384,16 @@ const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: strin
   pecas: { chave: "codigo", colunas: ["codigo_exibicao", "descricao", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao",
            "valor_unitario", "sapiens_produto", "sapiens_derivacao", "veiculo_exigido", "vai_embaixo", "torre_tipo", "torre_subclasse",
            "cad_pid", "heff_m", "snu", "sno", "obs", "pendencias"],
-           papel: ["cadastro"], ordem: "codigo", busca: ["codigo", "codigo_exibicao", "descricao"] },
-  veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: ["cadastro"],
+           papel: CADASTROS_GRUPO.pecas.editar, ordem: "codigo", busca: ["codigo", "codigo_exibicao", "descricao"] },
+  veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: CADASTROS_GRUPO.veiculos.editar,
               ordem: "ordem", busca: ["nome"] },
   clientes: { chave: "id", colunas: ["tipo", "pai_id", "cnpj", "razao_social", "nome_fantasia", "nome", "endereco_envio", "cidade",
-              "uf", "cep", "obs", "ativo"], papel: ["cadastro", "expedicao"], ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
+              "uf", "cep", "obs", "ativo"], papel: CADASTROS_GRUPO.clientes.editar, ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
   transportadoras: { chave: "id", colunas: ["nome", "cnpj", "contato_nome", "contato_telefone", "email_nf", "ativo"],
-                     papel: ["cadastro", "expedicao"], ordem: "nome", busca: ["nome", "cnpj", "contato_nome"] },
+                     papel: CADASTROS_GRUPO.transportadoras.editar, ordem: "nome", busca: ["nome", "cnpj", "contato_nome"] },
   motoristas: { chave: "id", colunas: ["cpf", "nome", "celular", "celular2", "transportadora_id", "placa_cavalo", "placa_carreta1",
-                "placa_carreta2", "ativo"], papel: ["cadastro", "expedicao"], ordem: "nome", busca: ["cpf", "nome", "celular"] },
-  placas: { chave: "placa", colunas: ["tipo", "transportadora_id", "ativo"], papel: ["cadastro", "expedicao"], ordem: "placa", busca: ["placa"] },
+                "placa_carreta2", "ativo"], papel: CADASTROS_GRUPO.motoristas.editar, ordem: "nome", busca: ["cpf", "nome", "celular"] },
+  placas: { chave: "placa", colunas: ["tipo", "transportadora_id", "ativo"], papel: CADASTROS_GRUPO.placas.editar, ordem: "placa", busca: ["placa"] },
   usuario_papeis: { chave: "usuario", colunas: ["papel"], papel: ["admin"], ordem: "usuario", busca: ["usuario"] },
 };
 const COLS_NUM = new Set(["cad_pid", "heff_m", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao", "valor_unitario", "comp_util_m", "carga_max_kg", "ordem", "transportadora_id", "pai_id"]);
@@ -383,7 +406,7 @@ function valorCampo(col: string, v: unknown) {
   if (col.startsWith("placa")) return txt(v).toUpperCase().replace(/[^0-9A-Z]/g, "") || null;
   if (col === "torre_subclasse") {
     const v2 = txt(v).toLowerCase();
-    if (v2 && !["base", "telescopagem", "torre"].includes(v2)) throw new Recusa("subclasse da torre: base, telescopagem ou torre");
+    if (v2 && !["base", "telescopagem", "torre", "adaptador", "gaiola"].includes(v2)) throw new Recusa("subclasse da torre: base, telescopagem, torre, adaptador ou gaiola");
     return v2 || null;
   }
   if (col === "torre_tipo") return txt(v).toUpperCase().replace(/\s+/g, "") || null;
@@ -458,7 +481,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async salvar_envio(tx, p, c) {
-    exigir(c, "expedicao");
+    exigir(c, "logistica");
     const cfg = lerCfg(p);
     const tipo = tipoEnvio(p);
     const cliente = txt(p.cliente);
@@ -586,7 +609,7 @@ const MODOS: Record<string, Modo> = {
 
   // Conferência: código 9 + ID (QR ou digitado) ou só código 9 + quantidade (peça sem ID)
   async ler_peca(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.romaneio_id));
     naoLimbo(r);
     const c9 = normCod(p.codigo9), id = idOuNulo(p.id_individual);
@@ -696,7 +719,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async desfazer_leitura(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const [l] = await tx`select * from estoque.romaneio_leituras where id = ${int(p.leitura_id)}`;
     if (!l) throw new Recusa("leitura não encontrada");
     await romaneioAberto(tx, l.romaneio_id);
@@ -706,7 +729,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async mover_item(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const de = await romaneioAberto(tx, int(p.de));
     const para = await romaneioAberto(tx, txt(p.para) === "limbo" ? await limboDoEnvio(tx, de.envio_id) : int(p.para));
     if (de.id === para.id) throw new Recusa("origem e destino são o mesmo");
@@ -725,7 +748,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async editar_romaneio(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.id));
     naoLimbo(r);
     const campos = ["transportadora", "motorista", "cpf_motorista", "placa_cavalo", "placa_carreta1", "placa_carreta2",
@@ -733,7 +756,7 @@ const MODOS: Record<string, Modo> = {
     const d: Record<string, unknown> = {};
     campos.forEach(k => { if (k in p) d[k] = txt(p[k]) ? (k.startsWith("placa") ? txt(p[k]).toUpperCase() : txt(p[k])) : null; });
     if ("veiculo" in p && txt(p.veiculo) !== txt(r.veiculo)) {
-      exigir(c, "expedicao", "operacional");
+      exigir(c, "logistica");
       const [v] = await tx`select nome, comp_util_m, carga_max_kg from estoque.veiculos where nome = ${txt(p.veiculo)}`;
       if (!v) throw new Recusa("veículo não cadastrado");
       Object.assign(d, { veiculo: v.nome, comp_util_m: v.comp_util_m, carga_max_kg: v.carga_max_kg });
@@ -762,7 +785,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async novo_romaneio(tx, p, c) {
-    exigir(c, "expedicao", "operacional");
+    exigir(c, "logistica");
     const envio = int(p.envio_id);
     const [v] = await tx`select nome, comp_util_m, carga_max_kg from estoque.veiculos where nome = ${txt(p.veiculo)}`;
     const [{ n }] = await tx`select coalesce(max(numero), 0) + 1 as n from estoque.romaneios where envio_id = ${envio}`;
@@ -773,7 +796,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async foto_upload(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.romaneio_id));
     naoLimbo(r);
     const caminho = `${r.envio_id}/${r.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.jpg`;
@@ -783,7 +806,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async foto_registrar(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.romaneio_id));
     const caminho = txt(p.caminho);
     if (!caminho.startsWith(`${r.envio_id}/${r.id}/`)) throw new Recusa("caminho de foto inválido");
@@ -793,7 +816,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async confirmar(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.id));
     naoLimbo(r);
     const lidos = await lidosPorCodigo(tx, r.id);
@@ -817,7 +840,7 @@ const MODOS: Record<string, Modo> = {
 
   // Conferido → aguardando nota (pedido à contabilidade; o e-mail vem depois)
   async solicitar_nota(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioPorId(tx, int(p.id));
     if (r.status !== "conferido") throw new Recusa(`só um romaneio conferido pede nota (este está ${ROTULO[r.status]})`);
     await mudarStatus(tx, c, r, "aguardando_nota", null);
@@ -826,7 +849,7 @@ const MODOS: Record<string, Modo> = {
 
   // Aguardando nota → concluído, com o número da nota
   async concluir(tx, p, c) {
-    exigir(c, "operacional", "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioPorId(tx, int(p.id));
     if (r.status !== "aguardando_nota") throw new Recusa(`só conclui romaneio aguardando nota (este está ${ROTULO[r.status]})`);
     const nf = txt(p.nota_fiscal) || txt(r.nota_fiscal);
@@ -844,7 +867,7 @@ const MODOS: Record<string, Modo> = {
   },
 
   async sinistrar(tx, p, c) {
-    exigir(c, "expedicao");
+    exigir(c, "logistica");
     const r = await romaneioPorId(tx, int(p.id));
     naoLimbo(r);
     if (r.status === "excluido") throw new Recusa("romaneio excluído");
@@ -869,7 +892,7 @@ const MODOS: Record<string, Modo> = {
   // Excluir envio: escopo "planejados" (só os que nem começaram) ou "geral" (todos, qualquer status; pede EXCLUIR).
   // Não apaga: marca excluído com motivo (leituras, fotos e histórico ficam).
   async excluir_envio(tx, p, c) {
-    exigir(c, "expedicao");
+    exigir(c, "logistica");
     const envioId = int(p.envio_id), escopo = txt(p.escopo), motivo = txt(p.motivo);
     if (!["planejados", "geral"].includes(escopo)) throw new Recusa("escolha: só planejados ou exclusão geral");
     if (!motivo) throw new Recusa("informe o motivo da exclusão");
@@ -1005,23 +1028,9 @@ const MODOS: Record<string, Modo> = {
     const pecas = codigos.map(k => { const x = porCod[k] || {};
       return { codigo: k, codigoExib: txt(x.codigo_exibicao) || k, descricao: txt(x.descricao) || descRel[k] || "", categoria: cats[k],
                comp_m: x.comp_m == null ? null : Number(x.comp_m), torre_tipo: x.torre_tipo, torre_subclasse: x.torre_subclasse }; });
-    const locais = await locaisTodos(tx);
-    const saldoBruto = (await tx`select local_id, codigo9, sum(qtd)::numeric qtd from estoque.saldo group by local_id, codigo9`);
-    const ident = await identificarCodigos(tx, saldoBruto.map(s => String(s.codigo9)));
-    const saldo = saldoBruto.map(s => ({ local_id: Number(s.local_id), qtd: Number(s.qtd), codigo: ident.get(String(s.codigo9))?.codigo || "" }));
-    const leit = await tx`select l.codigo9, l.codigo, sum(l.qtd)::int qtd from estoque.romaneio_leituras l
-      join estoque.romaneios r on r.id = l.romaneio_id join estoque.envios e on e.id = l.envio_id
-      where r.status in ('conferido', 'aguardando_nota') and coalesce(e.tipo, 'remessa') = 'remessa' group by l.codigo9, l.codigo`;
-    const identL = await identificarCodigos(tx, leit.filter(l => !txt(l.codigo)).map(l => String(l.codigo9)));
-    const transito = leit.map(l => ({ codigo: txt(l.codigo) ? chaveCodigo(l.codigo) : identL.get(normCod(l.codigo9))?.codigo || "", qtd: Number(l.qtd) }));
-    const reservado = (await tx`select i.codigo, sum(i.qtd)::int qtd from estoque.romaneio_itens i
-      join estoque.romaneios r on r.id = i.romaneio_id join estoque.envios e on e.id = r.envio_id
-      where e.status = 'aberto' and coalesce(e.tipo, 'remessa') = 'remessa' and r.numero > 0
-        and r.status in ('planejado', 'iniciado') group by i.codigo`).map(r => ({ codigo: chaveCodigo(r.codigo), qtd: Number(r.qtd) }));
-    const status = statusPorCodigo({ saldo, locais, transito, reservado });
+    const { status, semSaldo } = await statusEstoque(tx);
     const r = agruparTipos(painel, pecas, status);
-    const [{ n }] = await tx`select count(*)::int n from estoque.livro`;
-    return { painel, ...r, livroVazio: !n };
+    return { painel, ...r, livroVazio: semSaldo };
   },
 
   // Composição da máquina (tela Cadastros): lança máxima e, por linha da RELAÇÃO, quantidade na máquina e subdivisão
@@ -1032,11 +1041,11 @@ const MODOS: Record<string, Modo> = {
                             from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
       .map(i => ({ ...i, qtd_maquina: i.qtd_maquina == null ? null : Number(i.qtd_maquina) }));
     return { aba: aba.aba, lancas: aba.lancas, lanca_max: aba.lanca_max, lanca_ref: lancaMaxima(aba), itens,
-             podeEditar: pode(c, "cadastro") };
+             podeEditar: pode(c, "engenharia") };
   },
 
   async composicao_salvar(tx, p, c) {
-    exigir(c, "cadastro");
+    exigir(c, "engenharia");
     const [aba] = await tx`select aba, lancas, lanca_max from estoque.relacao_abas where lower(aba) = lower(${txt(p.modelo)}) for update`;
     if (!aba) throw new Recusa("modelo sem aba da RELAÇÃO no Supabase");
     const mudancas: unknown[] = [];
@@ -1109,13 +1118,13 @@ const MODOS: Record<string, Modo> = {
           qtd: x.qtd == null ? null : Number(x.qtd), obs: x.obs })),
       })),
       torresConhecidas: conhecidas,
-      podeEditar: pode(c, "cadastro"),
+      podeEditar: pode(c, "engenharia"),
     };
   },
 
   // Salva um conjunto inteiro: dados do conjunto + lista de peças (id = existente; sem id = nova; excluir = remove)
   async conjuntos_salvar(tx, p, c) {
-    exigir(c, "cadastro");
+    exigir(c, "engenharia");
     const [antes] = await tx`select * from estoque.acessorio_conjuntos where id = ${int(p.id)} for update`;
     if (!antes) throw new Recusa("conjunto não existe");
     const compsAntes = await tx`select * from estoque.acessorio_componentes where conjunto_id = ${antes.id} order by ordem, id`;
@@ -1174,6 +1183,7 @@ const MODOS: Record<string, Modo> = {
     const def = CADASTROS[txt(p.tabela)];
     if (!def) throw new Recusa("cadastro inválido");
     if (txt(p.tabela) === "usuario_papeis") exigir(c, "admin");
+    else if (!nivelCadastro(c.papeis, txt(p.tabela))) throw new Recusa("sem permissão para este cadastro", { semPermissao: true });
     const busca = txt(p.busca).toLowerCase();
     const rows = await tx`select * from ${tx("estoque." + txt(p.tabela))} order by ${tx(def.ordem)} limit 2000`;
     const filtradas = busca ? rows.filter(r => def.busca.some(k => String(r[k] ?? "").toLowerCase().includes(busca))) : rows;
@@ -1205,11 +1215,20 @@ const MODOS: Record<string, Modo> = {
     return { acao };
   },
 
+  // Disponível por Código C para a lista de peças do projeto (função "projetos"): qualquer usuário logado
+  async estoque_codigos(tx, p) {
+    const codigos = [...new Set((Array.isArray(p.codigos) ? p.codigos : []).map(x => chaveCodigo(x)).filter(Boolean))];
+    const { status, semSaldo } = await statusEstoque(tx);
+    return { semSaldo, status: Object.fromEntries(codigos.map(k => [k, status[k] || { disponivel: 0, em_obra: 0, reservado: 0, sinistro: 0 }])) };
+  },
+
   async cad_salvar(tx, p, c) {
     const tabela = txt(p.tabela), def = CADASTROS[tabela];
     if (!def) throw new Recusa("cadastro inválido");
-    exigir(c, ...def.papel);
     const dados = (p.dados || {}) as Record<string, unknown>;
+    // "+ Adicionar obra" do envio: a logística cadastra obra nova (não edita cliente nem obra existente)
+    const obraDoEnvio = tabela === "clientes" && !txt(p.chave) && dados.id == null && txt(dados.tipo) === "obra";
+    if (!(obraDoEnvio && pode(c, "logistica"))) exigir(c, ...def.papel);
     const d: Record<string, unknown> = {};
     def.colunas.forEach(k => { if (k in dados) d[k] = valorCampo(k, dados[k]); });
     const ident = tx("estoque." + tabela);
@@ -1253,7 +1272,7 @@ const MODOS: Record<string, Modo> = {
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
                         "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar", "conjuntos_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo", "conjuntos_listar"];
+const MODOS_SEM_PAPEL = ["estoque_codigos", "dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo", "conjuntos_listar"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
@@ -1281,9 +1300,10 @@ Deno.serve(async (req) => {
     : (await sql`select papel from estoque.usuario_papeis where usuario = ${usuario}`).map(r => r.papel);
   const c: Ctx = { usuario, papeis };
 
-  if (modo === "me") return json(req, { ok: true, version: VERSION, usuario, papeis });
+  if (modo === "me") return json(req, { ok: true, version: VERSION, usuario, papeis, telas: telasDoUsuario(papeis),
+                                        cadastros: cadastrosDoUsuario(papeis) });
   if (!MODOS[modo]) return json(req, { ok: false, version: VERSION, error: "modo inválido ou ausente" });
-  if (!papeis.length && !MODOS_SEM_PAPEL.includes(modo)) return json(req, { ok: false, semPermissao: true, version: VERSION, error: `usuário ${usuario} sem papel no envio de grua (peça a um admin)` });
+  if (!papeis.length && !MODOS_SEM_PAPEL.includes(modo)) return json(req, { ok: false, semPermissao: true, version: VERSION, error: `usuário ${usuario} sem grupo (peça a um admin)` });
   if (papeis.length === 1 && papeis[0] === "consulta" && MODOS_GRAVACAO.includes(modo)) {
     return json(req, { ok: false, semPermissao: true, version: VERSION, error: "usuário de consulta não pode gravar" });
   }

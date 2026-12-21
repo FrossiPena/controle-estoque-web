@@ -57,6 +57,9 @@ const servidor = http.createServer((req, res) => {
         S.logins.push(corpo.email);
         return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok" + S.logins.length, expires_in: 3600 }) });
       }
+      if (u.pathname === "/functions/v1/romaneio" && JSON.parse(req.postData()).modo === "me") return r.fulfill({ headers: cab, contentType: "application/json",
+        body: JSON.stringify({ ok: true, usuario: "real", papeis: ["ativo"], telas: { consulta: "editar", equipamento: "editar", acessorios: "editar",
+          dashboard: "editar", estoquelocal: "editar", inventario: "editar", cadastro: "editar", cadacess: "editar" }, cadastros: {} }) });
       if (u.pathname === "/functions/v1/espelho") {
         if (S.tokenVencido > 0) { S.tokenVencido--; return r.fulfill({ headers: cab, contentType: "application/json", body: '{"ok":false,"auth":false}' }); }
         const corpo = JSON.parse(req.postData());

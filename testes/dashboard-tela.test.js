@@ -97,7 +97,8 @@ const servidor = http.createServer((req, res) => {
         codigo_c: c.codigo_c || null, qtd: c.qtd === "" ? null : Number(c.qtd), obs: c.obs || null }));
       return { avisos: [] };
     },
-    me: () => ({ usuario: "real", papeis: ["cadastro"] }),
+    me: () => ({ usuario: "real", papeis: ["engenharia"], telas: { consulta: "ver", equipamento: "ver", acessorios: "ver", dashboard: "ver", estoquelocal: "ver", projetos: "editar", cadastros: "editar" },
+                 cadastros: { pecas: "editar", composicao: "editar", quadros: "editar" } }),
     opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: [], transportadoras: [], motoristas: [], placas: [] }),
     composicao_listar: (p) => ({ aba: p.modelo, lancas: abas[p.modelo].lancas, lanca_max: abas[p.modelo].lanca_max, lanca_ref: "75m",
       itens, podeEditar: true }),
@@ -214,7 +215,7 @@ const servidor = http.createServer((req, res) => {
 
     // D) Cadastros → Composição da máquina: lança máxima, quantidade e subdivisão
     await page.evaluate(() => showScreen("cadastros"));
-    await page.waitForFunction(() => /papéis: cadastro/.test(document.getElementById("cad-status").textContent));
+    await page.waitForFunction(() => /grupos: Engenharia/.test(document.getElementById("cad-status").textContent));
     await page.selectOption("#cad-tabela", "composicao");
     assert.ok(await page.isHidden("#cad-busca"));
     await page.selectOption("#comp-modelo", M);

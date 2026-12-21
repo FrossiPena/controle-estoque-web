@@ -1,3 +1,7 @@
+// v7.0.0 - Grupos de acesso (comercial, engenharia, ativo, logística; admin e consulta): menu por grupo pelo modo "me"
+//          (matriz em _shared/acesso.mjs; sem grupo = só consulta). Projetos: obra nova pede dimensionamento à Engenharia,
+//          revisões → cenários → máquinas no configurador de gruas (encaixe, altura útil, lista de peças, estoque),
+//          projeto de engenharia por caminho/link, confirmação avisa o Comercial; sino de avisos. Função "projetos" v1.0.
 // v6.13.0 - Cadastros → Peças: encaixe pelo CAD-Planer (número da peça, "embaixo pode ficar"/"em cima pode ir" = listas de
 //           famílias, altura útil na torre); curvas de carga dos modelos da RELAÇÃO no Supabase (estoque.curvas_carga, sem tela ainda)
 // v6.12.1 - Acessórios → Quadros: números centralizados sob o cabeçalho e legenda das colunas
@@ -98,7 +102,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v6.13.0";
+const APP_VERSION = "v7.0.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -167,6 +171,7 @@ function showScreen(key) {
     ajuste: { id: "screen-ajuste", name: "Ajuste de machine card" },
     envio: { id: "screen-envio", name: "Envio de grua" },
     cadastros: { id: "screen-cadastros", name: "Cadastros" },
+    projetos: { id: "screen-projetos", name: "Projetos" },
     debug: { id: "screen-debug", name: "Debug" },
   };
 
@@ -197,6 +202,8 @@ function showScreen(key) {
   if (key === "cadacess" && mudou && AUTH.user) carregarCadAcess();
   if (key === "dashboard" && mudou && AUTH.user) abrirDashboard();
   if (key === "estoquelocal" && mudou && AUTH.user) carregarEstoqueLocais();
+  if (key === "projetos" && mudou && AUTH.user) carregarProjetos();
+  if (mudou && AUTH.user && ACESSO.carregado) atualizarNotificacoes();
   // Voltando do cadastro de uma peça (divergência do novo envio): mantém o formulário como estava
   if (key === "envio" && mudou && AUTH.user) { if (ENV.manterTela) ENV.manterTela = false; else abrirEnvio(); }
   if (key !== "cadastros" && envEl("cad-voltar-envio")) envEl("cad-voltar-envio").hidden = true;
@@ -280,22 +287,46 @@ function ehUsuarioConsulta() {
   return AUTH.user.trim().toLowerCase() === "consulta";
 }
 
+// Grupos de acesso (v7.0.0): telas vindas do modo "me" da função romaneio (matriz em supabase/functions/_shared/acesso.mjs).
+// Sem grupo, sem resposta do Supabase ou usuário consulta: só as telas de consulta, para ver.
+const TELAS_CONSULTA = ["consulta", "equipamento", "acessorios"];
+const ROTULO_GRUPO = { admin: "Administrador", comercial: "Comercial", engenharia: "Engenharia", ativo: "Controle de ativo",
+                       logistica: "Logística", consulta: "Consulta" };
+const ACESSO = { telas: null, cadastros: {}, papeis: [], carregado: false };
+const nivelTela = t => (ACESSO.telas && !ehUsuarioConsulta() ? ACESSO.telas[t] || null : TELAS_CONSULTA.includes(t) ? "ver" : null);
+const podeEditarTela = t => nivelTela(t) === "editar";
+
+async function carregarAcesso() {
+  Object.assign(ACESSO, { telas: null, cadastros: {}, papeis: [], carregado: false });
+  if (AUTH.user && !ehUsuarioConsulta()) {
+    const me = await romPost("me");
+    if (me.ok) {
+      Object.assign(ACESSO, { telas: me.telas || null, cadastros: me.cadastros || {}, papeis: me.papeis || [] });
+      ENV.papeis = ACESSO.papeis; ENV.usuario = me.usuario;
+    } else logDebug("Grupos de acesso: " + (me.error || "sem resposta") + " (só telas de consulta)");
+  }
+  ACESSO.carregado = true;
+  atualizarUsuarioUI();
+  atualizarNotificacoes();
+}
+
 function atualizarUsuarioUI() {
   const soConsulta = ehUsuarioConsulta();
   const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
   setTxt("menu-versao", APP_VERSION);
   setTxt("user-nome", AUTH.user || "—");
-  setTxt("user-perfil", !AUTH.user ? "" : soConsulta ? "Somente consulta" : "Acesso completo");
+  setTxt("user-perfil", !AUTH.user ? "" : soConsulta ? "Somente consulta" : !ACESSO.carregado ? "Carregando grupos…"
+    : ACESSO.papeis.length ? ACESSO.papeis.map(p => ROTULO_GRUPO[p] || p).join(", ") : "Sem grupo: só consulta");
   setTxt("user-avatar", (String(AUTH.user || "").trim()[0] || "?").toUpperCase());
-  const telasConsulta = ["consulta", "equipamento", "acessorios"];
-  document.querySelectorAll(".nav button").forEach(btn => {
-    btn.hidden = soConsulta && !telasConsulta.includes(btn.dataset.screen);
-  });
+  document.querySelectorAll(".nav button").forEach(btn => { btn.hidden = !nivelTela(btn.dataset.screen); });
   // Grupo do menu sem nenhuma tela visível some junto (título incluído)
   document.querySelectorAll(".nav-grupo").forEach(g => {
     g.hidden = !g.querySelector("button:not([hidden])");
   });
-  if (soConsulta && !telasConsulta.includes(CURRENT_SCREEN)) showScreen("consulta");
+  const sino = document.getElementById("btn-sino");
+  if (sino) sino.hidden = !AUTH.user || !(nivelTela("projetos") || ACESSO.papeis.includes("admin"));
+  if (sino?.hidden) { const p = document.getElementById("sino-painel"); if (p) p.hidden = true; }
+  if (CURRENT_SCREEN !== "ajuste" && !nivelTela(CURRENT_SCREEN)) showScreen("consulta");
 }
 
 function mostrarLogin(msg) {
@@ -309,6 +340,7 @@ function mostrarLogin(msg) {
 function sair(msg) {
   AUTH = { user:"", pass:"" };
   SB.token = "";
+  Object.assign(ACESSO, { telas: null, cadastros: {}, papeis: [], carregado: false });
   try { localStorage.removeItem(AUTH_KEY); } catch {}
   atualizarUsuarioUI();
   closeMenu();
@@ -453,9 +485,8 @@ async function fazerLogin(ev) {
       document.getElementById("login-screen").hidden = true;
       if (st) st.innerText = "";
       logDebug(`Login OK: ${user}`);
-      if (ESPELHO_SUPABASE && !ehUsuarioConsulta()) {
-        sbEntrar().then(() => logDebug("Supabase: login OK")).catch(e => logDebug("Supabase: " + (e.message || e)));
-      }
+      if (!ehUsuarioConsulta()) carregarAcesso();   // também faz o login no Supabase
+      else { ACESSO.carregado = true; atualizarUsuarioUI(); }
     } else {
       AUTH = { user:"", pass:"" };
       if (st) st.innerText = (oks[0] || oks[1])
@@ -622,6 +653,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-sair")?.addEventListener("click", () => sair());
   atualizarUsuarioUI();
   if (!AUTH.user || !AUTH.pass) mostrarLogin("");
+  else if (!ehUsuarioConsulta()) carregarAcesso();
+  else { ACESSO.carregado = true; atualizarUsuarioUI(); }
 
   const rua = document.getElementById("rua-input");
   const andar = document.getElementById("andar-input");
@@ -1911,7 +1944,7 @@ function renderListaEq() {
     idsTotal += Math.max(totalNoItem, qtd); idsOk += okNoItem;
     card.appendChild(ids);
 
-    if (!ehUsuarioConsulta()) {
+    if (!ehUsuarioConsulta() && podeEditarTela("equipamento")) {
       const btnCompat = document.createElement("button");
       btnCompat.type = "button";
       btnCompat.className = "eq-compat-btn";
@@ -3084,15 +3117,18 @@ const ENV = { papeis: null, usuario: "", opcoes: null, view: "lista", envioId: n
               previa: null, rom: null, leitorAtivo: false };
 const ROMANEIO_TIMEOUT_MS = 30000;
 
-async function romPost(modo, dados) {
+const romPost = (modo, dados) => funcPost("romaneio", modo, dados);
+const projPost = (modo, dados) => funcPost("projetos", modo, dados);
+// semSinal: consulta de fundo (sino de avisos) não pinta o sinal do topo
+async function funcPost(funcao, modo, dados, semSinal) {
   // Sinal do topo: só falha de comunicação fica amarela. Recusa da regra ("faltam dados") chega como resposta
   // válida e aparece na própria tela (status/hint), não como ERRO.
   const enviar = async () => {
     if (!SB.token || Date.now() > SB.expira) await sbEntrar();
-    netInicio();
+    if (!semSinal) netInicio();
     let comunicou = false;
     try {
-      const { resp, raw } = await netFetch(`${SUPABASE_URL}/functions/v1/romaneio`, {
+      const { resp, raw } = await netFetch(`${SUPABASE_URL}/functions/v1/${funcao}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${SB.token}`, apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
         body: JSON.stringify(Object.assign({ modo }, dados || {}))
@@ -3101,16 +3137,16 @@ async function romPost(modo, dados) {
       comunicou = resp.ok && !!j;
       return j || { ok: false, error: "resposta inválida: " + String(raw).slice(0, 200) };
     } finally {
-      netFim(comunicou);
+      if (!semSinal) netFim(comunicou);
     }
   };
   try {
     let j = await enviar();
     if (j.auth === false) { SB.token = ""; j = await enviar(); }   // token vencido: entra de novo
-    if (!j.ok) logDebug(`romaneio ${modo}: ${j.error || "ok:false"}`);
+    if (!j.ok) logDebug(`${funcao} ${modo}: ${j.error || "ok:false"}`);
     return j;
   } catch (e) {
-    logDebug(`romaneio ${modo} FALHOU: ${(e && e.message) || e}`);
+    logDebug(`${funcao} ${modo} FALHOU: ${(e && e.message) || e}`);
     return { ok: false, error: (e && e.message) || String(e) };
   }
 }
@@ -3299,14 +3335,14 @@ async function abrirEnvio() {
   if (!me.ok) { envStatus("Sem acesso ao Supabase: " + (me.error || "acesso negado")); return; }
   ENV.papeis = me.papeis || []; ENV.usuario = me.usuario;
   if (!ENV.papeis.length) {
-    envStatus(`Usuário ${me.usuario} sem papel no envio de grua: peça a um admin (Cadastros → Usuários e papéis).`);
+    envStatus(`Usuário ${me.usuario} sem grupo: peça a um admin (Cadastros → Usuários e grupos).`);
     return;
   }
   const op = await romPost("opcoes");
   if (!op.ok) { envStatus("Erro: " + op.error); return; }
   ENV.opcoes = op;
-  envEl("env-btn-novo").hidden = !envPode("expedicao");
-  envStatus(`Papéis: ${ENV.papeis.join(", ")}`);
+  envEl("env-btn-novo").hidden = !envPode("logistica");
+  envStatus(`Grupos: ${ENV.papeis.map(x => ROTULO_GRUPO[x] || x).join(", ")}`);
   await carregarEnvios();
 }
 
@@ -3754,7 +3790,7 @@ async function abrirEnvioDetalhe(id) {
     (e.lastro_t ? ` · lastro ${fmtNum(e.lastro_t, 2)} t` : "") + ` · ${ENVIO_STATUS[e.status] || e.status}`;
   ENV.envio = j;
   envEl("env-excluir").hidden = true;
-  envEl("env-btn-excluir-envio").hidden = !envPode("expedicao") || e.status === "excluido";
+  envEl("env-btn-excluir-envio").hidden = !envPode("logistica") || e.status === "excluido";
   if (detalhada) { renderEnvioDetalhado(j); }
   else j.romaneios.forEach(r => {
     if (r.numero === 0) {   // limbo: só aparece se tem peça
@@ -3775,14 +3811,14 @@ async function abrirEnvioDetalhe(id) {
   });
   const sel = envEl("env-novo-veiculo"); sel.replaceChildren();
   (ENV.opcoes?.frota || []).forEach(v => envOpcao(sel, v.nome));
-  envEl("env-btn-novo-veiculo").disabled = !envPode("expedicao", "operacional");
+  envEl("env-btn-novo-veiculo").disabled = !envPode("logistica");
 }
 
 // Vista detalhada do envio salvo: peças de cada romaneio; arrastar grava na hora (mover_item: só o não lido,
 // só entre romaneios em carga — planejado/iniciado). Tocar no título abre o romaneio.
 function renderEnvioDetalhado(j) {
   const box = envEl("env-romaneios");
-  const podeMover = envPode("operacional", "expedicao");
+  const podeMover = envPode("logistica");
   // Limbo (carreta 0): sempre aparece como alvo; se ainda não existe, a função cria ao mover
   const roms = j.romaneios.filter(r => r.numero !== 0 || r.status !== "excluido");
   if (!roms.some(r => r.numero === 0)) roms.unshift({ id: "limbo", numero: 0, status: "planejado", previstas: 0, lidas: 0, itens: [] });
@@ -3877,7 +3913,7 @@ async function recarregarRomaneio() {
   ENV.rom = j;
   const r = j.romaneio;
   const fechado = ROM_FECHADO.includes(r.status);
-  const podeConferir = envPode("operacional", "expedicao");
+  const podeConferir = envPode("logistica");
   envEl("env-rom-titulo").textContent = `Romaneio ${r.numero} · ${r.cliente} – ${r.gt}`;
   envEl("env-rom-info").textContent = `${r.modelo} · ${r.veiculo || "veículo a definir"} · ${ROM_STATUS[r.status] || r.status}` +
     (r.status_por && !ROM_EM_CARGA.includes(r.status) ? ` por ${r.status_por}` : "") +
@@ -4042,15 +4078,15 @@ function renderSituacaoRomaneio(r) {
     if (j.ok) recarregarRomaneio();
   };
   box.appendChild(eqEl("p", "env-status-rom env-st-" + r.status, `Situação: ${ROM_STATUS[r.status] || r.status}`));
-  if (r.status === "conferido" && envPode("operacional", "expedicao"))
+  if (r.status === "conferido" && envPode("logistica"))
     botao("env-btn-pedir-nota", "Solicitar nota fiscal", () => acao("solicitar_nota", {}, () => "Romaneio aguardando nota."));
-  if (r.status === "aguardando_nota" && envPode("operacional", "expedicao")) {
+  if (r.status === "aguardando_nota" && envPode("logistica")) {
     const nf = document.createElement("input"); nf.id = "env-nf-concluir"; nf.placeholder = "Número da nota fiscal"; nf.value = r.nota_fiscal || "";
     linha.appendChild(nf);
     botao("env-btn-concluir", "Concluir (nota emitida)", () => acao("concluir", { nota_fiscal: nf.value },
       j => "Romaneio concluído." + (j.envioConcluido ? " Envio concluído." : "") + (j.avisos?.length ? " Estoque: " + j.avisos.join("; ") : "")));
   }
-  if (!["sinistrado", "excluido"].includes(r.status) && envPode("expedicao")) {
+  if (!["sinistrado", "excluido"].includes(r.status) && envPode("logistica")) {
     const mot = document.createElement("input"); mot.id = "env-sinistro-motivo"; mot.placeholder = "O que aconteceu (sinistro)";
     const b = botao("env-btn-sinistro", "Registrar sinistro", () => {
       if (mot.hidden) { mot.hidden = false; mot.focus(); return; }
@@ -4142,7 +4178,7 @@ const CAD_BOOL = new Set(["vai_embaixo", "padrao", "ativo"]);
 // Encaixe do CAD-Planer: listas de famílias (256HC; 185HC). Na tela, texto separado por "; ".
 const CAD_LISTA = new Set(["snu", "sno"]);
 const cadValor = (k, v) => CAD_LISTA.has(k) && Array.isArray(v) ? v.join("; ") : v;
-const PAPEIS = ["admin", "cadastro", "expedicao", "operacional", "consulta"];
+const PAPEIS = ["admin", "comercial", "engenharia", "ativo", "logistica", "consulta"];
 
 function cadStatus(m) { envEl("cad-status").textContent = m || ""; }
 
@@ -4152,7 +4188,11 @@ async function abrirCadastros() {
   if (!me.ok) { cadStatus("Sem acesso ao Supabase: " + (me.error || "acesso negado")); return; }
   ENV.papeis = me.papeis || [];
   if (!ENV.opcoes && ENV.papeis.length) { const op = await romPost("opcoes"); if (op.ok) ENV.opcoes = op; }
-  cadStatus(`Usuário ${me.usuario} · papéis: ${ENV.papeis.join(", ") || "nenhum"}`);
+  cadStatus(`Usuário ${me.usuario} · grupos: ${ENV.papeis.map(x => ROTULO_GRUPO[x] || x).join(", ") || "nenhum"}`);
+  // Só os cadastros do grupo (matriz em _shared/acesso.mjs); o primeiro permitido fica escolhido
+  const sel = envEl("cad-tabela"), cads = me.cadastros || {};
+  [...sel.options].forEach(o => { o.hidden = o.disabled = !cads[o.value]; });
+  if (!cads[sel.value]) { const o = [...sel.options].find(x => !x.disabled); if (o) sel.value = o.value; else { cadStatus("Seu grupo não edita nenhum cadastro."); return; } }
   carregarCadastro();
 }
 
@@ -4237,10 +4277,10 @@ function editarCadastro(linha, padrao) {
   f.appendChild(eqEl("h3", "", novo ? (padrao?.tipo === "obra" ? "Nova obra" : "Novo registro") : "Editar"));
   if (tabela === "usuario_papeis") {
     const u = document.createElement("input"); u.id = "cad-f-usuario"; u.value = linha?.usuario || ""; u.placeholder = "usuário (e-mail antes do @)";
-    const p = document.createElement("select"); p.id = "cad-f-papel"; PAPEIS.forEach(x => envOpcao(p, x)); if (linha) p.value = linha.papel;
-    f.append(eqEl("label", "campo-label", "Usuário"), u, eqEl("label", "campo-label", "Papel"), p);
-    const add = eqEl("button", "", "Adicionar papel"); add.type = "button";
-    const del = eqEl("button", "", "Remover papel"); del.type = "button";
+    const p = document.createElement("select"); p.id = "cad-f-papel"; PAPEIS.forEach(x => envOpcao(p, x, ROTULO_GRUPO[x] || x)); if (linha) p.value = linha.papel;
+    f.append(eqEl("label", "campo-label", "Usuário"), u, eqEl("label", "campo-label", "Grupo"), p);
+    const add = eqEl("button", "", "Adicionar grupo"); add.type = "button";
+    const del = eqEl("button", "", "Remover grupo"); del.type = "button";
     add.addEventListener("click", () => salvarCadastro({ usuario: u.value, papel: p.value }, false));
     del.addEventListener("click", () => salvarCadastro({ usuario: u.value, papel: p.value }, true));
     const ac = eqEl("div", "env-acoes"); ac.append(add, del); f.appendChild(ac);
@@ -4254,7 +4294,8 @@ function editarCadastro(linha, padrao) {
     let inp;
     if (CAD_BOOL.has(k)) { inp = document.createElement("select"); envOpcao(inp, "false", "Não"); envOpcao(inp, "true", "Sim"); inp.value = String(!!linha?.[k]); }
     else if (k === "torre_subclasse") { inp = document.createElement("select"); envOpcao(inp, "", "—");
-      [["base", "Torre base"], ["telescopagem", "Torre telescopável"], ["torre", "Torre"]].forEach(([v, n]) => envOpcao(inp, v, n));
+      [["base", "Torre base"], ["telescopagem", "Torre telescopável (asa)"], ["torre", "Torre"], ["adaptador", "Adaptador de torre"],
+       ["gaiola", "Gaiola de telescopagem"]].forEach(([v, n]) => envOpcao(inp, v, n));
       inp.value = linha?.[k] || ""; }
     else if (k === "veiculo_exigido") { inp = document.createElement("select"); envOpcao(inp, "", "Nenhum"); (ENV.opcoes?.frota || []).forEach(v => envOpcao(inp, v.nome)); inp.value = linha?.[k] || ""; }
     else if (k === "pendencias" || k === "obs") { inp = document.createElement("textarea"); inp.rows = 3; inp.value = linha?.[k] ?? ""; }
@@ -4305,6 +4346,20 @@ function editarCadastro(linha, padrao) {
     };
     campos.tipo.addEventListener("change", ajusta);
     campos.cnpj.addEventListener("input", () => validarCnpjCampo(campos.cnpj, campos.tipo.value !== "obra"));
+    // Obra nova cadastrada pelo Comercial: pedido de dimensionamento à Engenharia (já marcado)
+    if (novo && (ACESSO.papeis.includes("comercial") || ACESSO.papeis.includes("admin"))) {
+      const caixa = eqEl("div", "cad-pedido"); caixa.id = "cad-pedido";
+      const lb = eqEl("label", "cad-check");
+      const ck = document.createElement("input"); ck.type = "checkbox"; ck.id = "cad-pedir"; ck.checked = true;
+      lb.append(ck, document.createTextNode(" Pedir dimensionamento à Engenharia"));
+      const obs = document.createElement("textarea"); obs.id = "cad-pedido-obs"; obs.rows = 2;
+      obs.placeholder = "Observação para a Engenharia (altura, prazo, restrições da obra…)";
+      ck.addEventListener("change", () => { obs.hidden = !ck.checked; });
+      caixa.append(lb, obs);
+      f.appendChild(caixa);
+      const mostra = () => { caixa.hidden = campos.tipo.value !== "obra"; };
+      campos.tipo.addEventListener("change", mostra); mostra();
+    }
     ajusta();
   }
   if (CAD.podeEditar) {
@@ -4333,7 +4388,14 @@ function editarCadastro(linha, padrao) {
         if (outro) { cadStatus(`CPF já cadastrado para ${outro.nome}: não dá para cadastrar de novo.`); return; }
         if (!String(d.nome || "").trim()) { cadStatus("Informe o nome do motorista."); return; }
       }
-      salvarCadastro(d, false);
+      const pedir = tabela === "clientes" && novo && d.tipo === "obra" && envEl("cad-pedir")?.checked;
+      const obsPedido = envEl("cad-pedido-obs")?.value || "";
+      salvarCadastro(d, false).then(async j => {
+        if (!pedir || !j?.ok || !j.linha) return;
+        const r = await projPost("pedido_criar", { obra_id: j.linha.id, obs: obsPedido });
+        cadStatus(r.ok ? `Salvo. Pedido de dimensionamento enviado à Engenharia (projeto ${r.projeto.id}).`
+                       : "Obra salva, mas o pedido à Engenharia não foi: " + r.error + " (peça pela tela Projetos).");
+      });
     });
     const ac = eqEl("div", "env-acoes"); ac.appendChild(b); f.appendChild(ac);
     if (!novo) {
@@ -4449,6 +4511,7 @@ async function salvarCadastro(dados, excluir) {
   const j = await romPost("cad_salvar", { tabela: CAD.tabela, dados, excluir });
   cadStatus(j.ok ? "Salvo." : "Não salvo: " + j.error);
   if (j.ok) { carregarCadastro(); ENV.opcoes = null; }   // listas do envio recarregam na próxima vez
+  return j;
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -4942,3 +5005,558 @@ async function salvarComposicao() {
   await renderComposicao();
   envEl("comp-msg").textContent = `Salvo (${r.alteradas} alteração(ões)).`;
 }
+
+/* =========================
+   PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
+   configurador de gruas e confirma; o Comercial é avisado (sino). Só Supabase, função "projetos" (projPost).
+   O cálculo (encaixe, altura, resumo, lista de peças) é do servidor (_shared/grua.mjs): a tela só mostra o que volta.
+========================= */
+const PJ = { lista: null, dados: null, revId: null, maq: null, opc: null, mod: null, calc: null, timer: null, seq: 0 };
+const PJ_STATUS = { solicitado: "Aguardando engenharia", em_engenharia: "Em engenharia", configurado: "Configurado", cancelado: "Cancelado" };
+const fmtM = v => (v == null ? "—" : `${String(Math.round(Number(v) * 1000) / 1000).replace(".", ",")} m`);
+const pjEl = id => document.getElementById(id);
+function pjStatus(m) { const e = pjEl("pj-status"); if (e) e.textContent = m || ""; }
+function pjView(v) {
+  pjEl("pj-lista-painel").hidden = v !== "lista";
+  pjEl("pj-detalhe").hidden = v !== "detalhe";
+  pjEl("pj-maquina").hidden = v !== "maquina";
+  window.scrollTo(0, 0);
+}
+
+async function carregarProjetos() {
+  pjView("lista"); pjStatus("Carregando…");
+  const j = await projPost("projetos_listar");
+  if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+  PJ.lista = j; pjStatus("");
+  const sel = pjEl("pj-pedir-obra"); sel.replaceChildren();
+  envOpcao(sel, "", j.obras.length ? "Escolha a obra" : "Nenhuma obra sem pedido em andamento");
+  j.obras.forEach(o => envOpcao(sel, o.id, `${o.nome}${o.cliente ? " · " + o.cliente : ""}`));
+  pjEl("pj-pedir").hidden = !j.podePedir;
+  const lista = pjEl("pj-lista"); lista.replaceChildren();
+  if (!j.projetos.length) { lista.appendChild(eqEl("p", "secao-info", "Nenhum projeto ainda.")); return; }
+  let grupo = "";
+  j.projetos.forEach(p => {
+    if (p.status !== grupo) { grupo = p.status; lista.appendChild(eqEl("h3", "pj-grupo", PJ_STATUS[grupo] || grupo)); }
+    const b = eqEl("button", "env-card pj-card pj-" + p.status); b.type = "button";
+    b.appendChild(eqEl("strong", "", `${p.obra}${p.cliente ? " · " + p.cliente : ""}`));
+    b.appendChild(eqEl("span", "env-sub", `${PJ_STATUS[p.status] || p.status} · ${p.revisoes ? `R${p.revisoes} · ${p.maquinas} máquina(s)` : "sem revisão"} · pedido por ${p.criado_por} em ${fmtDataHora(p.criado_em)}`));
+    if (p.pedido_obs) b.appendChild(eqEl("span", "env-sub", p.pedido_obs));
+    b.addEventListener("click", () => abrirProjeto(p.id));
+    lista.appendChild(b);
+  });
+}
+
+async function pedirDimensionamento() {
+  const obra = pjEl("pj-pedir-obra").value;
+  if (!obra) { pjStatus("Escolha a obra."); return; }
+  const j = await projPost("pedido_criar", { obra_id: obra, obs: pjEl("pj-pedir-obs").value });
+  if (!j.ok) { pjStatus("Não pedido: " + j.error); return; }
+  pjEl("pj-pedir-obs").value = "";
+  await carregarProjetos();
+  pjStatus(`Pedido enviado à Engenharia (projeto ${j.projeto.id}).`);
+}
+
+async function abrirProjeto(id, revId) {
+  pjStatus("Carregando…");
+  const j = await projPost("projeto_abrir", { id });
+  if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+  pjStatus("");
+  PJ.dados = j;
+  const revs = j.revisoes;
+  PJ.revId = revId && revs.some(r => r.id === revId) ? revId : (revs.length ? revs[revs.length - 1].id : null);
+  renderProjeto();
+  pjView("detalhe");
+}
+
+function renderProjeto() {
+  const { projeto: p, obra: o, revisoes, historico, podeEditar } = PJ.dados;
+  const cab = pjEl("pj-cabecalho"); cab.replaceChildren();
+  cab.appendChild(eqEl("h3", "", `${o?.nome || "Obra"}${o?.cliente ? " · " + o.cliente : ""}`));
+  cab.appendChild(eqEl("p", "secao-info", `${PJ_STATUS[p.status] || p.status} · pedido por ${p.criado_por} em ${fmtDataHora(p.criado_em)}` +
+    (o?.cidade ? ` · ${o.cidade}${o.uf ? "/" + o.uf : ""}` : "")));
+  if (p.pedido_obs) cab.appendChild(eqEl("p", "pj-obs", p.pedido_obs));
+  const abas = pjEl("pj-revisoes"); abas.replaceChildren();
+  revisoes.forEach(r => {
+    const b = eqEl("button", "pj-aba" + (r.id === PJ.revId ? " ativa" : ""), `R${r.numero}${r.status === "confirmada" ? " ✓" : ""}`);
+    b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(r.id === PJ.revId));
+    b.addEventListener("click", () => { PJ.revId = r.id; renderProjeto(); });
+    abas.appendChild(b);
+  });
+  const ultima = revisoes[revisoes.length - 1];
+  if (podeEditar && p.status !== "cancelado" && (!ultima || ultima.status === "confirmada")) {
+    const b = eqEl("button", "pj-aba pj-nova", revisoes.length ? "+ Nova revisão (copia a última)" : "+ Começar revisão R1"); b.type = "button";
+    b.id = "pj-btn-revisao";
+    b.addEventListener("click", async () => {
+      const j = await projPost("revisao_nova", { projeto_id: p.id });
+      if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+      abrirProjeto(p.id, j.revisao.id);
+    });
+    abas.appendChild(b);
+  }
+  renderRevisao();
+  const h = pjEl("pj-historico"); h.replaceChildren();
+  historico.forEach(x => h.appendChild(eqEl("div", "env-sub", `${fmtDataHora(x.em)} · ${x.usuario} · ${String(x.acao).replace(/_/g, " ")}`)));
+}
+
+function renderRevisao() {
+  const box = pjEl("pj-revisao"); box.replaceChildren();
+  const { podeEditar } = PJ.dados;
+  const rev = PJ.dados.revisoes.find(r => r.id === PJ.revId);
+  if (!rev) {
+    box.appendChild(eqEl("p", "secao-info", podeEditar ? "Comece a revisão R1 para dimensionar as máquinas." : "A Engenharia ainda não começou o dimensionamento."));
+    return;
+  }
+  const edita = podeEditar && rev.status === "rascunho";
+  box.appendChild(eqEl("p", "secao-info", rev.status === "confirmada"
+    ? `Revisão R${rev.numero} confirmada por ${rev.confirmado_por} em ${fmtDataHora(rev.confirmado_em)}.`
+    : `Revisão R${rev.numero} em rascunho (${rev.criado_por}, ${fmtDataHora(rev.criado_em)}).`));
+  rev.cenarios.forEach(cen => {
+    const sec = eqEl("section", "pj-cenario");
+    const topo = eqEl("div", "pj-cenario-topo");
+    topo.appendChild(eqEl("h4", "", cen.nome || `Cenário ${cen.numero}`));
+    if (edita) {
+      const ren = eqEl("button", "pj-link", "Renomear"); ren.type = "button";
+      ren.addEventListener("click", async () => {
+        const nome = prompt("Nome do cenário", cen.nome || ""); if (nome == null) return;
+        const j = await projPost("cenario_salvar", { id: cen.id, nome, obs: cen.obs }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+        abrirProjeto(PJ.dados.projeto.id, rev.id);
+      });
+      const del = eqEl("button", "pj-link", "Excluir cenário"); del.type = "button";
+      del.addEventListener("click", async () => {
+        if (!confirm(`Excluir ${cen.nome || "o cenário"} e as máquinas dele?`)) return;
+        const j = await projPost("cenario_salvar", { id: cen.id, excluir: true }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+        abrirProjeto(PJ.dados.projeto.id, rev.id);
+      });
+      topo.append(ren, del);
+    }
+    sec.appendChild(topo);
+    if (!cen.maquinas.length) sec.appendChild(eqEl("p", "secao-info", "Sem máquina."));
+    cen.maquinas.forEach(m => sec.appendChild(cartaoMaquina(m, edita)));
+    if (edita) {
+      const add = eqEl("button", "pj-add-maq", "+ Máquina"); add.type = "button";
+      add.addEventListener("click", () => abrirMaquina(null, cen, true));
+      sec.appendChild(add);
+    }
+    box.appendChild(sec);
+  });
+  if (edita) {
+    const ac = eqEl("div", "env-acoes");
+    const cen = eqEl("button", "", "+ Cenário"); cen.type = "button"; cen.id = "pj-btn-cenario";
+    cen.addEventListener("click", async () => {
+      const j = await projPost("cenario_salvar", { revisao_id: rev.id }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+      abrirProjeto(PJ.dados.projeto.id, rev.id);
+    });
+    const conf = eqEl("button", "pj-confirmar", "Confirmar revisão e avisar o Comercial"); conf.type = "button"; conf.id = "pj-btn-confirmar";
+    conf.addEventListener("click", () => confirmarRevisao(rev, false));
+    ac.append(cen, conf);
+    box.appendChild(ac);
+  }
+}
+
+// Linhas do resumo da máquina (modelo, lança, altura, ancorada, base, móvel/estacionária)
+function dlResumo(r) {
+  const linhas = [
+    ["Modelo", r.modelo || "—"], ["Lança", r.lanca_m != null ? `${String(r.lanca_m).replace(".", ",")} m` : "—"],
+    ["Altura até o topo da torre", r.altura_m != null ? fmtM(r.altura_m) : "informe"],
+    ["Ancorada", r.ancorada ? "Sim" : "Não"], ["Base", r.base || "—"],
+    ["Móvel ou estacionária", r.movel == null ? (r.base ? "informe" : "—") : r.movel ? "Móvel (sobre trilho)" : "Estacionária"],
+    ["Telescopagem", r.telescopagem ? "Sim" : "Não"],
+  ];
+  const dl = eqEl("dl", "pj-resumo");
+  linhas.forEach(([k, v]) => { dl.appendChild(eqEl("dt", "", k)); dl.appendChild(eqEl("dd", "", v)); });
+  return dl;
+}
+
+function cartaoMaquina(m, edita) {
+  const r = m.resumo || {};
+  const card = eqEl("div", "pj-maq" + (r.valida ? "" : " pj-pendente"));
+  card.appendChild(eqEl("strong", "", m.nome || `Grua ${m.numero}`));
+  card.appendChild(dlResumo(r));
+  if (!r.valida) card.appendChild(eqEl("p", "env-aviso", `${r.pendencias || "Há"} pendência(s): abra para ver.`));
+  card.appendChild(refProjeto(m.projeto_ref));
+  const b = eqEl("button", "", edita ? "Abrir e editar" : "Ver configuração"); b.type = "button";
+  b.addEventListener("click", () => abrirMaquina(m, null, edita));
+  card.appendChild(b);
+  if (edita) {
+    const x = eqEl("button", "env-perigo", "Excluir"); x.type = "button";
+    x.addEventListener("click", async () => {
+      if (!confirm(`Excluir ${m.nome || "a máquina"}?`)) return;
+      const j = await projPost("maquina_salvar", { id: m.id, excluir: true }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+      abrirProjeto(PJ.dados.projeto.id, PJ.revId);
+    });
+    card.appendChild(x);
+  }
+  return card;
+}
+
+// Caminho de rede ou link: link só para http(s); caminho de rede vira texto com botão Copiar
+function refProjeto(ref) {
+  const p = eqEl("p", "pj-ref");
+  if (!ref) { p.textContent = "Projeto de engenharia: não informado"; return p; }
+  p.appendChild(document.createTextNode("Projeto de engenharia: "));
+  if (/^https?:\/\//i.test(ref)) { const a = eqEl("a", "", ref); a.href = ref; a.target = "_blank"; a.rel = "noopener"; p.appendChild(a); }
+  else {
+    p.appendChild(eqEl("code", "", ref));
+    const c = eqEl("button", "pj-link", "Copiar"); c.type = "button";
+    c.addEventListener("click", () => navigator.clipboard?.writeText(ref).then(() => { c.textContent = "Copiado"; }));
+    p.appendChild(c);
+  }
+  return p;
+}
+
+async function confirmarRevisao(rev, semProjeto) {
+  const j = await projPost("revisao_confirmar", { revisao_id: rev.id, confirmar_sem_projeto: semProjeto });
+  if (!j.ok && j.semProjeto) {
+    if (confirm(`Sem projeto de engenharia: ${j.semProjeto.join(", ")}.\n\nConfirmar a revisão assim mesmo?`)) return confirmarRevisao(rev, true);
+    return;
+  }
+  if (!j.ok) { pjStatus("Não confirmada: " + j.error); return; }
+  await abrirProjeto(PJ.dados.projeto.id, rev.id);
+  pjStatus(`Revisão R${rev.numero} confirmada. O Comercial foi avisado.`);
+}
+
+// ---------- Configurador ----------
+async function abrirMaquina(m, cen, edita) {
+  if (!PJ.opc) { const j = await projPost("configurador_opcoes"); if (!j.ok) { pjStatus("Erro: " + j.error); return; } PJ.opc = j; }
+  PJ.maq = { id: m?.id || null, cenario_id: m ? m.cenario_id : cen.id, nome: m?.nome || "", projeto_ref: m?.projeto_ref || "",
+             config: JSON.parse(JSON.stringify(m?.config || {})), edita };
+  const c = PJ.maq.config;
+  c.torres = c.torres || []; c.opcionais = c.opcionais || []; c.quadros = c.quadros || [];
+  c.inicio = c.inicio || "cima";
+  PJ.mod = null; PJ.calc = null;
+  pjEl("pj-resultado").replaceChildren();
+  pjEl("pj-maq-titulo").textContent = m ? (m.nome || `Grua ${m.numero}`) : "Nova máquina";
+  pjEl("pj-maq-sub").textContent = edita ? "Cada escolha confere o encaixe e recalcula a lista." : "Somente leitura.";
+  pjEl("pj-maq-nome").value = PJ.maq.nome; pjEl("pj-maq-nome").disabled = !edita;
+  document.querySelectorAll('input[name="pj-inicio"]').forEach(r => { r.checked = r.value === c.inicio; r.disabled = !edita; });
+  pjEl("pj-btn-salvar-maq").hidden = !edita; pjEl("pj-btn-ref").hidden = !edita;
+  mostrarRefAtual();
+  pjView("maquina");
+  if (c.modelo) await carregarModeloPj(c.modelo);
+  renderEtapas(); recalcularPj(true);
+}
+
+function mostrarRefAtual() { pjEl("pj-ref-atual").replaceChildren(refProjeto(PJ.maq.projeto_ref)); }
+
+async function carregarModeloPj(modelo) {
+  const j = await projPost("configurador_opcoes", { modelo });
+  PJ.mod = j.ok ? j : null;
+  if (!j.ok) pjStatus("Erro: " + j.error);
+}
+
+const pjPeca = codigo => (PJ.mod?.pecas || []).find(p => p.codigo === codigo) || null;
+const pjEncaixa = (sno, snu) => {
+  const b = (sno || []).map(s => String(s).toUpperCase()), c = (snu || []).map(s => String(s).toUpperCase());
+  return !b.length || !c.length ? null : c.some(f => b.includes(f));
+};
+const pjRotulo = p => `${p.codigo_exibicao || p.codigo} · ${p.descricao || ""}${p.heff_m != null ? ` (útil ${fmtM(p.heff_m)})` : ""}`;
+const numLancaTxt = v => { const s = String(v ?? "").trim().replace(/m$/i, "").replace(",", "."); return s && !isNaN(Number(s)) ? Number(s) : null; };
+const pjFamilias = (c, tb) => [...new Set([tb, ...c.torres.map(t => pjPeca(t.codigo))].filter(Boolean)
+  .map(p => String(p.torre_tipo || "").toUpperCase()).filter(Boolean))];
+
+// Select de peças: as que encaixam no vizinho já escolhido primeiro; as outras ficam separadas (o servidor recusa)
+function selectPecas(id, pecas, valor, vizinho, lado) {
+  const s = document.createElement("select"); s.id = id; s.disabled = !PJ.maq.edita;
+  envOpcao(s, "", "Escolha");
+  const temViz = vizinho && vizinho.length;
+  const fit = p => !temViz ? null : lado === "acima" ? pjEncaixa(vizinho, p.snu) : pjEncaixa(p.sno, vizinho);
+  const grupos = { true: [], null: [], false: [] };
+  pecas.forEach(p => grupos[String(fit(p))].push(p));
+  [["true", "Encaixam"], ["null", temViz ? "Sem dado de encaixe" : "Peças"], ["false", "Não encaixam"]].forEach(([k, t]) => {
+    if (!grupos[k].length) return;
+    const og = document.createElement("optgroup"); og.label = t;
+    grupos[k].forEach(p => envOpcao(og, p.codigo, pjRotulo(p)));
+    s.appendChild(og);
+  });
+  s.value = valor || "";
+  return s;
+}
+
+function etapa(titulo, ...filhos) {
+  const f = eqEl("fieldset", "pj-etapa"); f.appendChild(eqEl("legend", "", titulo));
+  filhos.forEach(x => x && f.appendChild(x)); return f;
+}
+const pjLbl = (t, el) => { const w = eqEl("label", "pj-campo"); w.append(eqEl("span", "", t), el); return w; };
+function pjMudou() { renderEtapas(); recalcularPj(); }
+function pjCheck(id, texto, marcado, aoMudar) {
+  const i = document.createElement("input"); i.type = "checkbox"; i.id = id; i.checked = !!marcado; i.disabled = !PJ.maq.edita;
+  i.addEventListener("change", () => aoMudar(i.checked));
+  const l = eqEl("label", "cad-check"); l.append(i, document.createTextNode(" " + texto)); return l;
+}
+function pjQtd(valor, minimo, rotulo, aoMudar) {
+  const n = document.createElement("input"); n.type = "number"; n.min = String(minimo); n.step = "1"; n.value = valor; n.className = "pj-qtd";
+  n.disabled = !PJ.maq.edita; n.setAttribute("aria-label", rotulo);
+  n.addEventListener("change", () => aoMudar(Math.max(minimo, parseInt(n.value, 10) || minimo)));
+  return n;
+}
+function pjTirar(aoTirar) { const x = eqEl("button", "pj-link", "Tirar"); x.type = "button"; x.hidden = !PJ.maq.edita; x.addEventListener("click", aoTirar); return x; }
+
+function renderEtapas() {
+  const c = PJ.maq.config, box = pjEl("pj-etapas"); box.replaceChildren();
+  const pecas = PJ.mod?.pecas || [];
+  const modelo = PJ.opc.modelos.find(m => m.aba === c.modelo) || {};
+  const aceitas = modelo.torres_aceitas || [];
+  const base = (PJ.mod?.bases || []).find(b => b.nome === c.base) || null;
+  const tb = pjPeca(c.torre_base);
+  const ed = PJ.maq.edita;
+
+  // Grua: modelo e lança
+  const mod = document.createElement("select"); mod.id = "pj-modelo"; mod.disabled = !ed;
+  envOpcao(mod, "", "Escolha o modelo"); PJ.opc.modelos.forEach(m => envOpcao(mod, m.aba, m.aba)); mod.value = c.modelo || "";
+  mod.addEventListener("change", async () => {
+    c.modelo = mod.value; c.lanca_m = null; c.base = ""; c.lastro_t = null;
+    if (c.modelo) await carregarModeloPj(c.modelo); else PJ.mod = null;
+    pjMudou();
+  });
+  const lan = document.createElement("select"); lan.id = "pj-lanca"; lan.disabled = !ed || !c.modelo;
+  envOpcao(lan, "", "Escolha a lança");
+  (modelo.lancas || []).map(numLancaTxt).filter(x => x != null).sort((a, b) => a - b)
+    .forEach(l => envOpcao(lan, l, `${String(l).replace(".", ",")} m`));
+  lan.value = c.lanca_m ?? "";
+  lan.addEventListener("change", () => { c.lanca_m = lan.value === "" ? null : Number(lan.value); pjMudou(); });
+  const grua = etapa("Grua", pjLbl("Modelo", mod), pjLbl("Lança", lan),
+    c.modelo ? eqEl("p", "secao-info", aceitas.length ? `Aceita torres: ${aceitas.join("; ")}` : "Famílias de torre da grua: informe") : null);
+
+  // Telescopagem: asa (encaixa sob a grua) e gaiola (abraça a família das torres)
+  const telLb = pjCheck("pj-telesc", "Grua telescopável (asa e gaiola)", c.telescopagem, v => {
+    c.telescopagem = v; if (!v) { c.asa = ""; c.gaiola = ""; } pjMudou();
+  });
+  let asaSel = null, gaiSel = null;
+  if (c.telescopagem) {
+    asaSel = selectPecas("pj-asa", pecas.filter(p => p.torre_subclasse === "telescopagem"), c.asa, aceitas, "abaixo");
+    asaSel.addEventListener("change", () => { c.asa = asaSel.value; pjMudou(); });
+    const fams = pjFamilias(c, tb);
+    gaiSel = selectPecas("pj-gaiola", pecas.filter(p => p.torre_subclasse === "gaiola"), c.gaiola, fams.length ? fams : null, "acima");
+    gaiSel.addEventListener("change", () => { c.gaiola = gaiSel.value; pjMudou(); });
+  }
+  const telesc = etapa("Telescopagem", telLb, asaSel && pjLbl("Elemento asa", asaSel), gaiSel && pjLbl("Gaiola de telescopagem", gaiSel));
+
+  // Torres e adaptadores: nos dados de baixo para cima; na tela, na ordem de montagem escolhida
+  const tramos = pecas.filter(p => ["torre", "adaptador"].includes(p.torre_subclasse));
+  const topoSnu = c.telescopagem && pjPeca(c.asa) ? pjPeca(c.asa).snu : aceitas;
+  const torresBox = eqEl("div", "pj-torres");
+  const ordem = c.torres.map((t, i) => i);
+  if (c.inicio === "cima") ordem.reverse();
+  ordem.forEach(i => {
+    const t = c.torres[i];
+    const abaixo = i > 0 ? pjPeca(c.torres[i - 1].codigo)?.sno : tb?.sno;
+    const acima = i < c.torres.length - 1 ? pjPeca(c.torres[i + 1].codigo)?.snu : topoSnu;
+    const s = c.inicio === "cima" ? selectPecas(`pj-torre-${i}`, tramos, t.codigo, acima, "abaixo")
+                                  : selectPecas(`pj-torre-${i}`, tramos, t.codigo, abaixo, "acima");
+    s.addEventListener("change", () => { t.codigo = s.value; pjMudou(); });
+    const linha = eqEl("div", "pj-torre");
+    linha.append(s, pjQtd(t.qtd ?? 1, 1, "Quantidade", v => { t.qtd = v; pjMudou(); }), pjTirar(() => { c.torres.splice(i, 1); pjMudou(); }));
+    torresBox.appendChild(linha);
+  });
+  const addT = eqEl("button", "", c.inicio === "cima" ? "+ Torre abaixo" : "+ Torre acima"); addT.type = "button"; addT.hidden = !ed; addT.id = "pj-add-torre";
+  addT.addEventListener("click", () => {
+    if (c.inicio === "cima") c.torres.unshift({ codigo: "", qtd: 1 }); else c.torres.push({ codigo: "", qtd: 1 });
+    pjMudou();
+  });
+  const torres = etapa(c.inicio === "cima" ? "Torres e adaptadores (de cima para baixo)" : "Torres e adaptadores (de baixo para cima)", torresBox, addT);
+
+  // Torre base
+  const bases = pecas.filter(p => p.torre_subclasse === "base");
+  const tbSel = c.inicio === "cima"
+    ? selectPecas("pj-torre-base", bases, c.torre_base, c.torres.length ? pjPeca(c.torres[0].codigo)?.snu : topoSnu, "abaixo")
+    : selectPecas("pj-torre-base", bases, c.torre_base, base?.sno, "acima");
+  tbSel.addEventListener("change", () => { c.torre_base = tbSel.value; pjMudou(); });
+  const torreBase = etapa("Torre base", tbSel);
+
+  // Base: carro inferior, chumbador ou cruciforme (Base de Dados Grua + dados de encaixe)
+  const bs = document.createElement("select"); bs.id = "pj-base"; bs.disabled = !ed || !c.modelo;
+  envOpcao(bs, "", c.modelo ? "Escolha a base" : "Escolha o modelo antes");
+  (PJ.mod?.bases || []).forEach(b => envOpcao(bs, b.nome, b.nome + (b.heff_m != null ? ` (útil ${fmtM(b.heff_m)})` : " (informe os dados)")));
+  bs.value = c.base || "";
+  bs.addEventListener("change", () => { c.base = bs.value; c.lastro_t = null; pjMudou(); });
+  const lastros = (PJ.mod?.lastros || []).filter(l => !l.base || eqNorm(l.base) === eqNorm(c.base));
+  let lastroSel = null;
+  if (c.base && lastros.length) {
+    lastroSel = document.createElement("select"); lastroSel.id = "pj-lastro"; lastroSel.disabled = !ed;
+    envOpcao(lastroSel, "", "Sem lastro");
+    [...new Set(lastros.map(l => l.lastro_t))].sort((a, b) => a - b).forEach(t => envOpcao(lastroSel, t, `${String(t).replace(".", ",")} t`));
+    lastroSel.value = c.lastro_t ?? "";
+    lastroSel.addEventListener("change", () => { c.lastro_t = lastroSel.value === "" ? null : Number(lastroSel.value); pjMudou(); });
+  }
+  const baseEt = etapa("Carro inferior ou chumbador", bs, lastroSel && pjLbl("Lastro", lastroSel),
+    base ? eqEl("p", "secao-info", base.movel == null ? "Móvel ou estacionária: informe" : base.movel ? "Móvel (sobre trilho)" : "Estacionária") : null);
+
+  // Opcionais: ancoragem (quadros pela família da torre) e peças avulsas (rádio, trilhos, vigas…)
+  const ancLb = pjCheck("pj-ancorada", "Ancorada", c.ancorada, v => { c.ancorada = v; if (!v) c.quadros = []; pjMudou(); });
+  const fams = pjFamilias(c, tb);
+  const quadrosBox = eqEl("div", "pj-opcionais");
+  if (c.ancorada) {
+    const qs = (PJ.mod?.quadros || []).filter(q => !fams.length || (q.torres || []).some(t => fams.includes(String(t).toUpperCase())));
+    if (!qs.length) quadrosBox.appendChild(eqEl("p", "secao-info", fams.length ? `Nenhum quadro de ancoragem cadastrado para ${fams.join("; ")}.` : "Escolha as torres para ver os quadros."));
+    qs.forEach(q => {
+      const it = c.quadros.find(x => x.id === q.id);
+      const l = eqEl("div", "pj-torre");
+      l.append(eqEl("span", "", `Quadro ${q.classe}${q.torres?.length ? " (" + q.torres.join("; ") + ")" : ""}`),
+        pjQtd(it?.qtd || 0, 0, `Quadros ${q.classe}`, v => {
+          c.quadros = c.quadros.filter(x => x.id !== q.id); if (v) c.quadros.push({ id: q.id, classe: q.classe, qtd: v }); recalcularPj();
+        }));
+      quadrosBox.appendChild(l);
+    });
+  }
+  const opcBox = eqEl("div", "pj-opcionais");
+  c.opcionais.forEach((o, i) => {
+    const l = eqEl("div", "pj-torre");
+    l.append(eqEl("span", "", `${o.codigoExib || o.codigo} · ${o.descricao || ""}`),
+      pjQtd(o.qtd, 1, "Quantidade", v => { o.qtd = v; recalcularPj(); }), pjTirar(() => { c.opcionais.splice(i, 1); pjMudou(); }));
+    opcBox.appendChild(l);
+  });
+  let busca = null;
+  if (ed) {
+    busca = eqEl("div", "pj-busca");
+    const inp = document.createElement("input"); inp.type = "search"; inp.id = "pj-opc-busca";
+    inp.placeholder = "Buscar peça (rádio, trilho, viga…) por código ou descrição";
+    const res = eqEl("div", "cad-sugestoes");
+    let t = null;
+    inp.addEventListener("input", () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        res.replaceChildren(); if (inp.value.trim().length < 2) return;
+        const j = await projPost("peca_buscar", { busca: inp.value });
+        (j.pecas || []).forEach(p => {
+          const b = eqEl("button", "cad-sugestao", `${p.codigo_exibicao || p.codigo} · ${p.descricao || ""}`); b.type = "button";
+          b.addEventListener("click", () => { c.opcionais.push({ codigo: p.codigo, codigoExib: p.codigo_exibicao, descricao: p.descricao, qtd: 1 }); pjMudou(); });
+          res.appendChild(b);
+        });
+        if (j.ok && !j.pecas.length) res.appendChild(eqEl("div", "env-sub", "Nenhuma peça."));
+      }, 350);
+    });
+    busca.append(inp, res);
+  }
+  const opcionais = etapa("Opcionais", ancLb, quadrosBox, eqEl("p", "pj-sub", "Outras peças"), opcBox, busca);
+
+  const etapas = c.inicio === "cima" ? [grua, telesc, torres, torreBase, baseEt, opcionais] : [baseEt, torreBase, torres, telesc, grua, opcionais];
+  etapas.forEach(e => box.appendChild(e));
+}
+
+function configLimpa() {
+  const c = PJ.maq.config;
+  return { ...c, torres: c.torres.filter(t => t.codigo), opcionais: c.opcionais.filter(o => o.codigo && o.qtd > 0), quadros: c.quadros.filter(q => q.qtd > 0) };
+}
+
+function recalcularPj(agora) {
+  clearTimeout(PJ.timer);
+  PJ.timer = setTimeout(async () => {
+    const seq = ++PJ.seq;
+    const box = pjEl("pj-resultado");
+    if (!box.childElementCount) box.appendChild(eqEl("p", "secao-info", "Calculando…"));
+    const j = await projPost("configurador_calcular", { config: configLimpa() });
+    if (seq !== PJ.seq) return;   // houve outra mudança no meio
+    if (!j.ok) { box.replaceChildren(eqEl("p", "eq-aviso", "Erro: " + j.error)); return; }
+    PJ.calc = j;
+    let est = null;
+    if (j.pecas.length) { const e = await romPost("estoque_codigos", { codigos: j.pecas.map(p => p.codigo) }); if (e.ok) est = e; }
+    if (seq !== PJ.seq) return;
+    renderResultadoPj(j, est);
+  }, agora ? 0 : 400);
+}
+
+function renderResultadoPj(j, est) {
+  const box = pjEl("pj-resultado"); box.replaceChildren();
+  const v = j.validacao;
+  box.appendChild(eqEl("p", v.valida ? "pj-ok" : "env-aviso", v.valida ? "Configuração completa: todas as peças encaixam." : "Configuração com pendências:"));
+  if (v.erros.length || v.informe.length) {
+    const ul = eqEl("ul", "pj-pend");
+    v.erros.forEach(e => ul.appendChild(eqEl("li", "pj-erro", e)));
+    v.informe.forEach(e => ul.appendChild(eqEl("li", "pj-informe", e)));
+    box.appendChild(ul);
+  }
+  box.appendChild(eqEl("h4", "", "Resumo"));
+  box.appendChild(dlResumo(j.resumo));
+  box.appendChild(eqEl("p", "secao-info", "Altura até o topo da torre = soma das alturas úteis (CAD-Planer). A altura do gancho não é calculada. Encaixar não quer dizer configuração aprovada pela estrutura."));
+  if (j.pilha.length) {
+    box.appendChild(eqEl("h4", "", "Pilha (de cima para baixo)"));
+    const ol = eqEl("ol", "pj-pilha");
+    let z = 0;
+    const inicios = j.pilha.map(e => { const ini = z; z = e.heff_m == null || z == null ? null : z + e.heff_m * e.qtd; return ini; });
+    j.pilha.map((e, i) => [e, inicios[i]]).reverse().forEach(([e, ini]) => {
+      ol.appendChild(eqEl("li", "", `${e.qtd > 1 ? e.qtd + " × " : ""}${e.rotulo || e.papel}` +
+        (e.heff_m != null ? ` · útil ${fmtM(e.heff_m)}` : " · altura útil: informe") + (ini != null ? ` · começa a ${fmtM(ini)}` : "")));
+    });
+    box.appendChild(ol);
+  }
+  box.appendChild(eqEl("h4", "", `Lista de peças (${j.pecas.length})`));
+  if (est?.semSaldo) box.appendChild(eqEl("p", "env-aviso", "Estoque sem saldo lançado: a coluna Disponível fica vazia até a carga inicial do livro."));
+  if (j.avisos.length) { const ul = eqEl("ul", "pj-pend"); j.avisos.forEach(a => ul.appendChild(eqEl("li", "pj-informe", a))); box.appendChild(ul); }
+  const tab = eqEl("table", "pj-tabela"); tab.id = "pj-lista-pecas";
+  const th = eqEl("tr"); ["Código", "Descrição", "Origem", "Qtd", "Disponível"].forEach(t => th.appendChild(eqEl("th", "", t)));
+  tab.appendChild(th);
+  j.pecas.forEach(p => {
+    const tr = eqEl("tr");
+    const s = est && !est.semSaldo ? est.status[p.codigo] : null;
+    const disp = s ? s.disponivel : null;
+    tr.append(eqEl("td", "", p.codigoExib), eqEl("td", "", p.descricao), eqEl("td", "", p.origens.join(", ")), eqEl("td", "", String(p.qtd)),
+              eqEl("td", disp != null && disp < p.qtd ? "pj-falta" : "", disp == null ? "—" : String(disp)));
+    tab.appendChild(tr);
+  });
+  const wrap = eqEl("div", "pj-tabela-wrap"); wrap.appendChild(tab); box.appendChild(wrap);
+}
+
+async function salvarMaquinaPj() {
+  const m = PJ.maq;
+  const j = await projPost("maquina_salvar", { id: m.id, cenario_id: m.cenario_id, nome: pjEl("pj-maq-nome").value, config: configLimpa(), projeto_ref: m.projeto_ref });
+  if (!j.ok) { pjStatus("Não salva: " + j.error); return; }
+  await abrirProjeto(PJ.dados.projeto.id, PJ.revId);
+  pjStatus(`${j.maquina.nome} salva${j.resumo.valida ? "" : " com pendências"}.`);
+}
+
+// ---------- Sino: avisos por grupo ----------
+const NOTIF = { lista: [], timer: null };
+async function atualizarNotificacoes() {
+  clearInterval(NOTIF.timer); NOTIF.timer = null;
+  const sino = pjEl("btn-sino");
+  if (!sino || sino.hidden || !AUTH.user) return;
+  const j = await funcPost("projetos", "notificacoes_listar", {}, true);
+  if (j.ok) {
+    NOTIF.lista = j.notificacoes;
+    const n = pjEl("sino-n"); n.hidden = !j.naoLidas; n.textContent = j.naoLidas > 9 ? "9+" : String(j.naoLidas);
+    sino.setAttribute("aria-label", j.naoLidas ? `Avisos: ${j.naoLidas} não lido(s)` : "Avisos");
+    if (!pjEl("sino-painel").hidden) renderNotificacoes();
+  }
+  NOTIF.timer = setInterval(atualizarNotificacoes, 120000);
+}
+function renderNotificacoes() {
+  const box = pjEl("sino-lista"); box.replaceChildren();
+  if (!NOTIF.lista.length) { box.appendChild(eqEl("p", "secao-info", "Nenhum aviso.")); return; }
+  NOTIF.lista.forEach(n => {
+    const b = eqEl("button", "sino-item" + (n.lida ? "" : " nao-lida")); b.type = "button";
+    b.appendChild(eqEl("strong", "", n.titulo));
+    b.appendChild(eqEl("span", "", `${n.texto || ""} · ${fmtDataHora(n.criado_em)}`));
+    b.addEventListener("click", async () => {
+      if (!n.lida) { await funcPost("projetos", "notificacoes_ler", { ids: [n.id] }, true); n.lida = true; }
+      pjEl("sino-painel").hidden = true; pjEl("btn-sino").setAttribute("aria-expanded", "false");
+      atualizarNotificacoes();
+      if (n.projeto_id && nivelTela("projetos")) { showScreen("projetos"); abrirProjeto(n.projeto_id); }
+    });
+    box.appendChild(b);
+  });
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  pjEl("pj-btn-pedir")?.addEventListener("click", pedirDimensionamento);
+  pjEl("pj-voltar-lista")?.addEventListener("click", carregarProjetos);
+  pjEl("pj-voltar-projeto")?.addEventListener("click", () => abrirProjeto(PJ.dados.projeto.id, PJ.revId));
+  pjEl("pj-btn-salvar-maq")?.addEventListener("click", salvarMaquinaPj);
+  document.querySelectorAll('input[name="pj-inicio"]').forEach(r => r.addEventListener("change", () => {
+    if (r.checked && PJ.maq) { PJ.maq.config.inicio = r.value; renderEtapas(); }
+  }));
+  pjEl("pj-btn-ref")?.addEventListener("click", () => { pjEl("pj-ref-texto").value = PJ.maq.projeto_ref || ""; pjEl("pj-dlg-ref").showModal(); });
+  pjEl("pj-dlg-ref")?.addEventListener("close", () => {
+    if (pjEl("pj-dlg-ref").returnValue !== "ok") return;
+    PJ.maq.projeto_ref = pjEl("pj-ref-texto").value.trim(); mostrarRefAtual();
+    pjStatus("Projeto de engenharia anotado: salve a máquina para gravar.");
+  });
+  pjEl("btn-sino")?.addEventListener("click", () => {
+    const p = pjEl("sino-painel"); p.hidden = !p.hidden; pjEl("btn-sino").setAttribute("aria-expanded", String(!p.hidden));
+    if (!p.hidden) renderNotificacoes();
+  });
+  pjEl("sino-ler-todas")?.addEventListener("click", async () => {
+    const ids = NOTIF.lista.filter(n => !n.lida).map(n => n.id);
+    if (ids.length) await funcPost("projetos", "notificacoes_ler", { ids }, true);
+    NOTIF.lista.forEach(n => { n.lida = true; }); renderNotificacoes(); atualizarNotificacoes();
+  });
+});

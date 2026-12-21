@@ -215,7 +215,8 @@ export function agruparTipos(painel, pecas, status) {
     let grafico = "";
     if (painel === "torres") {
       if (p.categoria !== "torre") continue;
-      grafico = p.torre_subclasse || "torre";
+      // adaptador/gaiola (configurador) não têm gráfico no painel Torres: contam como torre
+      grafico = defs.some(d => d.chave === p.torre_subclasse) ? p.torre_subclasse : "torre";
       if (!p.torre_subclasse || !p.torre_tipo) semTipo.push(p.codigoExib || p.codigo);
     } else {
       if (!["carro_inferior", "adaptador", "chumbador"].includes(p.categoria)) continue;

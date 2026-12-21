@@ -102,6 +102,15 @@ o que sai vai de "origem desconhecida" (aparece em Estoque por local como "saír
   de pátio, realocação de GT).
 - Fase 4 — dashboard "localizado" (saldo com vínculo à GT) ao lado de "inventariado"; reserva e disponível.
 
+## Grupos de acesso e Projetos (v7.0.0)
+Migration `supabase/migrations/20261222120000_projetos.sql` (aplicar com
+`npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f supabase/migrations/20261222120000_projetos.sql`).
+Funções `romaneio` v2.5 e `projetos` v1.0 (`npx --yes supabase functions deploy projetos --project-ref xmrkwychewovxqsvqxxk
+--no-verify-jwt --use-api --yes`; conferir `…/functions/v1/projetos?modo=diag`).
+Antes de publicar o app v7.0.0: criar no Supabase Auth a conta de cada usuário (seção 3) e dar o grupo em Cadastros →
+Usuários e grupos (comercial, engenharia, ativo, logistica). Quem não tiver grupo vê só as telas de consulta.
+Dados do configurador (famílias por grua, bases, adaptadores, gaiolas): carga depois das decisões da página "Fase 2".
+
 ## CAD-Planer da Liebherr (encaixe das torres e curvas de carga)
 Fonte: o CAD-Planer 3D instalado no PC (`C:\ProgramData\CADPlaner3D\workspace\database\`; só leitura). Só entra o que liga às
 nossas peças e modelos, nunca o catálogo inteiro.

@@ -35,6 +35,11 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `duplo.test.js`: alimentação dupla. Registrar/deletar/foto/ajuste chegam ao `espelho` com a mesma linha do Google;
   Google recusou → nada vai ao Supabase; token vencido → novo login; Supabase fora do ar → app normal e falha no
   rodapé; usuário `consulta` não chama o Supabase.
+- `grua.test.js`: configurador de gruas (`_shared/grua.mjs`): encaixe, pilha, altura pela soma das alturas úteis (20,85 m),
+  "informe" sem dado, telescopagem/gaiola, opções, resumo, lista de peças e estoque.
+- `projetos-tela.test.js` (Playwright; funções romaneio e projetos simuladas): menu por grupo, obra nova com pedido à
+  Engenharia, sino, revisão/cenário/máquina pelo configurador (por cima e por baixo), projeto de engenharia, confirmação,
+  Comercial só leitura, nova revisão copia a anterior.
 - `curvas.test.js`: lkdb.script mínimo → curvas de carga só dos modelos da RELAÇÃO, pontos em ordem de raio e o SQL (upsert)
   de `migracao/curvas_carga.mjs`.
 - `converter.test.js`: monta um .xlsx (fixture da RELAÇÃO + Movimentacoes/MachineCards/AJUSTE) e confere os CSVs de

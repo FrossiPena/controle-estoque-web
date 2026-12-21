@@ -70,7 +70,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   token só na memória (`SB`), novo login quando vence. `consulta` não chama o Supabase.
 - Carga inicial: `migracao/converter.mjs` (.xlsx baixado → CSV para o Table Editor); saída em `migracao/saida/` (fora do Git).
 - Envio de grua (nasce no Supabase, sem Google): cadastros em `supabase/migrations/20261112120000_envio_cadastros.sql`
-  (papéis `usuario_papeis`: admin/cadastro/expedicao/operacional/consulta; `pecas` = uma linha por código com peso,
+  (papéis `usuario_papeis`: grupos admin/comercial/engenharia/ativo/logistica/consulta, ver "Grupos de acesso"; `pecas` = uma linha por código com peso,
   comprimento, preço e Sapiens, forro, veículo exigido: mesmo Código C = mesma peça em qualquer modelo, diferença é erro
   de cadastro; `config_regras` = Base de Dados Grua). Carga: `migracao/envio.mjs` → tabelas `carga_*` →
   `aplicar_carga_envio()` (só atualiza; não apaga o que foi editado no app) + `inconsistencias.csv`. Ver `migracao/README.md`.
@@ -80,7 +80,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   filha com o pai sem ocupar comprimento, forro por baixo, limites de comprimento/peso; nunca trava, avisa).
   Operação: migration `20261112130000_envio_operacao` (envios, romaneios, romaneio_itens, romaneio_leituras — peça única
   por envio —, romaneio_fotos no bucket privado `romaneios`, romaneio_log). Edge Function `supabase/functions/romaneio`
-  (importa o `_shared/configurador.mjs`; papéis em `usuario_papeis`: admin/cadastro/expedicao/operacional/consulta;
+  (importa o `_shared/configurador.mjs`; papéis em `usuario_papeis`: grupos admin/comercial/engenharia/ativo/logistica/consulta, ver "Grupos de acesso";
   usuário sem papel não usa). Mudou a função: suba `VERSION` e confira `…/functions/v1/romaneio?modo=diag`.
   Ajuste feito na conferência vai para a AJUSTE do Google; só chega ao Supabase com o espelho ligado.
   Status do romaneio: planejado → iniciado (1ª leitura) → conferido (Confirmar) → aguardando_nota → concluido (NF);
@@ -96,7 +96,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   (quantidade na máquina completa; null = qtd da lança máxima). Não mexe em `qtd`/`lancas` (o configurador do envio usa).
   Cálculo puro em `supabase/functions/_shared/dashboard.mjs` (mesma regra do Equipamento: machine cards do GT + AJUSTE +
   compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)
-  e `composicao_listar`/`composicao_salvar` (papel cadastro; log em `cadastro_log` tabela "composicao").
+  e `composicao_listar`/`composicao_salvar` (grupo engenharia; log em `cadastro_log` tabela "composicao").
   Lê a `movimentacoes` do Supabase: sem a carga inicial da Movimentacoes o dashboard fica perto de 0%.
 - Movimentação v2 (migration `20261209120000_estoque_livro.sql`, função `romaneio` v2.0; a view `pecas_eventos` da v6.8.0
   saiu): livro de movimentos `estoque.livro` (só se acrescentam linhas; correção = `estorno` com `estorno_de`) por código 9,
@@ -128,6 +128,31 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   em `pontos` jsonb. Carga: `node migracao/curvas_carga.mjs` lê o `lkdb.script` do CAD-Planer e gera o SQL (upsert) em
   `migracao/saida/`; rodar com `npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f <arquivo>`. 71 EC-B 5
   Convencional usa a curva "71 EC-B 5 FR.tronic" (decisão do usuário). Sem tela ainda (servirá às propostas comerciais).
+- **Grupos de acesso (v7.0.0, migration `20261222120000_projetos.sql`, romaneio v2.5)**: `usuario_papeis.papel` = admin,
+  comercial, engenharia, ativo (controle de ativo/inventário), logistica (romaneios), consulta. Saíram expedicao/operacional
+  (→ logistica) e cadastro (→ por cadastro). Matriz única em `supabase/functions/_shared/acesso.mjs` (`TELAS`, `CADASTROS_GRUPO`):
+  o modo `me` (romaneio e projetos) devolve `telas`/`cadastros`; o app (`carregarAcesso`, `nivelTela`, `podeEditarTela`) esconde
+  o resto do menu. **Sem grupo, sem resposta do Supabase ou consulta: só Consultar ítem, Equipamento e Acessórios** — cada
+  usuário precisa de conta no Supabase Auth e de grupo (Cadastros → Usuários e grupos, só admin) antes de publicar o app.
+  As telas que gravam no Google só ficam escondidas (o Apps Script não confere grupo). "+ Inserir compatível" só para quem
+  edita o Equipamento (ativo). A logística cadastra obra nova pelo envio ("+ Adicionar obra"); clientes/obras são do comercial.
+- **Projetos (Comercial → Engenharia)**, função `supabase/functions/projetos` v1.0 (mesmo bloco de autenticação da romaneio;
+  `?modo=diag`). Obra nova salva pelo Comercial com "Pedir dimensionamento à Engenharia" (já marcado) → `pedido_criar` →
+  `projetos` (solicitado → em_engenharia → configurado / cancelado; um pedido aberto por obra) + aviso ao grupo engenharia.
+  `projeto_revisoes` (rascunho/confirmada; nova = cópia da última; confirmada não se edita) → `projeto_cenarios` →
+  `projeto_maquinas` (`config`, `resumo`, `pecas` jsonb, `projeto_ref` = caminho de rede ou link, só texto). `revisao_confirmar`
+  exige toda máquina válida (sem projeto só com `confirmar_sem_projeto`) e avisa o grupo comercial. `notificacoes` (por grupo
+  ou usuário) + `notificacao_lidas`. Log em `projeto_log`. O servidor calcula a máquina (`calcular` → `_shared/grua.mjs`); o
+  "Disponível" vem da romaneio (`estoque_codigos`, mesmo `statusEstoque` do painel Torres; livro vazio = "sem saldo lançado").
+- **Configurador de gruas** (`supabase/functions/_shared/grua.mjs`, funções puras): pilha de baixo para cima = base
+  (`estoque.base_tipos`, chave modelo + nome da base da `config_regras`: tipo, apoio, movel, heff_m, sno, cad_pid) → torre base →
+  torres/adaptadores → asa (telescopagem) → grua (`relacao_abas.torres_aceitas`). Encaixe = snu de cima ∩ sno de baixo; gaiola
+  (`torre_subclasse` 'gaiola', só sno) precisa abraçar o `torre_tipo` de alguma torre. Altura até o topo da torre = Σ heff_m ×
+  qtd; falta dado → "informe …" e a máquina não é válida (não confirma). Lista = parte fixa da RELAÇÃO na lança (sem os grupos
+  de torre/adaptador/chumbador/carro inferior/gaiola/ancoragem/telescopagem e sem peça de GT) + pilha + base/lastro da
+  `config_regras` + gaiola + quadros (componentes × qtd; sem Código C ou qtd → "informe") + opcionais. Altura do gancho fora.
+  Dados de encaixe de gruas, bases, adaptadores e gaiolas: decididos na página "Fase 2: encaixe de gruas, bases, adaptadores e
+  gaiolas" (artefato `9c0f6120-…`, coleção `decisoes`); até a carga, o configurador mostra "informe".
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
@@ -177,7 +202,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   (text[], GIN; migration `20261211140000_acessorio_torres`), mesmos nomes de `pecas.torre_tipo` (um conjunto pode servir a
   várias torres; nome fora das peças só avisa); `conjuntos_listar` aceita `torre` para filtrar. Tipo novo (ex.: gaiola de
   telescopagem, a fazer) = valor no check de `tipo` e em `NOMES_CONJUNTO` da função; compatível por modelo de grua (controle
-  remoto) pediria outra coluna array no conjunto. Modos `conjuntos_listar` (qualquer usuário logado) e `conjuntos_salvar` (papel cadastro; grava
+  remoto) pediria outra coluna array no conjunto. Modos `conjuntos_listar` (qualquer usuário logado) e `conjuntos_salvar` (grupo engenharia; grava
   também o código 9 fora da MachineCards em `estoque.codigos`). Editados em Cadastros → Quadros de ancoragem
   (`carregarQuadrosCad`/`salvarQuadroCad`, "+ Peça"/"Tirar"). `verificarPecaCadastro` não confere na MachineCards o código de
   quadro (`quadrosSemSinal`). Quadro não é compatível da peça: é composição (painel de quadros completos = menor saldo ÷ qtd, a fazer).
@@ -228,6 +253,13 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `historico_codigo` → `renderHistoricoCodigo`), escondido
   para `consulta`. Conferência: `env-qtd` (sem ID), `textoPeca`; pátio do romaneio `env-patio` (em `ENV_CAMPOS_ROM`).
   Novo envio: `env-tipo` (`envTipoMudou`, `envPreencherOrigem`, `envRota` = "Retorno: Obra → Real").
+- **projetos** (Comercial e Engenharia, só Supabase via `projPost` = `funcPost("projetos", …)`): `carregarProjetos` (lista por
+  status, "Pedir dimensionamento" do Comercial) → `abrirProjeto` → `renderProjeto` (abas R1, R2…, "+ Nova revisão") →
+  `renderRevisao` (cenários, `cartaoMaquina` = resumo, `refProjeto`, `confirmarRevisao`) → `abrirMaquina` (configurador:
+  início por cima ou por baixo, `renderEtapas`, `selectPecas` separa "Encaixam"/"Não encaixam", `recalcularPj` →
+  `configurador_calcular` + `estoque_codigos` → `renderResultadoPj`; `salvarMaquinaPj`; diálogo `pj-dlg-ref`); estado `PJ`.
+  Sino no topo (`btn-sino`, `atualizarNotificacoes` a cada 2 min sem pintar o sinal, `renderNotificacoes`; estado `NOTIF`).
+  Pedido na obra nova: `#cad-pedir`/`#cad-pedido-obs` em `editarCadastro` (clientes).
 - **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`, credenciais em `localStorage.ce_auth`.
 Estado da tela Equipamento em `EQ` (caches `lancasPorGrua`, `mcPorGt`…); helpers `eqGetJson`, `eqChaveC`, `eqNorm`, `eqEl`.
 Caixas de inventário (Equipamento, Consultar Inventário, Acessórios; cada tela com sua seleção): `buscarInvResumo`,
@@ -244,5 +276,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js` e `curvas.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js` e `projetos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

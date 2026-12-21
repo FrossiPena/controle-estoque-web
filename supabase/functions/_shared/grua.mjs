@@ -1,0 +1,177 @@
+// Configurador de gruas da Engenharia (v7.0.0, função "projetos"). Funções puras: Deno e Node (testes).
+//
+// A grua é uma pilha de baixo para cima: base (carro inferior / chumbador / cruciforme, estoque.base_tipos) → torre base →
+// tramos e adaptadores (na ordem) → asa de telescopagem (se houver) → parte giratória do modelo.
+// Encaixe (regra do CAD-Planer): a lista "embaixo pode ficar" (snu) da peça de cima precisa ter uma família da lista
+// "em cima pode ir" (sno) da peça de baixo. No topo, a família tem de estar em relacao_abas.torres_aceitas do modelo.
+// Altura até o topo da torre = soma das alturas úteis (heff_m) × quantidade. Sem dado não há chute: o resultado fica
+// bloqueado com "informe …". Encaixar não quer dizer configuração aprovada (o catálogo não tem dado estrutural).
+import { chaveCodigo, numLanca } from "./configurador.mjs";
+import { categoriaDoGrupo } from "./dashboard.mjs";
+
+const fam = v => String(v ?? "").toUpperCase().replace(/\s+/g, "");
+const lista = v => (Array.isArray(v) ? v : String(v ?? "").split(/[;,]/)).map(fam).filter(Boolean);
+const semAcento = v => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+
+// true = encaixa · false = não encaixa · null = falta dado (lista vazia)
+export function encaixa(snoDeBaixo, snuDeCima) {
+  const b = lista(snoDeBaixo), c = lista(snuDeCima);
+  if (!b.length || !c.length) return null;
+  return c.some(f => b.includes(f));
+}
+
+// Peça do cadastro → elemento da pilha
+const elemento = (p, papel, qtd = 1) => ({
+  papel, codigo: p ? p.codigo : null, rotulo: p ? `${p.codigo_exibicao || p.codigo} · ${p.descricao || ""}`.trim() : "",
+  snu: lista(p?.snu), sno: lista(p?.sno), heff_m: p?.heff_m == null ? null : Number(p.heff_m), qtd: Number(qtd) || 0,
+  torre_tipo: fam(p?.torre_tipo), subclasse: p?.torre_subclasse || null,
+});
+
+// config: { modelo, base, torre_base, torres: [{codigo, qtd}] (de baixo para cima), telescopagem, asa, gaiola }
+// dados: { pecas: {codigo → peça}, base: linha de base_tipos (ou null), torresAceitas: text[] }
+export function montarPilha(config, dados) {
+  const pc = c => (c ? dados.pecas[chaveCodigo(c)] || null : null);
+  const pilha = [];
+  const erros = [];
+  if (config.base) {
+    const b = dados.base;
+    if (!b) erros.push(`informe os dados da base "${config.base}" (altura útil e encaixe)`);
+    pilha.push({ papel: "base", codigo: null, rotulo: config.base, snu: [], sno: lista(b?.sno),
+                 heff_m: b?.heff_m == null ? null : Number(b.heff_m), qtd: 1, torre_tipo: "", subclasse: null });
+  }
+  const add = (codigo, papel, qtd = 1) => {
+    if (!codigo) return;
+    const p = pc(codigo);
+    if (!p) erros.push(`${codigo}: peça sem cadastro`);
+    pilha.push(p ? elemento(p, papel, qtd) : { papel, codigo: chaveCodigo(codigo), rotulo: String(codigo), snu: [], sno: [],
+                                                heff_m: null, qtd: Number(qtd) || 0, torre_tipo: "", subclasse: null });
+  };
+  add(config.torre_base, "torre_base");
+  (config.torres || []).forEach(t => { if (Number(t.qtd) > 0) add(t.codigo, "torre", t.qtd); });
+  if (config.telescopagem) add(config.asa, "asa");
+  return { pilha, erros };
+}
+
+const nome = e => e.rotulo || e.papel;
+
+// Confere a pilha (de baixo para cima) e o topo contra o modelo; soma a altura útil.
+export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, gaiola = null, ancorada = false } = {}) {
+  const erros = [], informe = [];
+  if (!pilha.length) erros.push("monte a pilha: base e torres");
+  if (!pilha.some(e => e.papel === "base")) informe.push("escolha a base (carro inferior, chumbador ou cruciforme)");
+  if (!pilha.some(e => e.papel === "torre_base")) informe.push("escolha a torre base");
+  for (const e of pilha) if (!(e.qtd > 0)) erros.push(`${nome(e)}: quantidade`);
+  // Encaixe entre peças vizinhas (a mesma peça repetida também precisa encaixar nela mesma)
+  const seq = [];
+  pilha.forEach(e => { for (let i = 0; i < Math.max(1, e.qtd); i++) seq.push(e); });
+  for (let i = 1; i < seq.length; i++) {
+    const de = seq[i - 1], em = seq[i];
+    if (de === em && i > 1 && seq[i - 2] === em) continue;   // já conferido
+    const r = encaixa(de.sno, em.snu);
+    if (r === false) erros.push(`${nome(em)} não encaixa sobre ${nome(de)} (em cima de ${nome(de)}: ${de.sno.join("; ")}; ${nome(em)} aceita embaixo: ${em.snu.join("; ")})`);
+    else if (r === null) informe.push(`informe o encaixe entre ${nome(de)} e ${nome(em)} (${!de.sno.length ? `"em cima pode ir" de ${nome(de)}` : `"embaixo pode ficar" de ${nome(em)}`})`);
+  }
+  const topo = seq[seq.length - 1];
+  if (topo) {
+    const r = encaixa(topo.sno, torresAceitas);
+    if (r === false) erros.push(`a grua não encaixa sobre ${nome(topo)} (grua aceita: ${lista(torresAceitas).join("; ")}; em cima de ${nome(topo)}: ${topo.sno.join("; ")})`);
+    else if (r === null) informe.push(!lista(torresAceitas).length ? "informe as famílias de torre que a grua aceita (Composição da máquina)"
+      : `informe o "em cima pode ir" de ${nome(topo)}`);
+  }
+  // Telescopagem: asa e gaiola que abrace a família de alguma torre da pilha
+  if (telescopagem) {
+    if (!pilha.some(e => e.papel === "asa")) informe.push("escolha o elemento asa da telescopagem");
+    if (!gaiola) informe.push("escolha a gaiola de telescopagem");
+    else {
+      const familias = [...new Set(pilha.filter(e => e.papel === "torre" || e.papel === "torre_base").map(e => e.torre_tipo).filter(Boolean))];
+      const abraca = lista(gaiola.sno);
+      if (!abraca.length) informe.push(`informe em que torres a gaiola ${gaiola.rotulo || gaiola.codigo} abraça`);
+      else if (!familias.length) informe.push("informe o tipo das torres (Cadastros → Peças) para conferir a gaiola");
+      else if (!familias.some(f => abraca.includes(f))) erros.push(`a gaiola ${gaiola.rotulo || gaiola.codigo} não serve às torres ${familias.join("; ")} (abraça: ${abraca.join("; ")})`);
+    }
+  }
+  // Altura
+  const faltam = pilha.filter(e => e.heff_m == null).map(nome);
+  const altura_m = faltam.length || !pilha.length ? null
+    : Math.round(pilha.reduce((t, e) => t + e.heff_m * e.qtd, 0) * 1000) / 1000;
+  if (faltam.length) informe.push(`informe a altura útil de: ${faltam.join(", ")}`);
+  return { valida: !erros.length && !informe.length, erros, informe, altura_m, ancorada: !!ancorada };
+}
+
+// Opções de peça que podem ir acima (pelo sno de baixo) ou abaixo (pelo snu de cima). Sem dado = fora, com contagem.
+export function opcoesAcima(pecas, snoDeBaixo, filtro = () => true) {
+  return pecas.filter(filtro).filter(p => encaixa(snoDeBaixo, p.snu) === true);
+}
+export function opcoesAbaixo(pecas, snuDeCima, filtro = () => true) {
+  return pecas.filter(filtro).filter(p => encaixa(p.sno, snuDeCima) === true);
+}
+
+// Resumo da máquina (cartão e lista resumida)
+export function resumoMaquina(config, validacao, base) {
+  const telesc = !!config.telescopagem;
+  return {
+    modelo: config.modelo || "", lanca_m: config.lanca_m ?? null, altura_m: validacao.altura_m,
+    ancorada: !!config.ancorada, base: config.base || "", tipo_base: base?.tipo || null,
+    movel: base ? (base.movel == null ? null : !!base.movel) : null, telescopagem: telesc,
+    valida: validacao.valida, pendencias: validacao.erros.length + validacao.informe.length,
+  };
+}
+
+// Grupos da RELAÇÃO que o configurador escolhe à parte (não entram como parte fixa da grua)
+export function grupoEscolhido(grupo) {
+  if (categoriaDoGrupo(grupo)) return true;   // torre, adaptador, chumbador, carro inferior/truck/pés fixos/cruciforme
+  return /GAIOLA|ANCORAGEM|TELESCOP/.test(semAcento(grupo));
+}
+
+// Lista de peças: parte fixa da RELAÇÃO na lança + pilha + base (config_regras base/lastro) + gaiola + opcionais.
+// relacaoItens: [{codigo, descricao, grupo, linha, gt, qtd: {"75m": 1}}] · regras: config_regras do modelo
+export function listaPecas(config, { relacaoItens = [], regras = [], pecas = {}, pilha = [] }) {
+  const avisos = [];
+  const itens = new Map();
+  const somar = (codigo, qtd, origem, extra = {}) => {
+    const k = chaveCodigo(codigo);
+    if (!k || !(qtd > 0)) return;
+    const p = pecas[k] || {};
+    const ja = itens.get(k);
+    if (ja) { ja.qtd += qtd; if (!ja.origens.includes(origem)) ja.origens.push(origem); return; }
+    itens.set(k, { codigo: k, codigoExib: p.codigo_exibicao || extra.codigoExib || String(codigo), descricao: p.descricao || extra.descricao || "",
+                   grupo: extra.grupo || "", origens: [origem], qtd, peso_kg: p.peso_kg == null ? null : Number(p.peso_kg) });
+  };
+  const lanca = numLanca(config.lanca_m);
+  let fixas = 0;
+  relacaoItens.forEach(it => {
+    if (it.gt) return;   // peça de uma unidade (GT) só: o projeto não escolhe GT
+    if (grupoEscolhido(it.grupo)) return;
+    const col = Object.keys(it.qtd || {}).find(k => lanca != null && Math.abs(numLanca(k) - lanca) < 0.01);
+    const q = col ? Number(it.qtd[col]) : 0;
+    if (q > 0) { somar(it.codigo, q, "grua", { descricao: it.descricao, grupo: it.grupo }); fixas++; }
+  });
+  if (config.modelo && lanca != null && !fixas) avisos.push(`Nenhuma peça da RELAÇÃO para ${config.modelo} com lança de ${lanca} m`);
+  pilha.filter(e => e.papel !== "base" && e.codigo).forEach(e =>
+    somar(e.codigo, e.qtd, e.papel === "asa" ? "telescopagem" : "torre", { grupo: e.papel === "torre_base" ? "TORRE BASE" : "TORRE" }));
+  const norm = v => semAcento(v).replace(/\s+/g, " ").trim();
+  if (config.base) {
+    const daBase = regras.filter(r => r.componente === "base" && norm(r.base) === norm(config.base));
+    if (!daBase.length) avisos.push(`Sem peças cadastradas para a base "${config.base}" (Base de Dados Grua)`);
+    daBase.forEach(r => somar(r.codigo, Number(r.quantidade), "base", { grupo: "BASE" }));
+    if (config.lastro_t != null && config.lastro_t !== "") {
+      const lastro = regras.filter(r => r.componente === "lastro" && Math.abs(Number(r.lastro_t) - Number(config.lastro_t)) < 0.01 &&
+                                        (!r.base || norm(r.base) === norm(config.base)));
+      if (!lastro.length) avisos.push(`Sem regra de lastro para ${config.lastro_t} t`);
+      lastro.forEach(r => somar(r.codigo, Number(r.quantidade), "lastro", { grupo: "LASTRO" }));
+    }
+  }
+  if (config.telescopagem && config.gaiola) somar(config.gaiola, 1, "telescopagem", { grupo: "GAIOLA" });
+  (config.opcionais || []).forEach(o => somar(o.codigo, Number(o.qtd), "opcional", { descricao: o.descricao, grupo: o.grupo || "OPCIONAL" }));
+  for (const it of itens.values()) if (!pecas[it.codigo]) avisos.push(`${it.codigoExib}: sem cadastro de produto`);
+  return { itens: [...itens.values()], avisos };
+}
+
+// Coluna "disponível" (statusPorCodigo de _shared/dashboard.mjs). semSaldo = livro vazio: não dá para conferir.
+export function conferirEstoque(itens, status, semSaldo) {
+  return itens.map(it => {
+    const s = status[it.codigo];
+    const disponivel = semSaldo ? null : (s ? s.disponivel : 0);
+    return { ...it, disponivel, falta: disponivel == null ? null : Math.max(0, it.qtd - disponivel) };
+  });
+}
