@@ -39,7 +39,9 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     { variante: "sobre trilho", tipo: "carro_inferior", movel: true, heff_m: 4.95, sno: snoB }] }];
   const baseDe = config => G.escolherVariante((bases.find(b => b.nome === config.base)?.variantes || []).map(v => ({ nome: config.base, rotulo: "Carro inferior 256HC 6 × 6 m", ...v })), config.base_variante);
   const relacaoItens = [{ codigo: "CLANCA", descricao: "LANÇA 1", grupo: "LANÇA", qtd: { "75m": 2 } }];
-  const S = { papeis: ["comercial"], usuario: "ana", clientes: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true }],
+  const HOJE = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  const D = n => new Date(Date.parse(HOJE) + n * 864e5).toISOString().slice(0, 10);
+  const S = { contatos: [], ativs: [], avisoDias: null, papeis: ["comercial"], usuario: "ana", clientes: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true }],
               projetos: [], revs: [], cens: [], maqs: [], notifs: [], lidas: new Set(), chamadas: [], seq: 100 };
   const novoId = () => ++S.seq;
   const calcular = config => {
@@ -70,14 +72,16 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
         etapa: p.pedir === false ? "dados_iniciais" : "aguardando_engenharia", proposta_numero: 1, pedido_obs: p.obs, criado_por: S.usuario, criado_em: new Date().toISOString() };
       S.projetos.push(pr); if (p.pedir !== false) notificar("engenharia", `Dimensionar: ${obraDe(pr.obra_id).nome}`, pr.id); return { projeto: pr };
     },
-    projetos_listar: () => ({ etapas: K.ETAPAS, colunasEng: K.COLUNAS_ENG, projetos: S.projetos.map(p => ({ ...p, obra: obraDe(p.obra_id).nome, cliente: obraDe(p.obra_id).cliente,
+    projetos_listar: () => ({ hoje: HOJE, etapas: K.ETAPAS, colunasEng: K.COLUNAS_ENG, projetos: S.projetos.map(p => ({ ...p, irmaos: [],
+      emEspera: K.emEspera(p, HOJE), alertas: K.alertasDoCartao(p, HOJE), obra: obraDe(p.obra_id).nome, cliente: obraDe(p.obra_id).cliente,
       origem_numero: S.projetos.find(x => x.id === p.origem_id)?.proposta_numero, colunaEng: K.colunaEngenharia(p), acoes: K.acoesDoCartao(p, S.papeis),
       revisoes: S.revs.filter(r => r.projeto_id === p.id).length, maquinas: 0 })),
-      obras: S.clientes.filter(o => o.tipo === "obra" && !S.projetos.some(p => p.obra_id === o.id)), podeEditar: S.papeis.includes("engenharia"), podePedir: S.papeis.includes("comercial") }),
+      obras: S.clientes.filter(o => o.tipo === "obra" && !S.projetos.some(p => p.obra_id === o.id)), podeEditar: S.papeis.some(x => ["engenharia", "admin"].includes(x)), podePedir: S.papeis.some(x => ["comercial", "admin"].includes(x)) }),
     // Mesmas regras da função (kanban.mjs); fork e retorno copiam a última revisão
     cartao_mover: (p) => {
-      const pr = S.projetos.find(x => x.id === p.id), r = K.aplicarAcao(pr, p.acao, p.texto, S.papeis);
+      const pr = S.projetos.find(x => x.id === p.id), r = K.aplicarAcao(pr, p.acao, p.texto, S.papeis, p.campos, HOJE);
       if (r.erro) return { ok: false, error: r.erro };
+      if (p.acao === "sem_mudanca") { const u = S.revs.filter(x => x.projeto_id === pr.id).pop(); PRJ.revisao_confirmar({ revisao_id: u.id, confirmar_sem_projeto: true }); pr.so_comercial = false; return { id: pr.id, novo: null }; }
       let novo = null;
       if (p.acao === "fork") {
         novo = novoId();
@@ -90,11 +94,28 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     },
     projeto_abrir: (p) => {
       const pr = S.projetos.find(x => x.id === p.id);
-      return { projeto: pr, obra: obraDe(pr.obra_id), historico: [], podeEditar: S.papeis.includes("engenharia"), podeAnotar: true, etapas: K.ETAPAS, acoes: K.acoesDoCartao(pr, S.papeis),
+      const obra = obraDe(pr.obra_id);
+      const crm = S.papeis.some(x => ["comercial", "admin"].includes(x)) ? { contatos: S.contatos.filter(k => k.ativo !== false), atividades: S.ativs.filter(a => a.projeto_id === pr.id), empreendimento: pr.empreendimento || null, irmaos: [],
+        responsaveis: [], empreendimentos: [], tipos: K.TIPOS_ATIVIDADE, podeEditar: !K.ENCERRADAS.includes(pr.etapa), alertas: K.alertasDoCartao(pr, HOJE) } : null;
+      return { crm, hoje: HOJE, projeto: pr, obra, historico: [], podeEditar: S.papeis.includes("engenharia"), podeAnotar: true, etapas: K.ETAPAS, acoes: K.acoesDoCartao(pr, S.papeis),
         podeRevisar: S.papeis.includes("engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
         revisoes: S.revs.filter(r => r.projeto_id === pr.id).map(r => ({ ...r, cenarios: S.cens.filter(c => c.revisao_id === r.id)
           .map(c => ({ ...c, maquinas: S.maqs.filter(m => m.cenario_id === c.id) })) })) };
     },
+    crm_salvar: ({ modo, id, ...d }) => { Object.assign(S.projetos.find(x => x.id === id), d); return { id }; },
+    contato_salvar: ({ modo, projeto_id, ...d }) => {
+      if (d.id) { Object.assign(S.contatos.find(k => k.id === d.id), d); return { id: d.id }; }
+      const k = { ...d, id: novoId(), da_obra: d.dono === "obra" }; S.contatos.push(k); return { id: k.id };
+    },
+    atividade_salvar: ({ modo, id, concluir_acao, proxima_acao, proxima_acao_em, ...d }) => {
+      const pr = S.projetos.find(x => x.id === id);
+      if (concluir_acao && pr.etapa === "followup" && !proxima_acao) return { ok: false, error: "em Follow-up a proposta precisa de próxima ação com data" };
+      if (concluir_acao) Object.assign(pr, { proxima_acao, proxima_acao_em });
+      S.ativs.unshift({ ...d, id: novoId(), projeto_id: id, usuario: S.usuario }); return { id };
+    },
+    crm_indicadores: () => ({ etapas: K.ETAPAS.map(e => ({ ...e, n: S.projetos.filter(p => p.etapa === e.id).length, valor: e.id === "followup" ? 98215.28 : null, sem_valor: 0, dias: e.id === "envio" ? 2.5 : null, passagens: 0 })),
+      ganhas: { n: 1, valor: null }, perdidas: [{ motivo: "Preço", n: 2, valor: 1000 }], avisoDias: S.avisoDias, podeConfigurar: S.papeis.includes("admin") }),
+    crm_config_salvar: (p) => { S.avisoDias = p.aviso_validade_dias === "" ? null : Number(p.aviso_validade_dias); return { avisoDias: S.avisoDias }; },
     revisao_nova: (p) => {
       const ant = S.revs.filter(r => r.projeto_id === p.projeto_id).pop();
       const r = { id: novoId(), projeto_id: p.projeto_id, numero: ant ? ant.numero + 1 : 1, status: "rascunho", criado_por: S.usuario, criado_em: new Date().toISOString() };
@@ -339,10 +360,15 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 
     // G) Kanban: pendência da Engenharia, resposta do Comercial, aprovação do admin, revisão com fork e perda
     const col = async id => (await texto(`#pj-quadro [data-col="${id}"]`)).replace(/\s+/g, " ");
-    const age = async (coluna, acao, txt) => {
+    const age = async (coluna, acao, txt, campos) => {
       const antes = S.chamadas.filter(x => x === "projetos_listar").length;
       await page.click(`#pj-quadro [data-col="${coluna}"] [data-acao="${acao}"]`);
-      if (txt != null) { await page.fill("#pj-acao-texto", txt); await page.click("#pj-acao-ok"); }
+      for (const [k, v] of Object.entries(campos || {})) {
+        const sel = `#pj-acao-campos-${k}`;
+        if (v === true) await page.check(sel); else if (await page.$eval(sel, e => e.tagName) === "SELECT") await page.selectOption(sel, v); else await page.fill(sel, v);
+      }
+      if (txt != null) await page.fill("#pj-acao-texto", txt);
+      if (txt != null || campos) await page.click("#pj-acao-ok");
       while (S.chamadas.filter(x => x === "projetos_listar").length === antes) await page.waitForTimeout(20);
       await page.waitForFunction(() => !document.getElementById("pj-dlg-acao").open && /feito|paralelo/.test(document.getElementById("pj-status").textContent));
     };
@@ -386,7 +412,86 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.evaluate(() => carregarProjetos());
     await page.waitForFunction(() => !/Proposta 9/.test(document.getElementById("pj-quadro").textContent));
     await age("aguardando_aprovacao", "aprovar");
-    await age("envio", "enviada");
+    // Enviada: validade sugerida (15 dias do FORM.246), próxima ação obrigatória; Enter confirma em vez de cancelar
+    await page.click('#pj-quadro [data-col="envio"] [data-acao="enviada"]');
+    assert.ok(await page.isHidden("#pj-acao-texto"), "sem texto livre nesta passagem");
+    assert.strictEqual(await page.inputValue("#pj-acao-campos-validade_em"), D(15));
+    await page.click("#pj-acao-ok");
+    assert.match(await texto("#pj-acao-erro"), /Informe: Próxima ação/);
+    await page.fill("#pj-acao-campos-proxima_acao_em", D(-1));
+    await page.fill("#pj-acao-campos-proxima_acao", "Ligar para o João");
+    await page.press("#pj-acao-campos-proxima_acao", "Enter");
+    await page.waitForFunction(() => /já passou/.test(document.getElementById("pj-acao-erro").textContent));
+    await page.click('#pj-dlg-acao button[value="cancelar"]');
+    await age("envio", "enviada", null, { proxima_acao: "Ligar para o João", proxima_acao_em: D(3) });
+    assert.match(await col("followup"), new RegExp(`Próxima ação em ${D(3).split("-").reverse().join("/")}: Ligar para o João`));
+
+    // Acompanhamento no projeto: contato como A/C, valor, atividade que cumpre a ação, espera
+    const caixa = async (botao, campos) => {
+      await page.click(botao);
+      for (const [k, v] of Object.entries(campos)) {
+        const sel = `#pj-form-campos-${k}`;
+        if (v === true) await page.check(sel); else if (await page.$eval(sel, e => e.tagName) === "SELECT") await page.selectOption(sel, v); else await page.fill(sel, v);
+      }
+      await page.click("#pj-form-ok");
+    };
+    const fechou = () => page.waitForFunction(() => !document.getElementById("pj-dlg-form").open && /salvo|registrada/.test(document.getElementById("pj-status").textContent));
+    await page.click('#pj-quadro [data-col="followup"] .kb-abrir');
+    await page.waitForSelector("#pj-crm:not([hidden])");
+    await caixa("#pj-btn-contato", { nome: "João Silva", cargo: "Suprimentos", telefone: "(31) 99999-0000", email: "joao@x.com" }); await fechou();
+    await page.click("#pj-contatos summary");
+    assert.match(await texto("#pj-contatos"), /João Silva[\s\S]*Suprimentos · do cliente/);
+    await page.click('#pj-contatos .pj-link:text("Usar como A/C")');
+    await page.waitForFunction(() => /A\/C da proposta\s*João Silva/.test(document.querySelector("#pj-crm dl").innerText));
+    await caixa("#pj-btn-crm", { responsavel: "Fulana", valor_total: "R$ 98.215,28" }); await fechou();
+    assert.strictEqual(S.projetos[0].valor_total, 98215.28);
+    assert.match((await texto("#pj-crm dl")).replace(/\u00a0/g, " "), /R\$ 98\.215,28/);
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-crm.png"), fullPage: true });
+    await caixa("#pj-btn-atividade", { tipo: "ligacao", texto: "Recebeu e vai avaliar", concluir_acao: true });
+    await page.waitForFunction(() => /precisa de próxima ação/.test(document.getElementById("pj-form-erro").textContent));
+    assert.strictEqual(await page.inputValue("#pj-form-campos-texto"), "Recebeu e vai avaliar", "o texto fica na caixa");
+    await page.fill("#pj-form-campos-proxima_acao", "Visitar a obra"); await page.fill("#pj-form-campos-proxima_acao_em", D(7));
+    await page.click("#pj-form-ok"); await fechou();
+    assert.match(await texto("#pj-atividades"), /Ligação[\s\S]*Recebeu e vai avaliar/);
+    assert.match(await texto("#pj-crm dl"), /Visitar a obra/);
+    // Ação atrasada fica em vermelho; em espera sai da frente
+    S.projetos[0].proxima_acao_em = D(-2);
+    await page.click("#pj-voltar-lista");
+    await page.waitForSelector('#pj-quadro [data-col="followup"] .kb-vencido');
+    assert.match(await col("followup"), /Ação atrasada 2 dia\(s\): Visitar a obra/);
+    S.projetos[0].espera_ate = D(30);
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForSelector('#pj-quadro [data-col="followup"] .kb-espera');
+    assert.ok(await page.isHidden('#pj-quadro [data-col="followup"] .kb-card') && await page.locator(".kb-vencido").count() === 0, "em espera: recolhida e sem alerta");
+    Object.assign(S.projetos[0], { espera_ate: null, proxima_acao_em: D(7) });
+    // Indicadores e ajuste do aviso (só o admin)
+    await page.click('#pj-vistas [data-quadro="indicadores"]');
+    await page.waitForSelector("#pj-indicadores .pj-ind");
+    assert.match((await texto("#pj-indicadores")).replace(/\u00a0/g, " "), /Follow-up\s+\d+\s+R\$ 98\.215,28[\s\S]*1 com aceite do cliente · 2 perdida\(s\)[\s\S]*só no dia em que vence/);
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-ind.png"), fullPage: true });
+    await page.fill("#pj-aviso-dias", "5"); await page.click("#pj-btn-aviso");
+    await page.waitForFunction(() => /5 dia\(s\) antes/.test(document.getElementById("pj-indicadores").textContent));
+    await page.click('#pj-vistas [data-quadro="comercial"]');
+    await page.evaluate(() => carregarProjetos());
+    await page.waitForSelector('#pj-quadro [data-col="followup"] > .kb-card');
+    console.log("ok - CRM: próxima ação, contato A/C, valor, atividade, atraso, espera e indicadores");
+
+    // Revisão só de preço: a Engenharia devolve com 1 toque
+    await age("followup", "revisar", "Desconto pedido");
+    await age("revisao", "retornar", "Só o preço", { so_comercial: true });
+    await entrar("beto", ["engenharia"], "Engenharia");
+    await page.evaluate(() => { PJ.quadro = "engenharia"; return carregarProjetos(); });
+    await page.waitForSelector('#pj-quadro [data-acao="sem_mudanca"]');
+    assert.ok(await page.isHidden('#pj-vistas [data-quadro="indicadores"]'), "Engenharia não vê indicadores");
+    await age("recebido", "sem_mudanca");
+    await page.click('#pj-quadro [data-col="devolvido"] .kb-abrir');
+    await page.waitForSelector("#pj-detalhe:not([hidden])");
+    assert.ok(await page.isHidden("#pj-crm"), "Engenharia não vê o acompanhamento comercial");
+    await entrar("real", ["admin"], "Administrador");
+    Object.assign(S.projetos[0], { etapa: "followup" });
+    await page.evaluate(() => { PJ.quadro = "comercial"; return carregarProjetos(); });
+    await page.waitForSelector('#pj-quadro [data-col="followup"] .kb-card');
+    console.log("ok - revisão só de preço: devolvida pela Engenharia com 1 toque");
     await age("followup", "revisar", "Cliente quer lança maior");
     await age("revisao", "fork", "Opção com lança de 75 m");
     assert.match(await col("followup"), /Proposta 1/, "a atual volta para onde estava");
@@ -397,12 +502,14 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.dragAndDrop(cartao, '#pj-quadro [data-col="emitir_as"] h3');
     assert.match(await col("followup"), /Proposta 1/);
     await page.dragAndDrop(cartao, '#pj-quadro [data-col="preparar_as"] h3');
+    await page.fill("#pj-acao-campos-aceite_por", "João Silva"); await page.click("#pj-acao-ok");
     await page.waitForSelector('#pj-quadro [data-col="preparar_as"] .kb-card');
+    assert.deepStrictEqual([S.projetos[0].aceite_em, S.projetos[0].aceite_por], [HOJE, "João Silva"]);
     if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-cel.png") });
-    await age("aguardando_engenharia", "perder", "Preço");
-    assert.match(await col("perdido"), /Proposta 2.*Motivo: Preço/);
+    await age("aguardando_engenharia", "perder", "10% acima", { motivo_tipo: "preco", concorrente: "Grua Y" });
+    assert.match(await col("perdido"), /Proposta 2.*Motivo: Preço: 10% acima/);
     assert.strictEqual(await page.locator('#pj-quadro [data-col="perdido"] [data-acao="emitir"]').count(), 0);
     console.log("ok - Kanban: pendência, resposta, aprovação do admin, fork em paralelo, arrastar e perda com motivo");
 

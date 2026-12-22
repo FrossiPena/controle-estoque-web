@@ -1,3 +1,4 @@
+// v7.3.0 - CRM no Kanban: contatos (A/C), responsável, próxima ação com data, atividades, validade, valor, espera, aceite, motivo da perda em lista, empreendimento e indicadores; revisão "sem mudança técnica"; projetos v1.4.
 // v7.2.0 - Projetos: anotações por cenário e por máquina (interna × ao cliente); altura do gancho; torres em lista com − / +; carros inferiores com a bitola no nome e regra da torre base; pendências por extenso; projetos v1.3, romaneio v2.6.
 // v7.1.1 - Kanban: trocar de quadro volta à 1ª coluna (no celular "Recebido do comercial" ficava escondida); a tela segue o cartão movido.
 // v7.1.0 - Kanban de propostas na tela Projetos: quadro do Comercial e da Engenharia (cartão = proposta; fork, pendência, aprovação); projetos v1.2.
@@ -106,7 +107,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.2.0";
+const APP_VERSION = "v7.3.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -5043,14 +5044,19 @@ async function carregarProjetos() {
 }
 
 // Kanban: colunas, cartões e ações vêm do servidor (_shared/kanban.mjs); a tela só desenha e pede o texto quando a ação exige
+const fmtDia = d => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");   // data pura: sem fuso (new Date voltaria 1 dia)
+const fmtBRL = v => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const pjNomeObra = p => `${p.obra}${p.cliente ? " · " + p.cliente : ""}`;
 function renderQuadro() {
   const j = PJ.lista; if (!j) return;
-  const quadro = PJ.quadro || (j.podeEditar && !j.podePedir ? "engenharia" : "comercial");
+  const quadro = PJ.quadro && (PJ.quadro !== "indicadores" || j.podePedir) ? PJ.quadro : (j.podeEditar && !j.podePedir ? "engenharia" : "comercial");
   document.querySelectorAll("#pj-vistas button").forEach(b => {
+    if (b.dataset.quadro === "indicadores") b.hidden = !j.podePedir;
     const a = b.dataset.quadro === quadro; b.classList.toggle("ativa", a); b.setAttribute("aria-selected", String(a));
   });
-  const eng = quadro === "engenharia", box = pjEl("pj-quadro");
+  const eng = quadro === "engenharia", box = pjEl("pj-quadro"), ind = quadro === "indicadores";
+  box.hidden = ind; pjEl("pj-indicadores").hidden = !ind;
+  if (ind) { carregarIndicadores(); return; }
   const rolagem = box.dataset.quadro === quadro ? box.scrollLeft : 0;   // outro quadro começa na 1ª coluna
   box.dataset.quadro = quadro;
   box.replaceChildren();
@@ -5059,7 +5065,14 @@ function renderQuadro() {
     const c = eqEl("section", "kb-col kb-" + col.id); c.dataset.col = col.id;
     const h = eqEl("h3", "", col.rotulo); h.appendChild(eqEl("span", "", String(cartoes.length))); c.appendChild(h);
     if (!cartoes.length) c.appendChild(eqEl("p", "kb-vazia", "Nenhuma proposta."));
-    cartoes.forEach(p => c.appendChild(cartaoKanban(p, quadro)));
+    // Atrasados primeiro; em espera ficam recolhidos no fim da coluna
+    const atraso = p => !eng && (p.alertas || []).some(a => a.tipo === "vencida");
+    cartoes.filter(p => !p.emEspera).sort((a, b) => atraso(b) - atraso(a)).forEach(p => c.appendChild(cartaoKanban(p, quadro)));
+    const espera = cartoes.filter(p => p.emEspera);
+    if (espera.length) {
+      const d = eqEl("details", "kb-espera"); d.appendChild(eqEl("summary", "", `Em espera (${espera.length})`));
+      espera.forEach(p => d.appendChild(cartaoKanban(p, quadro))); c.appendChild(d);
+    }
     // Soltar aqui = a ação do cartão que leva a esta coluna
     const acao = () => PJ.arrasta?.acoes.find(a => a.quadro === quadro && a.para === col.id);
     c.addEventListener("dragover", e => { if (acao()) { e.preventDefault(); c.classList.add("kb-sobre"); } });
@@ -5081,10 +5094,23 @@ function cartaoKanban(p, quadro) {
   if (p.colunaEng === "recebido") tag(PJ_STATUS[p.status] || p.status);
   if (p.status === "pendencia") tag("Pendência do Comercial", true);
   if (quadro === "engenharia" && p.colunaEng === "recebido" && p.revisoes > 1) tag("Nova revisão", true);
+  if (p.so_comercial && p.colunaEng === "recebido") tag("Só preço ou texto", true);
+  if (p.emEspera) tag(`Em espera até ${fmtDia(p.espera_ate)}`, true);
+  if (quadro === "comercial") {
+    (p.irmaos || []).forEach(x => tag(`Mesmo empreendimento: ${x.cliente} · Proposta ${x.proposta_numero}`, true));
+    (p.alertas || []).forEach(a => {
+      card.appendChild(eqEl("div", a.tipo === "vencida" ? "kb-atraso" : "kb-hoje", a.texto));
+      if (a.tipo === "vencida") card.classList.add("kb-vencido");
+    });
+    if (p.proxima_acao_em && !p.emEspera && !(p.alertas || []).some(a => /^(Ação atrasada|Hoje)/.test(a.texto))) card.appendChild(eqEl("div", "env-sub", `Próxima ação em ${fmtDia(p.proxima_acao_em)}: ${p.proxima_acao}`));
+    const linha = [p.responsavel, p.valor_total != null ? fmtBRL(p.valor_total) : "", p.validade_em ? `vale até ${fmtDia(p.validade_em)}` : ""].filter(Boolean);
+    if (linha.length) card.appendChild(eqEl("div", "env-sub", linha.join(" · ")));
+  }
   if (p.pedido_obs) card.appendChild(eqEl("div", "env-sub", p.pedido_obs));
   if (p.motivo_perda) card.appendChild(eqEl("div", "kb-nota", "Motivo: " + p.motivo_perda));
   else if (p.nota) card.appendChild(eqEl("div", "kb-nota", p.nota));
-  card.appendChild(eqEl("div", "env-sub", `Nesta etapa desde ${fmtDataHora(p.etapa_em)}`));
+  const dias = Math.max(0, Math.floor((Date.now() - new Date(p.etapa_em)) / 864e5));
+  card.appendChild(eqEl("div", "env-sub", dias ? `Há ${dias} dia(s) nesta etapa` : "Chegou hoje a esta etapa"));
   // A resposta à pendência é do Comercial: aparece também no quadro dele
   const acoes = p.acoes.filter(a => a.quadro === quadro || a.id === "responder");
   if (acoes.length) card.appendChild(botoesCartao(p, acoes));
@@ -5106,28 +5132,93 @@ function botoesCartao(p, acoes) {
   });
   return ac;
 }
+// Formulário montado de uma lista de campos: [{id, rotulo, tipo, obrigatorio, opcoes, sugestaoDias, exemplo, sugestoes}]
+// tipo: texto | area | data | numero | lista | sim. Os da passagem do cartão vêm do servidor (_shared/kanban.mjs).
+const pjHoje = () => PJ.dados?.hoje || PJ.lista?.hoje || new Date().toLocaleDateString("en-CA");
+function camposForm(box, defs, valores = {}) {
+  box.replaceChildren();
+  defs.forEach(d => {
+    const id = `${box.id}-${d.id}`;
+    if (d.tipo === "sim") {
+      const l = eqEl("label", "cad-check"), i = document.createElement("input"); i.type = "checkbox"; i.id = id; i.checked = !!valores[d.id];
+      l.append(i, document.createTextNode(d.rotulo)); box.appendChild(l); return;
+    }
+    const l = eqEl("label", "campo-label", d.rotulo + (d.obrigatorio ? " *" : "")); l.htmlFor = id;
+    const e = document.createElement(d.tipo === "lista" ? "select" : d.tipo === "area" ? "textarea" : "input"); e.id = id;
+    if (d.tipo === "lista") { envOpcao(e, "", "Escolha"); d.opcoes.forEach(o => envOpcao(e, o.id, o.rotulo)); }
+    if (d.tipo === "area") e.rows = 3;
+    if (d.tipo === "data") e.type = "date";
+    if (d.tipo === "numero") e.inputMode = "decimal";
+    if (d.exemplo) e.placeholder = d.exemplo;
+    if (d.obrigatorio) e.required = true;
+    if (d.sugestoes?.length) {
+      const dl = document.createElement("datalist"); dl.id = id + "-lista"; d.sugestoes.forEach(s => envOpcao(dl, s)); e.setAttribute("list", dl.id); box.appendChild(dl);
+    }
+    let v = valores[d.id];
+    if (v == null && d.sugestaoDias != null) v = new Date(Date.parse(pjHoje()) + d.sugestaoDias * 864e5).toISOString().slice(0, 10);
+    e.value = v == null ? "" : d.tipo === "numero" ? String(v).replace(".", ",") : v;
+    box.append(l, e);
+  });
+}
+// { dados } ou { erro }
+function lerForm(box, defs) {
+  const dados = {};
+  for (const d of defs) {
+    const e = pjEl(`${box.id}-${d.id}`);
+    if (d.tipo === "sim") { dados[d.id] = e.checked; continue; }
+    const v = e.value.trim();
+    if (!v && d.obrigatorio) { e.focus(); return { erro: `Informe: ${d.rotulo}.` }; }
+    if (d.tipo === "numero" && v) {
+      const n = Number(v.replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+      if (isNaN(n)) { e.focus(); return { erro: `${d.rotulo}: número inválido.` }; }
+      dados[d.id] = n;
+    } else dados[d.id] = v || null;
+  }
+  return { dados };
+}
+// Caixa de formulário única do CRM. salvar(dados) devolve a resposta do servidor
+function abrirForm({ titulo, sub = "", defs, valores, salvar, feito }) {
+  const box = pjEl("pj-form-campos");
+  pjEl("pj-form-titulo").textContent = titulo; pjEl("pj-form-sub").textContent = sub;
+  pjEl("pj-form-erro").hidden = true; camposForm(box, defs, valores);
+  const b = pjEl("pj-form-ok");
+  b.onclick = async () => {
+    const erro = pjEl("pj-form-erro"), mostrar = t => { erro.textContent = t; erro.hidden = false; };
+    const { dados, erro: falta } = lerForm(box, defs); if (falta) { mostrar(falta); return; }
+    b.disabled = true; const j = await salvar(dados); b.disabled = false;
+    if (!j.ok) { mostrar("Não salvo: " + j.error); return; }   // o que foi digitado fica na caixa
+    pjEl("pj-dlg-form").close();
+    await abrirProjeto(PJ.dados.projeto.id, PJ.revId); pjStatus(feito); atualizarNotificacoes();
+  };
+  pjEl("pj-dlg-form").showModal();
+}
+
 function acaoCartao(p, a) {
-  if (!a.texto) { moverCartao(p, a, ""); return; }
+  if (!a.texto && !a.campos?.length) { moverCartao(p, a, ""); return; }
   PJ.acao = { p, a };
   pjEl("pj-acao-titulo").textContent = a.rotulo;
   pjEl("pj-acao-cartao").textContent = `${pjNomeObra(p)} · Proposta ${p.proposta_numero}`;
   pjEl("pj-acao-pergunta").textContent = a.pergunta + (a.texto === "opcional" ? " (opcional)" : "");
   pjEl("pj-acao-texto").value = ""; pjEl("pj-acao-erro").hidden = true;
+  pjEl("pj-acao-texto").hidden = pjEl("pj-acao-pergunta").hidden = !a.texto;
+  camposForm(pjEl("pj-acao-campos"), a.campos || []);
   pjEl("pj-dlg-acao").showModal();
 }
 async function confirmarAcaoCartao() {
   const { p, a } = PJ.acao, t = pjEl("pj-acao-texto").value.trim(), erro = pjEl("pj-acao-erro");
   if (a.texto === "obrigatorio" && !t) { erro.textContent = "Escreva a resposta acima para continuar."; erro.hidden = false; return; }
+  const { dados, erro: falta } = lerForm(pjEl("pj-acao-campos"), a.campos || []);
+  if (falta) { erro.textContent = falta; erro.hidden = false; return; }
   const b = pjEl("pj-acao-ok"); b.disabled = true;
-  const e = await moverCartao(p, a, t);
+  const e = await moverCartao(p, a, t, dados);
   b.disabled = false;
   if (e) { erro.textContent = "Não foi feito: " + e; erro.hidden = false; return; }   // o texto digitado fica na caixa
   pjEl("pj-dlg-acao").close();
 }
 // Devolve o texto do erro (ou "")
-async function moverCartao(p, a, texto) {
+async function moverCartao(p, a, texto, campos = {}) {
   const noDetalhe = !pjEl("pj-detalhe").hidden;
-  const j = await projPost("cartao_mover", { id: p.id, acao: a.id, texto });
+  const j = await projPost("cartao_mover", { id: p.id, acao: a.id, texto, campos });
   if (!j.ok) { pjStatus("Não foi feito: " + j.error); return j.error; }
   if (noDetalhe) await abrirProjeto(j.id);
   else {
@@ -5172,6 +5263,7 @@ function renderProjeto() {
   if (p.pedido_obs) cab.appendChild(eqEl("p", "pj-obs", p.pedido_obs));
   if (p.nota && p.nota !== p.pedido_obs) cab.appendChild(eqEl("p", "pj-obs", p.nota));
   if (acoes.length) cab.appendChild(botoesCartao({ ...p, obra: o?.nome || "Obra", cliente: o?.cliente }, acoes));
+  renderCrm();
   const abas = pjEl("pj-revisoes"); abas.replaceChildren();
   revisoes.forEach(r => {
     const b = eqEl("button", "pj-aba" + (r.id === PJ.revId ? " ativa" : ""), `R${r.numero}${r.status === "confirmada" ? " ✓" : ""}`);
@@ -5193,6 +5285,130 @@ function renderProjeto() {
   renderRevisao();
   const h = pjEl("pj-historico"); h.replaceChildren();
   historico.forEach(x => h.appendChild(eqEl("div", "env-sub", `${fmtDataHora(x.em)} · ${x.usuario} · ${String(x.acao).replace(/_/g, " ")}${x.detalhe?.obs ? ": " + x.detalhe.obs : ""}`)));
+}
+
+// Acompanhamento comercial da proposta (o servidor só manda para o Comercial e o admin)
+function renderCrm() {
+  const box = pjEl("pj-crm"), { crm, projeto: p } = PJ.dados; box.replaceChildren(); box.hidden = !crm;
+  if (!crm) return;
+  const botao = (t, id, f) => { const b = eqEl("button", "", t); b.type = "button"; b.id = id; b.addEventListener("click", f); return b; };
+  const link = (t, f) => { const b = eqEl("button", "pj-link", t); b.type = "button"; b.addEventListener("click", f); return b; };
+  box.appendChild(eqEl("h4", "", "Acompanhamento"));
+  crm.alertas.forEach(a => box.appendChild(eqEl("div", a.tipo === "vencida" ? "kb-atraso" : "kb-hoje", a.texto)));
+  const ac = crm.contatos.find(k => k.id === p.contato_id);
+  const dl = eqEl("dl", "pj-resumo"), linha = (k, v) => { if (v) dl.append(eqEl("dt", "", k), eqEl("dd", "", v)); };
+  linha("Responsável", p.responsavel || "não informado");
+  linha("Próxima ação", p.proxima_acao ? `${fmtDia(p.proxima_acao_em)} · ${p.proxima_acao}` : "nenhuma");
+  linha("A/C da proposta", ac?.nome || "não escolhido");
+  linha("Valor da proposta", p.valor_total != null ? fmtBRL(p.valor_total) : "não informado");
+  linha("Válida até", p.validade_em && fmtDia(p.validade_em));
+  linha("Em espera até", p.espera_ate && `${fmtDia(p.espera_ate)}${p.espera_motivo ? " · " + p.espera_motivo : ""}`);
+  linha("Empreendimento", crm.empreendimento);
+  linha("Aceite do cliente", p.aceite_em && `${fmtDia(p.aceite_em)} · ${p.aceite_por}`);
+  linha("Motivo da perda", p.motivo_perda); linha("Concorrente", p.concorrente);
+  box.appendChild(dl);
+  crm.irmaos.forEach(x => {
+    const l = eqEl("p", "pj-obs", `Outro cliente no mesmo empreendimento: ${x.obra}${x.cliente ? " · " + x.cliente : ""}, Proposta ${x.proposta_numero} (${x.etapa}). `);
+    l.appendChild(link("Abrir", () => abrirProjeto(x.id))); box.appendChild(l);
+  });
+  if (crm.podeEditar) {
+    const b = eqEl("div", "env-acoes");
+    b.append(botao("Editar acompanhamento", "pj-btn-crm", editarCrm), botao("+ Atividade", "pj-btn-atividade", novaAtividade), botao("+ Contato", "pj-btn-contato", () => editarContato(null)));
+    box.appendChild(b);
+  }
+  const det = (titulo, n, aberto) => { const d = eqEl("details", "pj-hist"); d.open = aberto; d.appendChild(eqEl("summary", "", `${titulo} (${n})`)); box.appendChild(d); return d; };
+  const dc = det("Contatos", crm.contatos.length, false); dc.id = "pj-contatos";
+  crm.contatos.forEach(k => {
+    const l = eqEl("div", "pj-contato"); l.append(eqEl("strong", "", k.nome), eqEl("span", "env-sub", [k.cargo, k.da_obra ? "da obra" : "do cliente"].filter(Boolean).join(" · ")));
+    const vias = eqEl("div");
+    if (k.telefone) { const a = eqEl("a", "", k.telefone); a.href = "tel:" + k.telefone.replace(/[^\d+]/g, ""); vias.appendChild(a); }
+    if (k.email) { const a = eqEl("a", "", k.email); a.href = "mailto:" + k.email; vias.appendChild(a); }
+    l.appendChild(vias);
+    if (k.id === p.contato_id) l.appendChild(eqEl("span", "kb-tag", "A/C desta proposta"));
+    if (crm.podeEditar) {
+      if (k.id !== p.contato_id) l.appendChild(link("Usar como A/C", async () => {
+        const j = await projPost("crm_salvar", { id: p.id, contato_id: k.id }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+        abrirProjeto(p.id, PJ.revId);
+      }));
+      l.append(link("Editar", () => editarContato(k)), link("Tirar", async () => {
+        if (!confirm(`Tirar ${k.nome} da lista de contatos?`)) return;
+        const j = await projPost("contato_salvar", { projeto_id: p.id, ...k, ativo: false }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+        abrirProjeto(p.id, PJ.revId);
+      }));
+    }
+    dc.appendChild(l);
+  });
+  const da = det("Atividades", crm.atividades.length, !!crm.atividades.length); da.id = "pj-atividades";
+  crm.atividades.forEach(x => {
+    const l = eqEl("div", "pj-ativ"); l.append(eqEl("strong", "", `${fmtDia(x.quando)} · ${crm.tipos.find(t => t.id === x.tipo)?.rotulo || x.tipo}`), eqEl("p", "", x.texto), eqEl("span", "env-sub", x.usuario));
+    da.appendChild(l);
+  });
+}
+function editarCrm() {
+  const { crm, projeto: p } = PJ.dados;
+  abrirForm({
+    titulo: "Acompanhamento", sub: "A próxima ação avisa no sino no dia marcado.", feito: "Acompanhamento salvo.",
+    defs: [{ id: "responsavel", rotulo: "Responsável", tipo: "texto", sugestoes: crm.responsaveis },
+           { id: "proxima_acao", rotulo: "Próxima ação", tipo: "texto", exemplo: "Ligar para saber se recebeu" }, { id: "proxima_acao_em", rotulo: "Data da próxima ação", tipo: "data" },
+           { id: "valor_total", rotulo: "Valor total da proposta (R$)", tipo: "numero" }, { id: "validade_em", rotulo: "Proposta válida até", tipo: "data" },
+           { id: "espera_ate", rotulo: "Em espera até (a proposta volta sozinha neste dia)", tipo: "data" }, { id: "espera_motivo", rotulo: "Motivo da espera", tipo: "texto" },
+           { id: "empreendimento", rotulo: "Empreendimento (igual em todas as propostas da mesma obra, mesmo de outro cliente)", tipo: "texto", sugestoes: crm.empreendimentos }],
+    valores: { ...p, empreendimento: crm.empreendimento },
+    salvar: d => projPost("crm_salvar", { id: p.id, ...d }),
+  });
+}
+function novaAtividade() {
+  const { crm, projeto: p } = PJ.dados, segue = p.etapa === "followup";
+  const acao = p.proxima_acao ? [{ id: "concluir_acao", rotulo: `Cumpre a próxima ação: ${p.proxima_acao}`, tipo: "sim" }] : [];
+  abrirForm({
+    titulo: "Nova atividade", feito: "Atividade registrada.",
+    sub: acao.length ? "Se ela cumpre a próxima ação, marque e escreva a seguinte" + (segue ? " (obrigatória em Follow-up)." : ", se houver.") : "",
+    defs: [{ id: "tipo", rotulo: "Tipo", tipo: "lista", obrigatorio: true, opcoes: crm.tipos }, { id: "quando", rotulo: "Data", tipo: "data", obrigatorio: true, sugestaoDias: 0 },
+           { id: "texto", rotulo: "O que aconteceu", tipo: "area", obrigatorio: true }, ...acao,
+           ...(acao.length ? [{ id: "proxima_acao", rotulo: "Ação seguinte", tipo: "texto" }, { id: "proxima_acao_em", rotulo: "Data da ação seguinte", tipo: "data" }] : [])],
+    valores: {},
+    salvar: d => (d.proxima_acao || d.proxima_acao_em) && !d.concluir_acao
+      ? { ok: false, error: "marque que a atividade cumpre a próxima ação, ou deixe a ação seguinte em branco" }
+      : projPost("atividade_salvar", { id: p.id, ...d }),
+  });
+}
+function editarContato(k) {
+  const p = PJ.dados.projeto;
+  abrirForm({
+    titulo: k ? "Editar contato" : "Novo contato", feito: "Contato salvo.",
+    defs: [{ id: "nome", rotulo: "Nome", tipo: "texto", obrigatorio: true }, { id: "cargo", rotulo: "Cargo", tipo: "texto" },
+           { id: "telefone", rotulo: "Telefone", tipo: "texto" }, { id: "email", rotulo: "E-mail", tipo: "texto" },
+           ...(k ? [] : [{ id: "so_obra", rotulo: "Contato só desta obra (não do cliente todo)", tipo: "sim" }])],
+    valores: k || {},
+    salvar: ({ so_obra, ...d }) => projPost("contato_salvar", { projeto_id: p.id, ...(k ? { id: k.id } : { dono: so_obra ? "obra" : "cliente" }), ...d }),
+  });
+}
+
+async function carregarIndicadores() {
+  const box = pjEl("pj-indicadores"); box.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
+  const j = await projPost("crm_indicadores");
+  if (!j.ok) { box.replaceChildren(eqEl("p", "env-aviso", "Erro: " + j.error)); return; }
+  box.replaceChildren();
+  const tab = (cab, linhas) => {
+    const w = eqEl("div", "pj-tabela-wrap"), t = eqEl("table", "pj-tabela pj-ind"), h = eqEl("tr"); cab.forEach(c => h.appendChild(eqEl("th", "", c))); t.appendChild(h);
+    linhas.forEach(l => { const r = eqEl("tr"); l.forEach(c => r.appendChild(eqEl("td", "", c))); t.appendChild(r); }); w.appendChild(t); return w;
+  };
+  const dias = v => (v == null ? "—" : v < 1 ? "menos de 1 dia" : `${Math.round(v * 10) / 10} dia(s)`.replace(".", ","));
+  box.append(eqEl("h3", "pj-grupo", "Por etapa"),
+    tab(["Etapa", "Propostas", "Valor", "Sem valor", "Tempo médio"], j.etapas.map(e => [e.rotulo, String(e.n), e.valor != null ? fmtBRL(e.valor) : "—", e.sem_valor ? String(e.sem_valor) : "—", dias(e.dias)])),
+    eqEl("p", "secao-info", "Tempo médio: só das passagens que já terminaram, contadas a partir da v7.3.0."));
+  const perd = j.perdidas.reduce((s, x) => s + x.n, 0);
+  box.append(eqEl("h3", "pj-grupo", "Ganhas e perdidas"),
+    eqEl("p", "", `${j.ganhas.n} com aceite do cliente${j.ganhas.valor != null ? ` (${fmtBRL(j.ganhas.valor)})` : ""} · ${perd} perdida(s)`));
+  if (perd) box.appendChild(tab(["Motivo da perda", "Propostas", "Valor"], j.perdidas.map(x => [x.motivo, String(x.n), x.valor != null ? fmtBRL(x.valor) : "—"])));
+  const aviso = j.avisoDias == null ? "só no dia em que vence" : `${j.avisoDias} dia(s) antes`;
+  box.append(eqEl("h3", "pj-grupo", "Aviso de validade da proposta"), eqEl("p", "secao-info", `Hoje o aviso sai ${aviso}.`));
+  if (j.podeConfigurar) {
+    const l = eqEl("label", "campo-label", "Avisar quantos dias antes (vazio = no dia)"), i = document.createElement("input"), b = eqEl("button", "", "Salvar");
+    i.id = "pj-aviso-dias"; l.htmlFor = i.id; i.inputMode = "numeric"; i.value = j.avisoDias ?? ""; b.type = "button"; b.id = "pj-btn-aviso";
+    b.addEventListener("click", async () => { const r = await projPost("crm_config_salvar", { aviso_validade_dias: i.value.trim() }); pjStatus(r.ok ? "Aviso salvo." : "Erro: " + r.error); if (r.ok) carregarIndicadores(); });
+    box.append(l, i, b);
+  }
 }
 
 function renderRevisao() {
@@ -5792,6 +6008,10 @@ window.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("#pj-vistas button").forEach(b => b.addEventListener("click", () => { PJ.quadro = b.dataset.quadro; renderQuadro(); }));
   pjEl("pj-acao-ok")?.addEventListener("click", confirmarAcaoCartao);
   pjEl("pj-nota-ok")?.addEventListener("click", salvarNotas);
+  // Enter num campo confirma (sem isto o navegador aciona o 1º botão, "Cancelar", e perde o que foi digitado)
+  [["pj-dlg-acao", "pj-acao-ok"], ["pj-dlg-form", "pj-form-ok"]].forEach(([d, ok]) => pjEl(d)?.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); pjEl(ok).click(); }
+  }));
   pjEl("pj-voltar-lista")?.addEventListener("click", carregarProjetos);
   pjEl("pj-voltar-projeto")?.addEventListener("click", () => abrirProjeto(PJ.dados.projeto.id, PJ.revId));
   pjEl("pj-btn-salvar-maq")?.addEventListener("click", salvarMaquinaPj);

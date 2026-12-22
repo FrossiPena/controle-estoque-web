@@ -158,6 +158,15 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   "fork" = outro cartão em paralelo, R1 copiada, e o atual volta à etapa de antes); Perdido não vai a Emitir AS (só o admin reabre);
   "AS" são só etapas, sem documento nem aviso. `cartao_mover` (id, acao, texto); confirmar a revisão leva à Elaboração; a Engenharia só
   abre revisão por conta própria até a Elaboração. Uma proposta em andamento por obra, fora os forks.
+- **CRM no Kanban** (v7.3.0, migration `20261226120000_crm.sql`, projetos v1.4): passagens podem pedir `campos` (`A[].campos`, `lerCampos` em
+  `kanban.mjs`; a tela monta com `camposForm`/`lerForm`): "enviada" = próxima ação + data (obrigatórias) e validade (sugere 15 dias, item 11 do
+  FORM.246); "preparar" = aceite do cliente; "perder" = motivo da lista (`MOTIVOS_PERDA`) + concorrente; "retornar"/"fork" = "só preço ou texto"
+  (`so_comercial`) → a Engenharia ganha "Sem mudança técnica: devolver" (`confirmarSemMudanca` compara as máquinas com a revisão `copiada_de`).
+  Tabelas `cliente_contatos`, `projeto_atividades`, `empreendimentos` (coluna em `clientes`: mesma obra, clientes diferentes), `projeto_etapas`
+  (tempo por etapa, gatilho `registrar_etapa`), `crm_config` (`aviso_validade_dias`). Modos `crm_salvar`, `atividade_salvar`, `contato_salvar`,
+  `crm_indicadores`, `crm_config_salvar`. **Dados comerciais só para Comercial e admin** (`limparProjeto`): coluna nova de CRM entra em `CAMPOS_CRM`.
+  Avisos de data (`avisosDeData`) saem quando alguém lê o sino ou os quadros: não há agendador. Datas puras: `fmtDia` (não `new Date`).
+  Decisão do usuário (2026-12-21): **nada de checklist técnico nem conferência de cargas críticas no Comercial** (é da Engenharia).
 - **Anotações de projeto** (v7.2.0, migration `20261224120000_projeto_anotacoes.sql`, projetos v1.3): `nota_interna` (**nunca** pode sair em
   proposta, PDF ou qualquer coisa que vá ao cliente) e `nota_cliente`, em `projeto_cenarios` e `projeto_maquinas`; modo `anotacao_salvar`
   (comercial e engenharia, também em revisão confirmada; copiadas na nova revisão e no fork). Tela: `blocoNotas`/`salvarNotas`.
@@ -207,7 +216,10 @@ Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no 
   7 peça de transição (tramo com asa de telescopagem que recebe a parte giratória = "Drehbarer Teil … zu Turm"; adaptador entre
   famílias = "Turm A zu Turm B"/Übergangsstück; cruz de fundação LC), 8 parte giratória, 9 lança (o código 9 da lança é a linha "AUSLADUNG xx m" da MachineCards, não uma peça física), 12 guia de
   telescopagem. Altura: cada peça fica na soma das `HEFF` (altura útil) das de baixo, não do comprimento nominal (base 256HC
-  6,0 m: HEFF 4,30 m). Sem dado estrutural (`STATIKREF` vazio): encaixar não quer dizer configuração aprovada.
+  6,0 m: HEFF 4,30 m). O "Hakenhöhe" do programa (`CADPlanerSession.updateProjectList`, gravado em `projects.script`) é só a soma das
+  HEFF de tudo menos a lança (torre + giratória), igual para EC-H e EC-B: **não é a altura real do gancho** (280 EC-H 12, estacionária com
+  9 torres: 54,7 no programa, 56,0 confirmado pelo usuário; 85 EC-B: 1,5 m a mais que a planilha). Não há a cota do gancho no banco
+  (`DELTAHH` = 0 em todas as peças): `relacao_abas.gancho_m` só com altura de catálogo ou da planilha. Sem dado estrutural (`STATIKREF` vazio): encaixar não quer dizer configuração aprovada.
 
 ## Frontend
 - Chamadas ao backend sempre via `apiGet`/`netFetch` (credenciais, "acesso negado" e sinal de comunicação).

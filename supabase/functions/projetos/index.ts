@@ -1,3 +1,6 @@
+// projetos v1.4 - CRM no Kanban (v7.3.0): contatos, acompanhamento (responsável, próxima ação, validade, valor, espera,
+//                 empreendimento), atividades, aceite, motivo da perda em lista, "sem mudança técnica" e indicadores. Dados
+//                 comerciais só vão para o Comercial e o admin. Avisos de data saem na leitura do sino (não há agendador).
 // projetos v1.0 - Fluxo Comercial → Engenharia (v7.0.0): pedido de dimensionamento ao cadastrar a obra, revisões →
 // cenários → máquinas montadas no configurador de gruas (_shared/grua.mjs), caminho/link do projeto de engenharia,
 // confirmação da revisão e notificações por grupo. Só no Supabase. POST JSON { modo, ... } com Authorization: Bearer
@@ -7,10 +10,11 @@ import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante } from "../_shared/grua.mjs";
-import { telasDoUsuario } from "../_shared/acesso.mjs";
-import { ETAPAS, COLUNAS_ENG, ENCERRADAS, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa } from "../_shared/kanban.mjs";
+import { telasDoUsuario, ehAdmin } from "../_shared/acesso.mjs";
+import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
+         lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.3";
+const VERSION = "projetos-v1.4";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -46,6 +50,8 @@ const pode = (c: Ctx, ...g: string[]) => c.papeis.includes("admin") || g.some(x 
 function exigir(c: Ctx, ...g: string[]) {
   if (!pode(c, ...g)) throw new Recusa(`sem permissão (precisa de: ${g.join(" ou ")})`, { semPermissao: true });
 }
+const hojeBR = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());   // AAAA-MM-DD
+const dia = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));   // coluna date
 const podeVer = (c: Ctx) => pode(c, "comercial", "engenharia");
 
 async function log(tx: Tx, c: Ctx, projeto: number, acao: string, detalhe: unknown = {}) {
@@ -57,10 +63,88 @@ async function notificar(tx: Tx, c: Ctx, grupo: string, tipo: string, titulo: st
            values (${grupo}, ${tipo}, ${titulo}, ${texto}, ${projeto}, ${c.usuario})`;
 }
 
+// ---------- CRM ----------
+const CAMPOS_CRM = ["contato_id", "responsavel", "proxima_acao", "proxima_acao_em", "validade_em", "valor_total", "espera_ate", "espera_motivo",
+                    "motivo_tipo", "concorrente", "aceite_em", "aceite_por", "avisado_acao_em", "avisado_validade_em"];
+const DATAS = ["proxima_acao_em", "validade_em", "espera_ate", "aceite_em"];
+// Datas como texto; sem os dados comerciais para quem não é do Comercial (a espera aparece para todos: tira da frente da Engenharia)
+function limparProjeto(r: Record<string, unknown>, comercial: boolean) {
+  const o: Record<string, unknown> = { ...r };
+  DATAS.forEach(k => { if (k in o) o[k] = dia(o[k]); });
+  if (o.valor_total != null) o.valor_total = Number(o.valor_total);
+  if (o.contato_id != null) o.contato_id = Number(o.contato_id);
+  delete o.avisado_acao_em; delete o.avisado_validade_em;
+  if (!comercial) { CAMPOS_CRM.forEach(k => { if (k !== "espera_ate") delete o[k]; }); delete o.motivo_perda; }
+  return o;
+}
+async function avisoValidadeDias(tx: Tx): Promise<number | null> {
+  const [x] = await tx`select valor from estoque.crm_config where chave = 'aviso_validade_dias'`;
+  return x?.valor == null ? null : Number(x.valor);
+}
+// Avisos de data: cada data avisa uma vez (avisado_*). Quem abrir o app primeiro no dia dispara, para o grupo todo.
+async function avisosDeData(tx: Tx) {
+  const hoje = hojeBR(), dias = await avisoValidadeDias(tx);
+  const abertos = ENCERRADAS;
+  const pares: [string, string, Record<string, unknown>[]][] = [];
+  pares.push(["espera_fim", "Voltou da espera", await tx`
+    with v as (select id, espera_motivo from estoque.projetos where espera_ate <= ${hoje}::text::date and etapa <> all(${abertos}) for update skip locked)
+    update estoque.projetos p set espera_ate = null, espera_motivo = null from v where p.id = v.id
+    returning p.id, p.obra_id, p.proposta_numero, v.espera_motivo as texto`]);
+  pares.push(["acao_vencida", "Próxima ação", await tx`
+    update estoque.projetos set avisado_acao_em = proxima_acao_em where id in (select id from estoque.projetos
+      where proxima_acao_em <= ${hoje}::text::date and avisado_acao_em is distinct from proxima_acao_em and etapa <> all(${abertos})
+        and espera_ate is null for update skip locked)
+    returning id, obra_id, proposta_numero, concat_ws(' · ', proxima_acao, to_char(proxima_acao_em, 'DD/MM/YYYY'), responsavel) as texto`]);
+  pares.push(["validade", "Validade da proposta", await tx`
+    update estoque.projetos set avisado_validade_em = validade_em where id in (select id from estoque.projetos
+      where validade_em <= ${hoje}::text::date + ${dias ?? 0}::int and avisado_validade_em is distinct from validade_em
+        and etapa <> all(${[...new Set([...ENCERRADAS, ...GANHAS])]}) and espera_ate is null for update skip locked)
+    returning id, obra_id, proposta_numero, concat('Vale até ', to_char(validade_em, 'DD/MM/YYYY')) as texto`]);
+  for (const [tipo, titulo, linhas] of pares) {
+    for (const l of linhas) {
+      const obra = await obraEcliente(tx, Number(l.obra_id));
+      await notificar(tx, { usuario: "sistema", papeis: [] }, "comercial", tipo, `${titulo}: ${nomeObra(obra)}`, `Proposta ${l.proposta_numero} · ${txt(l.texto) || "—"}`, Number(l.id));
+    }
+  }
+}
+async function projetoAberto(tx: Tx, id: number) {
+  const [pr] = await tx`select * from estoque.projetos where id = ${id} for update`;
+  if (!pr) throw new Recusa("projeto não existe");
+  if (ENCERRADAS.includes(pr.etapa)) throw new Recusa(`proposta em ${rotuloEtapa(pr.etapa)}: não se edita`);
+  return pr;
+}
+const CAMPOS_ACAO = [{ id: "proxima_acao", tipo: "texto", rotulo: "Próxima ação" }, { id: "proxima_acao_em", tipo: "data", rotulo: "Data da próxima ação" }];
+// Próxima ação: texto e data juntos; obrigatória em Follow-up
+function conferirAcao(etapa: string, acao: unknown, em: unknown) {
+  if (!!acao !== !!em) throw new Recusa(acao ? "informe a data da próxima ação" : "informe qual é a próxima ação");
+  if (etapa === "followup" && !acao) throw new Recusa("em Follow-up a proposta precisa de próxima ação com data");
+}
+
 async function obraEcliente(tx: Tx, obraId: number) {
   const [o] = await tx`select o.id, o.nome, o.tipo, o.cidade, o.uf, o.endereco_envio, c.id cliente_id, c.nome cliente
                        from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id where o.id = ${obraId}`;
   return o || null;
+}
+
+// Painel do Comercial no projeto: contatos, atividades, empreendimento e listas para preencher
+async function dadosCrm(tx: Tx, pr: Record<string, unknown>, obra: Record<string, unknown> | null) {
+  const donos = [obra?.id, obra?.cliente_id].filter(x => x != null).map(Number);
+  const contatos = await tx`select id, cliente_id, nome, cargo, telefone, email from estoque.cliente_contatos
+                            where ativo and cliente_id = any(${donos}::bigint[]) order by nome`;
+  const atividades = await tx`select id, tipo, quando, texto, usuario from estoque.projeto_atividades where projeto_id = ${pr.id as string} order by quando desc, id desc`;
+  const [emp] = await tx`select e.id, e.nome from estoque.empreendimentos e join estoque.clientes o on o.empreendimento_id = e.id where o.id = ${pr.obra_id as string}`;
+  const irmaos = emp ? await tx`select p.id, p.proposta_numero, p.etapa, o.nome obra, c.nome cliente from estoque.projetos p join estoque.clientes o on o.id = p.obra_id
+                                left join estoque.clientes c on c.id = o.pai_id where o.empreendimento_id = ${emp.id} and o.id <> ${pr.obra_id as string} order by p.id` : [];
+  return {
+    contatos: contatos.map(k => ({ ...k, id: Number(k.id), da_obra: Number(k.cliente_id) === Number(obra?.id) })),
+    atividades: atividades.map(a => ({ ...a, id: Number(a.id), quando: dia(a.quando) })),
+    empreendimento: emp?.nome || null,
+    irmaos: irmaos.map(x => ({ ...x, id: Number(x.id), etapa: rotuloEtapa(x.etapa) })),
+    responsaveis: (await tx`select distinct responsavel from estoque.projetos where responsavel is not null order by 1`).map(x => x.responsavel),
+    empreendimentos: (await tx`select nome from estoque.empreendimentos order by nome`).map(x => x.nome),
+    tipos: TIPOS_ATIVIDADE, podeEditar: !ENCERRADAS.includes(String(pr.etapa)),
+    alertas: alertasDoCartao(limparProjeto(pr, true), hojeBR(), await avisoValidadeDias(tx)),
+  };
 }
 
 // ---------- Dados do configurador ----------
@@ -139,8 +223,8 @@ async function revisaoEditavel(tx: Tx, revisaoId: number) {
 }
 // Copia uma revisão (cenários e máquinas) como rascunho novo; sem origem nasce com o Cenário 1 vazio
 async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, obs: string, origemRev: number | null) {
-  const [rev] = await tx`insert into estoque.projeto_revisoes (projeto_id, numero, obs, criado_por)
-                         values (${projetoId}, ${numero}, ${obs || null}, ${c.usuario}) returning *`;
+  const [rev] = await tx`insert into estoque.projeto_revisoes (projeto_id, numero, obs, criado_por, copiada_de)
+                         values (${projetoId}, ${numero}, ${obs || null}, ${c.usuario}, ${origemRev}) returning *`;
   if (origemRev == null) {
     await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome) values (${rev.id}, 1, 'Cenário 1')`;
     return rev;
@@ -156,6 +240,49 @@ async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, o
 const ultimaRevisao = async (tx: Tx, projetoId: number) =>
   (await tx`select * from estoque.projeto_revisoes where projeto_id = ${projetoId} order by numero desc limit 1`)[0] || null;
 const nomeObra = (o: Record<string, unknown> | null) => `${o?.nome || "obra"}${o?.cliente ? " · " + o.cliente : ""}`;
+// Confirma a revisão: toda máquina válida; avisa o Comercial e leva a proposta à Elaboração
+async function confirmarRevisao(tx: Tx, c: Ctx, revisaoId: number, semProjetoOk: boolean, semMudanca = false) {
+  const rev = await revisaoEditavel(tx, revisaoId);
+  if (rev.projeto_status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de confirmar");
+  const maqs = await tx`select m.id, m.config, m.numero, m.nome, m.resumo, m.projeto_ref, s.numero cenario, s.nome cenario_nome
+                        from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
+                        where s.revisao_id = ${rev.id} order by s.numero, m.numero`;
+  if (!maqs.length) throw new Recusa("a revisão não tem máquina");
+  const nomeM = (m: Record<string, unknown>) => `${m.cenario_nome || "Cenário " + m.cenario} · ${m.nome || "Grua " + m.numero}`;
+  // Pendente ao salvar: recalcula (o cadastro pode ter sido completado depois) e, se continuar, diz o que falta em cada uma
+  const invalidas: string[] = [];
+  for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida)) {
+    const r = await calcular(tx, m.config as Record<string, unknown>);
+    if (r.resumo.valida) {
+      await tx`update estoque.projeto_maquinas set resumo = ${tx.json(r.resumo as postgres.JSONValue)}, pecas = ${tx.json(r.pecas as postgres.JSONValue)} where id = ${m.id}`;
+    } else invalidas.push(`${nomeM(m)}: ${r.resumo.pendencias_lista.join("; ")}`);
+  }
+  if (invalidas.length) throw new Recusa(`máquina com pendência → ${invalidas.join(" | ")}`, { invalidas });
+  const semRef = maqs.filter(m => !txt(m.projeto_ref));
+  if (semRef.length && !semProjetoOk) {
+    throw new Recusa(`sem projeto de engenharia: ${semRef.map(nomeM).join(", ")}`, { semProjeto: semRef.map(nomeM) });
+  }
+  await tx`update estoque.projeto_revisoes set status = 'confirmada', confirmado_por = ${c.usuario}, confirmado_em = now() where id = ${rev.id}`;
+  await tx`update estoque.projetos set status = 'configurado', etapa = 'elaboracao', so_comercial = false, etapa_em = now(), atualizado_em = now() where id = ${rev.projeto_id}`;
+  const [pr] = await tx`select obra_id from estoque.projetos where id = ${rev.projeto_id}`;
+  const obra = await obraEcliente(tx, Number(pr.obra_id));
+  await log(tx, c, Number(rev.projeto_id), "revisao_confirmada", { ...(semMudanca ? { obs: "sem mudança técnica" } : {}), numero: rev.numero, maquinas: maqs.length, sem_projeto: semRef.length });
+  await notificar(tx, c, "comercial", "configurado", `${semMudanca ? "Sem mudança técnica" : "Configuração pronta"}: ${obra?.nome || "obra"}${obra?.cliente ? " · " + obra.cliente : ""}`,
+                  `Revisão R${rev.numero} com ${maqs.length} máquina(s), confirmada por ${c.usuario}`, Number(rev.projeto_id));
+  return { confirmada: true };
+}
+// "Sem mudança técnica": só confirma se as máquinas do rascunho forem iguais às da revisão de onde foi copiado
+async function confirmarSemMudanca(tx: Tx, c: Ctx, projetoId: number) {
+  const rev = await ultimaRevisao(tx, projetoId);
+  if (!rev || rev.status !== "rascunho" || rev.copiada_de == null) throw new Recusa("não há revisão copiada em rascunho: confirme pelo projeto");
+  const maqs = (id: unknown) => tx`select s.numero cenario, m.numero, md5(m.config::text) config from estoque.projeto_maquinas m
+    join estoque.projeto_cenarios s on s.id = m.cenario_id where s.revisao_id = ${id as string} order by 1, 2`;
+  const assina = (l: Record<string, unknown>[]) => l.map(x => `${x.cenario}/${x.numero}/${x.config}`).join("|");
+  if (assina(await maqs(rev.id)) !== assina(await maqs(rev.copiada_de))) {
+    throw new Recusa(`alguma máquina da R${rev.numero} foi alterada: confira e confirme a revisão pelo projeto`);
+  }
+  await confirmarRevisao(tx, c, Number(rev.id), true, true);   // o projeto de engenharia que faltar já foi aceito na revisão de origem
+}
 async function revisaoDoCenario(tx: Tx, cenarioId: number) {
   const [c] = await tx`select revisao_id from estoque.projeto_cenarios where id = ${cenarioId}`;
   if (!c) throw new Recusa("cenário não existe");
@@ -187,17 +314,20 @@ const MODOS: Record<string, Modo> = {
     const [pr] = await tx`select * from estoque.projetos where id = ${int(p.id)} for update`;
     if (!pr) throw new Recusa("projeto não existe");
     const texto = txt(p.texto);
-    const { acao, mudancas, erro, semPermissao } = aplicarAcao(pr, txt(p.acao), texto, c.papeis);
+    const { acao, mudancas, campos, erro, semPermissao } = aplicarAcao(limparProjeto(pr, true), txt(p.acao), texto, c.papeis, p.campos || {}, hojeBR());
     if (!acao || !mudancas) throw new Recusa(erro || "ação inválida", semPermissao ? { semPermissao } : {});
+    if (acao.id === "sem_mudanca") { await confirmarSemMudanca(tx, c, Number(pr.id)); return { id: Number(pr.id), novo: null }; }
     const obra = await obraEcliente(tx, Number(pr.obra_id));
     let alvo = Number(pr.id), novo: number | null = null;
     if (acao.id === "retornar" || acao.id === "fork") {
       const ult = await ultimaRevisao(tx, Number(pr.id));
       if (ult && ult.status === "rascunho") throw new Recusa(`a revisão R${ult.numero} ainda está em rascunho na Engenharia`);
+      if (!ult && campos?.so_comercial) throw new Recusa("ainda não há revisão da Engenharia para manter: desmarque \"só preço ou texto\"");
       if (acao.id === "fork") {
         await tx`select id from estoque.clientes where id = ${pr.obra_id} for update`;
-        const [f] = await tx`insert into estoque.projetos (obra_id, pedido_obs, criado_por, etapa, status, origem_id, nota, proposta_numero)
+        const [f] = await tx`insert into estoque.projetos (obra_id, pedido_obs, criado_por, etapa, status, origem_id, nota, contato_id, responsavel, so_comercial, proposta_numero)
                              values (${pr.obra_id}, ${pr.pedido_obs}, ${c.usuario}, 'aguardando_engenharia', 'solicitado', ${pr.id}, ${texto},
+                                     ${pr.contato_id}, ${pr.responsavel}, ${!!campos?.so_comercial},
                                      (select max(proposta_numero) + 1 from estoque.projetos where obra_id = ${pr.obra_id})) returning *`;
         novo = alvo = Number(f.id);
         await criarRevisao(tx, c, novo, 1, texto, ult ? Number(ult.id) : null);
@@ -208,18 +338,24 @@ const MODOS: Record<string, Modo> = {
                 ...(texto && acao.id !== "fork" ? { nota: texto } : {}) } as Record<string, unknown>;
     await tx`update estoque.projetos set ${tx(m, ...Object.keys(m))} where id = ${pr.id}`;
     await log(tx, c, Number(pr.id), acao.id, { de: pr.etapa, para: mudancas.etapa ?? pr.etapa, obs: texto || null, proposta_nova: novo });
-    if (acao.avisa) await notificar(tx, c, acao.avisa, acao.id, `${acao.rotulo}: ${nomeObra(obra)}`, texto || `Por ${c.usuario}`, alvo);
+    if (acao.avisa) await notificar(tx, c, acao.avisa, acao.id, `${acao.rotulo}: ${nomeObra(obra)}`,
+                                    (campos?.so_comercial ? "Só preço ou texto: a máquina não muda. " : "") + (texto || `Por ${c.usuario}`), alvo);
     return { id: alvo, novo };
   },
 
   async projetos_listar(tx, _p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
+    const comercial = pode(c, "comercial"), hoje = hojeBR(), avisoDias = await avisoValidadeDias(tx);
+    await avisosDeData(tx);
     const rows = await tx`select p.id, p.status, p.etapa, p.etapa_em, p.nota, p.motivo_perda, p.proposta_numero, p.pedido_obs, p.criado_por, p.criado_em,
                                  p.atualizado_em, p.obra_id, p.origem_id, g.proposta_numero origem_numero, o.nome obra, c.nome cliente,
+                                 p.responsavel, p.proxima_acao, p.proxima_acao_em, p.validade_em, p.valor_total, p.espera_ate, p.espera_motivo, p.concorrente,
+                                 p.aceite_em, p.aceite_por, p.so_comercial, o.empreendimento_id, e.nome empreendimento,
                                  r.numero revisoes, r.status revisao_status,
                                  (select count(*)::int from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
                                     where s.revisao_id = r.id) maquinas
                           from estoque.projetos p join estoque.clientes o on o.id = p.obra_id left join estoque.clientes c on c.id = o.pai_id
+                          left join estoque.empreendimentos e on e.id = o.empreendimento_id
                           left join estoque.projetos g on g.id = p.origem_id
                           left join lateral (select id, numero, status from estoque.projeto_revisoes where projeto_id = p.id order by numero desc limit 1) r on true
                           order by p.etapa_em`;
@@ -227,8 +363,18 @@ const MODOS: Record<string, Modo> = {
     const obras = await tx`select o.id, o.nome, c.nome cliente from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id
                            where o.tipo = 'obra' and o.ativo and not exists (select 1 from estoque.projetos p where p.obra_id = o.id
                            and p.etapa <> all(${ENCERRADAS})) order by c.nome, o.nome`;
-    return { etapas: ETAPAS, colunasEng: COLUNAS_ENG,
-             projetos: rows.map(r => ({ ...r, id: Number(r.id), obra_id: Number(r.obra_id), origem_id: r.origem_id == null ? null : Number(r.origem_id),
+    // Outros clientes pedindo o mesmo empreendimento, com proposta em andamento
+    const irmaos = (r: Record<string, unknown>) => (r.empreendimento_id == null || !comercial ? [] : rows
+      .filter(x => x.empreendimento_id === r.empreendimento_id && x.obra_id !== r.obra_id && !ENCERRADAS.includes(x.etapa))
+      .map(x => ({ id: Number(x.id), cliente: x.cliente || x.obra, proposta_numero: x.proposta_numero, etapa: rotuloEtapa(x.etapa) })));
+    const cartao = (r: Record<string, unknown>) => {
+      const x = limparProjeto(r, comercial);
+      delete x.empreendimento_id; if (!comercial) delete x.empreendimento;
+      return { ...x, irmaos: irmaos(r), emEspera: emEspera({ ...r, espera_ate: dia(r.espera_ate) }, hoje),
+               alertas: comercial ? alertasDoCartao(limparProjeto(r, true), hoje, avisoDias) : [] };
+    };
+    return { etapas: ETAPAS, colunasEng: COLUNAS_ENG, hoje, avisoDias, podeConfigurar: ehAdmin(c.papeis),
+             projetos: rows.map(r => ({ ...cartao(r), id: Number(r.id), obra_id: Number(r.obra_id), origem_id: r.origem_id == null ? null : Number(r.origem_id),
                                         revisoes: r.revisoes == null ? 0 : Number(r.revisoes), colunaEng: colunaEngenharia(r), acoes: acoesDoCartao(r, c.papeis) })),
              obras: obras.map(o => ({ ...o, id: Number(o.id) })), podeEditar: pode(c, "engenharia"), podePedir: pode(c, "comercial") };
   },
@@ -241,15 +387,133 @@ const MODOS: Record<string, Modo> = {
     const revs = await tx`select * from estoque.projeto_revisoes where projeto_id = ${pr.id} order by numero`;
     const cens = revs.length ? await tx`select * from estoque.projeto_cenarios where revisao_id = any(${revs.map(r => String(r.id))}::bigint[]) order by numero` : [];
     const maqs = cens.length ? await tx`select * from estoque.projeto_maquinas where cenario_id = any(${cens.map(x => String(x.id))}::bigint[]) order by numero` : [];
-    const hist = await tx`select usuario, acao, detalhe, em from estoque.projeto_log where projeto_id = ${pr.id} order by em desc limit 50`;
+    const hist = await tx`select usuario, acao, detalhe, em from estoque.projeto_log where projeto_id = ${pr.id}
+                            and (${pode(c, "comercial")} or acao not in ('acompanhamento', 'acao_concluida')) order by em desc limit 50`;
+    const comercial = pode(c, "comercial");
+    const crm = comercial ? await dadosCrm(tx, pr, obra) : null;
     return {
-      projeto: { ...pr, id: Number(pr.id), obra_id: Number(pr.obra_id) }, obra,
+      crm, hoje: hojeBR(),
+      projeto: { ...limparProjeto(pr, comercial), id: Number(pr.id), obra_id: Number(pr.obra_id) }, obra,
       revisoes: revs.map(r => ({ ...r, id: Number(r.id),
         cenarios: cens.filter(x => Number(x.revisao_id) === Number(r.id)).map(x => ({ ...x, id: Number(x.id),
           maquinas: maqs.filter(m => Number(m.cenario_id) === Number(x.id)).map(m => ({ ...m, id: Number(m.id) })) })) })),
       historico: hist, podeAnotar: podeVer(c) && !ENCERRADAS.includes(pr.etapa), podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
       podeRevisar: pode(c, "engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
     };
+  },
+
+  // Acompanhamento da proposta (Comercial). Só muda o que vier no pedido.
+  async crm_salvar(tx, p, c) {
+    exigir(c, "comercial");
+    const pr = await projetoAberto(tx, int(p.id)), hoje = hojeBR();
+    const defs = [
+      { id: "responsavel", tipo: "texto", rotulo: "Responsável" }, ...CAMPOS_ACAO,
+      { id: "validade_em", tipo: "data", rotulo: "Proposta válida até" },
+      { id: "espera_ate", tipo: "data", rotulo: "Em espera até" }, { id: "espera_motivo", tipo: "texto", rotulo: "Motivo da espera" },
+    ].filter(d => d.id in p);
+    const { valores, erro } = lerCampos(defs, p, hoje);
+    if (!valores) throw new Recusa(erro || "dados inválidos");
+    const m: Record<string, unknown> = { ...valores };
+    if ("valor_total" in p) {
+      const v = p.valor_total == null || p.valor_total === "" ? null : Number(p.valor_total);
+      if (v != null && !(v >= 0)) throw new Recusa("valor da proposta inválido");
+      m.valor_total = v;
+    }
+    if ("contato_id" in p) {
+      m.contato_id = p.contato_id == null || p.contato_id === "" ? null : int(p.contato_id);
+      if (m.contato_id != null) {
+        const [k] = await tx`select k.id from estoque.cliente_contatos k join estoque.clientes o on o.id = ${pr.obra_id}
+                             where k.id = ${m.contato_id as number} and k.ativo and k.cliente_id in (o.id, o.pai_id)`;
+        if (!k) throw new Recusa("contato não é deste cliente");
+      }
+    }
+    const tem = (k: string) => (k in m ? m[k] : pr[k]);
+    conferirAcao(pr.etapa, tem("proxima_acao"), tem("proxima_acao_em"));
+    if (m.espera_ate && String(m.espera_ate) <= hoje) throw new Recusa("a espera precisa ir até uma data depois de hoje");
+    if (tem("espera_motivo") && !tem("espera_ate")) throw new Recusa("informe até quando a proposta fica em espera");
+    if ("empreendimento" in p) {
+      const nome = txt(p.empreendimento).replace(/\s+/g, " ");
+      const [e] = nome ? await tx`insert into estoque.empreendimentos (nome, criado_por) values (${nome}, ${c.usuario})
+                                  on conflict (lower(nome)) do update set nome = estoque.empreendimentos.nome returning id` : [null];
+      await tx`update estoque.clientes set empreendimento_id = ${e ? e.id : null} where id = ${pr.obra_id}`;
+    }
+    if (Object.keys(m).length) await tx`update estoque.projetos set ${tx({ ...m, atualizado_em: new Date() })} where id = ${pr.id}`;
+    const antes = limparProjeto(pr, true);
+    const mudou = Object.fromEntries(Object.entries(m).filter(([k, v]) => String(antes[k] ?? "") !== String(v ?? "")));
+    if ("empreendimento" in p) mudou.empreendimento = txt(p.empreendimento) || null;
+    if (Object.keys(mudou).length) await log(tx, c, Number(pr.id), "acompanhamento", { mudou });
+    return { id: Number(pr.id) };
+  },
+
+  // Atividade feita (ligação, visita…). concluir_acao = a próxima ação foi cumprida: pede a seguinte se estiver em Follow-up
+  async atividade_salvar(tx, p, c) {
+    exigir(c, "comercial");
+    const pr = await projetoAberto(tx, int(p.id)), hoje = hojeBR();
+    const { valores: v, erro } = lerCampos([
+      { id: "tipo", tipo: "lista", rotulo: "Tipo", obrigatorio: true, opcoes: TIPOS_ATIVIDADE },
+      { id: "quando", tipo: "data", rotulo: "Data", obrigatorio: true, quando: "passada" },
+      { id: "texto", tipo: "texto", rotulo: "O que aconteceu", obrigatorio: true },
+      ...(p.concluir_acao === true ? CAMPOS_ACAO.map(x => ({ ...x, quando: "futura" })) : []),
+    ], p, hoje);
+    if (!v) throw new Recusa(erro || "dados inválidos");
+    if (p.concluir_acao === true) {
+      conferirAcao(pr.etapa, v.proxima_acao, v.proxima_acao_em);
+      await tx`update estoque.projetos set proxima_acao = ${v.proxima_acao}, proxima_acao_em = ${v.proxima_acao_em}, atualizado_em = now() where id = ${pr.id}`;
+      await log(tx, c, Number(pr.id), "acao_concluida", { obs: txt(pr.proxima_acao) || null, proxima: v.proxima_acao, em: v.proxima_acao_em });
+    }
+    await tx`insert into estoque.projeto_atividades (projeto_id, tipo, quando, texto, usuario) values (${pr.id}, ${v.tipo}, ${v.quando}, ${v.texto}, ${c.usuario})`;
+    return { id: Number(pr.id) };
+  },
+
+  // Contato do cliente ou da obra desta proposta (ativo = false tira da lista, sem apagar)
+  async contato_salvar(tx, p, c) {
+    exigir(c, "comercial");
+    const [pr] = await tx`select p.id, o.id obra_id, o.pai_id from estoque.projetos p join estoque.clientes o on o.id = p.obra_id where p.id = ${int(p.projeto_id)}`;
+    if (!pr) throw new Recusa("projeto não existe");
+    const donos = [pr.obra_id, pr.pai_id].filter(x => x != null).map(Number);
+    const d = { nome: txt(p.nome), cargo: txt(p.cargo) || null, telefone: txt(p.telefone) || null, email: txt(p.email) || null };
+    if (!d.nome) throw new Recusa("informe o nome do contato");
+    if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) throw new Recusa("e-mail inválido");
+    if (p.id) {
+      const [k] = await tx`update estoque.cliente_contatos set ${tx({ ...d, ativo: p.ativo !== false, atualizado_por: c.usuario, atualizado_em: new Date() })}
+                           where id = ${int(p.id)} and cliente_id = any(${donos}::bigint[]) returning id`;
+      if (!k) throw new Recusa("contato não é deste cliente");
+      if (p.ativo === false) await tx`update estoque.projetos set contato_id = null where contato_id = ${k.id} and etapa <> all(${ENCERRADAS})`;
+      return { id: Number(k.id) };
+    }
+    const dono = p.dono === "obra" || pr.pai_id == null ? Number(pr.obra_id) : Number(pr.pai_id);
+    const [k] = await tx`insert into estoque.cliente_contatos (cliente_id, nome, cargo, telefone, email, criado_por)
+                         values (${dono}, ${d.nome}, ${d.cargo}, ${d.telefone}, ${d.email}, ${c.usuario}) returning id`;
+    return { id: Number(k.id) };
+  },
+
+  // Indicadores: valor e tempo por etapa, ganhas (com aceite) × perdidas por motivo. Sem probabilidade estimada.
+  async crm_indicadores(tx, _p, c) {
+    exigir(c, "comercial");
+    const agora = await tx`select etapa, count(*)::int n, sum(valor_total) valor, count(*) filter (where valor_total is null)::int sem_valor
+                           from estoque.projetos group by etapa`;
+    const tempos = await tx`select etapa, count(*)::int n, avg(extract(epoch from saiu_em - entrou_em)) / 86400 dias
+                            from estoque.projeto_etapas where saiu_em is not null group by etapa`;
+    const perdas = await tx`select coalesce(motivo_tipo, 'sem_lista') motivo, count(*)::int n, sum(valor_total) valor from estoque.projetos where etapa = 'perdido' group by 1`;
+    const [g] = await tx`select count(*)::int n, sum(valor_total) valor from estoque.projetos where etapa = any(${GANHAS})`;
+    const num = (v: unknown) => (v == null ? null : Number(v));
+    return {
+      etapas: ETAPAS.map(e => {
+        const a = agora.find(x => x.etapa === e.id), t = tempos.find(x => x.etapa === e.id);
+        return { ...e, n: a?.n || 0, valor: num(a?.valor), sem_valor: a?.sem_valor || 0, dias: num(t?.dias), passagens: t?.n || 0 };
+      }),
+      ganhas: { n: g.n, valor: num(g.valor) },
+      perdidas: perdas.map(x => ({ motivo: MOTIVOS_PERDA.find(m => m.id === x.motivo)?.rotulo || "Sem motivo em lista", n: x.n, valor: num(x.valor) })),
+      avisoDias: await avisoValidadeDias(tx), podeConfigurar: ehAdmin(c.papeis),
+    };
+  },
+  async crm_config_salvar(tx, p, c) {
+    if (!ehAdmin(c.papeis)) throw new Recusa("só o admin muda este ajuste", { semPermissao: true });
+    const v = p.aviso_validade_dias == null || p.aviso_validade_dias === "" ? null : Number(p.aviso_validade_dias);
+    if (v != null && !(Number.isInteger(v) && v >= 0 && v <= 365)) throw new Recusa("informe os dias em número inteiro (0 a 365)");
+    await tx`insert into estoque.crm_config (chave, valor, atualizado_por) values ('aviso_validade_dias', ${v == null ? null : tx.json(v)}, ${c.usuario})
+             on conflict (chave) do update set valor = excluded.valor, atualizado_por = excluded.atualizado_por, atualizado_em = now()`;
+    return { avisoDias: v };
   },
 
   // Nova revisão = cópia da última (cenários e máquinas); a primeira nasce com o Cenário 1 vazio
@@ -399,38 +663,12 @@ const MODOS: Record<string, Modo> = {
   // Confirma a revisão: toda máquina válida; sem projeto de engenharia só com confirmar_sem_projeto
   async revisao_confirmar(tx, p, c) {
     exigir(c, "engenharia");
-    const rev = await revisaoEditavel(tx, int(p.revisao_id));
-    if (rev.projeto_status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de confirmar");
-    const maqs = await tx`select m.id, m.config, m.numero, m.nome, m.resumo, m.projeto_ref, s.numero cenario, s.nome cenario_nome
-                          from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
-                          where s.revisao_id = ${rev.id} order by s.numero, m.numero`;
-    if (!maqs.length) throw new Recusa("a revisão não tem máquina");
-    const nomeM = (m: Record<string, unknown>) => `${m.cenario_nome || "Cenário " + m.cenario} · ${m.nome || "Grua " + m.numero}`;
-    // Pendente ao salvar: recalcula (o cadastro pode ter sido completado depois) e, se continuar, diz o que falta em cada uma
-    const invalidas: string[] = [];
-    for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida)) {
-      const r = await calcular(tx, m.config as Record<string, unknown>);
-      if (r.resumo.valida) {
-        await tx`update estoque.projeto_maquinas set resumo = ${tx.json(r.resumo as postgres.JSONValue)}, pecas = ${tx.json(r.pecas as postgres.JSONValue)} where id = ${m.id}`;
-      } else invalidas.push(`${nomeM(m)}: ${r.resumo.pendencias_lista.join("; ")}`);
-    }
-    if (invalidas.length) throw new Recusa(`máquina com pendência → ${invalidas.join(" | ")}`, { invalidas });
-    const semRef = maqs.filter(m => !txt(m.projeto_ref));
-    if (semRef.length && p.confirmar_sem_projeto !== true) {
-      throw new Recusa(`sem projeto de engenharia: ${semRef.map(nomeM).join(", ")}`, { semProjeto: semRef.map(nomeM) });
-    }
-    await tx`update estoque.projeto_revisoes set status = 'confirmada', confirmado_por = ${c.usuario}, confirmado_em = now() where id = ${rev.id}`;
-    await tx`update estoque.projetos set status = 'configurado', etapa = 'elaboracao', etapa_em = now(), atualizado_em = now() where id = ${rev.projeto_id}`;
-    const [pr] = await tx`select obra_id from estoque.projetos where id = ${rev.projeto_id}`;
-    const obra = await obraEcliente(tx, Number(pr.obra_id));
-    await log(tx, c, Number(rev.projeto_id), "revisao_confirmada", { numero: rev.numero, maquinas: maqs.length, sem_projeto: semRef.length });
-    await notificar(tx, c, "comercial", "configurado", `Configuração pronta: ${obra?.nome || "obra"}${obra?.cliente ? " · " + obra.cliente : ""}`,
-                    `Revisão R${rev.numero} com ${maqs.length} máquina(s), confirmada por ${c.usuario}`, Number(rev.projeto_id));
-    return { confirmada: true };
+    return confirmarRevisao(tx, c, int(p.revisao_id), p.confirmar_sem_projeto === true);
   },
 
   // Notificações do usuário: as do(s) grupo(s) dele (admin: todas) e as dirigidas a ele
   async notificacoes_listar(tx, _p, c) {
+    await avisosDeData(tx);
     const admin = c.papeis.includes("admin");
     const rows = await tx`select n.id, n.grupo, n.tipo, n.titulo, n.texto, n.projeto_id, n.criado_por, n.criado_em,
                                  (l.notificacao_id is not null) lida
@@ -450,7 +688,8 @@ const MODOS: Record<string, Modo> = {
   },
 };
 
-const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "anotacao_salvar", "maquina_salvar", "revisao_confirmar"];
+const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "anotacao_salvar", "maquina_salvar", "revisao_confirmar",
+                        "crm_salvar", "atividade_salvar", "contato_salvar", "crm_config_salvar"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
