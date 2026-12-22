@@ -247,7 +247,7 @@ Regras puras em `_shared/grua.mjs`: `acharLimite`, `conferirLimite` (ok/excede/a
 do usuário). Sem limite cadastrado só avisa e a Engenharia marca à mão. Tela: `aplicarLimitePj` marca e trava "Ancorada" e "telescopável" e,
 ao voltar ao limite, desmarca só o que o app marcou (`config.auto`). `relacao_abas.torre_preferida` (1ª na lista) e `asa_padrao` (130, 160).
 **Sem torre asa** (`relacao_abas.asa_dispensada`, usuário): 132, 200, 280, 550 e 630 EC-H, em que a gaiola acopla na saia da mesa de giro: telescopam só com a gaiola. A 1000 EC-H
-tem torre asa (a peça ainda não está marcada no cadastro).
+tem torre asa (C075.092-335.251, CAD-Planer 70380000, útil 5,70 m); falta cadastrar a gaiola dela (a curva da Liebherr cita C075.091-321.000).
 Cada grua tem uma **configuração padrão de catálogo**, com:
 1. **Asa na configuração padrão?** Em algumas gruas ela vai mesmo sem telescopar (130 EC-B…). É padrão, **não trava**: dá para tirar, por
    exemplo com elemento de transição (sem asa só avisa; telescopada sem transição pede a asa). O catálogo já soma a asa na altura com zero
