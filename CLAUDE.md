@@ -6,6 +6,8 @@ Migração para o Supabase em andamento (ver seção Supabase e `migracao/README
 Textos, comentários e mensagens de commit em português.
 
 ## Como trabalhar com o usuário
+- **Regra de negócio nova: combinar antes de implementar** (pedido em 2026-12-22: "mais qualidade, menos insegurança, menos retrabalho"). Escrever a regra final em poucas linhas, com os números reais e o que falta
+  decidir, esperar o "aprovo" e só então programar. Decisão tomada vai para este arquivo (conta ou valor de preço, só na pasta privada).
 - Antes de gerar planilhas ou outros arquivos (xlsx, exportações, arquivos para colar), perguntar se ele quer.
   Ele costuma ajustar as planilhas do Google manualmente.
 
@@ -230,6 +232,24 @@ O preço padrão/nota das peças no cadastro continua como está.
 - **Conta aberta** (v7.7.0; só o administrador de preços): `abrirMapa` → modo `mapa` → `mapaVisual` (caixas que abrem, ligadas pelo sinal) e `contaDetalhada` (itemizada). A árvore vem do banco e **é** a própria
   conta: cada caixa sai das filhas, e o preço é a raiz. Aqui não há conta, só desenho. `editarNo` muda o índice no rascunho da TPU pela própria caixa e mostra o efeito em cada preço. Ponto discutível da
   conta = chave na TPU ("Regras") com aviso na caixa, nunca correção silenciosa. Lista e fontes legais em `CRITICA.md`, na pasta privada.
+
+## ISS por município (v7.8.0, migration `20261230120000_iss_municipios.sql`): regra aprovada pelo usuário em 2026-12-22
+- **Com operador é serviço: nota única (máquina + pessoa), ISS sobre tudo, inclusive a locação. RENTAL é sem serviço: sem ISS.** O ISS é do município da obra (LC 218/2025).
+- **O CNO decide o código** (contabilidade): obra com CNO = 07.02; sem CNO = 11.04 na maioria, 14.14 quando o cliente pede. A resposta (sim / não / não sei) fica **na obra**, não em cada preço.
+  1. Sim: 07.02 (o final .01 ou .02 só difere em 12 cidades: mostrar as duas).
+  2. Não: 11.04; se o 14.14 for diferente, aparece como opção.
+  3. Não sei (ou não respondido): tudo igual = usa sem perguntar; diferente = **a maior**, com o aviso de que é por segurança e "ISS a confirmar" na aprovação (não trava).
+  4. Cidade fora da tabela: o Comercial digita uma vez, com a fonte, e fica para as próximas propostas.
+- **Edição pelo Comercial** só com login pessoal (o mesmo da permissão de preços); o valor oficial nunca é apagado: ficam os dois, com quem, quando e por quê. Carga nova não apaga edição; se o oficial mudou depois da edição, avisa.
+- **Data-base = duas datas** (a da tabela do governo e a da nossa carga), sempre à vista e gravadas em cada preço salvo. Preço salvo não muda.
+- **Atualização não é feita pelo usuário** (arriscado): ele só tem o link da página oficial. A carga é por script, que mostra antes quais cidades mudaram.
+- Fonte: "Alíquotas de ISSQN" (gov.br/nfse → Biblioteca), zip com um .txt (`;`, 1,9 milhão de linhas) e um CSV por estado. `python -I migracao/iss_filtrar.py <zip>` filtra 07.02, 11.04 e 14.14 para
+  `migracao/saida/iss/iss_filtrado_AAAA-MM-DD.csv` (fora do Git). A de 03/09/2026 tem 5.341 municípios: **faltam 11 capitais** (SP, RJ, BH, Brasília, Fortaleza, Manaus, Recife, Belém, Maceió, Campo Grande, Teresina),
+  Barueri, Campinas, Guarulhos, Santos e outras grandes. O 14.14.04, citado pela contabilidade, não existe nela: usar o 14.14.02.
+- **No código:** regra em `estoque.iss_da_obra` (CNO em `clientes.cno`); três grupos por cidade em `iss_grupos` (07.02 = .02.02 e .02.01; 11.04 = .04.02; 14.14 = .14.02); `iss_municipios.oficial` + `iss_edicoes`
+  (só se acrescenta; `aliquota` vazia = voltou à do governo); `iss_cargas` = data-base. Tela: caixa "ISS da obra" no preço (`desenhaIss`) e "ISS por município" (`abrirIss`), pela função `precos` (modos `iss_*`, `obra_cno`).
+- **Carga nova:** `iss_filtrar.py <zip>` → exportar o banco → `iss_carga.py <filtrado> --atual <export>` (mostra novas, mudanças e sumidas; não grava) → conferir com o usuário → rodar o SQL gerado.
+- Pendente com a contabilidade: 07.02.01 ou .02; se a montagem usa o mesmo código da locação com operador (até lá, dois campos com a mesma alíquota); retenção do ISS no 07.02; alíquotas das cidades que faltam.
 
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
 Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no .000 e no .111) e no cadastro `pecas`.

@@ -70,7 +70,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const ROM = {
     me: () => ({ usuario: S.usuario, papeis: S.papeis, telas: telasDoUsuario(S.papeis), cadastros: cadastrosDoUsuario(S.papeis) }),
     opcoes: () => ({ modelos: [], gts: [], bases: [], torres: [], lastros: [], frota: [], clientes: S.clientes, transportadoras: [], motoristas: [], placas: [] }),
-    cad_listar: () => ({ colunas: ["id", "tipo", "nome", "pai_id", "cnpj", "cidade", "uf", "endereco_envio", "obs", "ativo"], linhas: S.clientes, total: S.clientes.length, podeEditar: S.papeis.includes("comercial") }),
+    cad_listar: () => ({ colunas: ["id", "tipo", "nome", "pai_id", "cnpj", "cidade", "uf", "cno", "cno_numero", "endereco_envio", "obs", "ativo"], linhas: S.clientes, total: S.clientes.length, podeEditar: S.papeis.includes("comercial") }),
     cad_salvar: (p) => { const l = { id: novoId(), ...p.dados, pai_id: p.dados.pai_id ? Number(p.dados.pai_id) : null }; S.clientes.push(l); return { linha: l }; },
     estoque_codigos: () => ({ semSaldo: true, status: {} }),
   };
@@ -232,6 +232,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.selectOption("#cad-f-pai_id", "7");
     await page.fill("#cad-f-nome", "Obra Sul");
     await page.fill("#cad-pedido-obs", "Altura livre de 40 m");
+    assert.equal(await page.inputValue("#cad-f-ativo"), "true"); await page.selectOption("#cad-f-cno", "sim"); await page.fill("#cad-f-cno_numero", "123");   // nasce ativa; CNO na obra (ISS)
     await page.click("#cad-btn-salvar");
     await page.waitForFunction(() => /Pedido de dimensionamento enviado à Engenharia/.test(document.getElementById("cad-status").textContent));
     assert.strictEqual(S.projetos.length, 1);

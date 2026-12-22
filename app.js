@@ -1,3 +1,5 @@
+// v7.8.0 - ISS por município: o CNO da obra (sim / não / não sei, guardado na obra) decide o código de serviço e a alíquota da cidade; não sei = a maior, "ISS a confirmar"
+//          na aprovação. Tabela do governo com data-base, corrigível pelo Comercial com fonte e histórico. Função romaneio v2.7 (CNO no cadastro da obra).
 // v7.7.0 - Preço: a conta aberta em duas vistas, Mapa (caixas que abrem, com o sinal de cada operação) e Conta detalhada (itemizada, com origem e peso); o administrador
 //          edita o índice na própria caixa e vê o efeito no preço. A árvore vem do banco e é a própria conta.
 // v7.6.0 - Preço de venda por máquina e TPU (tabela de preços) com versões, pela função "precos": conta, valores e nomes das linhas ficam só no banco;
@@ -114,7 +116,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.7.0";
+const APP_VERSION = "v7.8.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -4185,7 +4187,7 @@ const CAD_ROTULOS = { codigo: "Código", codigo_exibicao: "Código (como escrito
   comp_util_m: "Comprimento útil (m)", carga_max_kg: "Carga máxima (kg)", padrao: "Veículo padrão", ordem: "Ordem", ativo: "Ativo",
   endereco_envio: "Endereço de envio", cnpj: "CNPJ", cpf: "CPF", transportadora_id: "Transportadora", placa: "Placa",
   tipo: "Tipo", pai_id: "Empresa (construtora)", razao_social: "Razão social", nome_fantasia: "Nome fantasia",
-  cidade: "Cidade", uf: "UF", cep: "CEP", placa_cavalo: "Última placa do cavalo", placa_carreta1: "Última placa da carreta 1",
+  cidade: "Cidade", uf: "UF", cep: "CEP", cno: "A obra tem CNO?", cno_numero: "Número do CNO", placa_cavalo: "Última placa do cavalo", placa_carreta1: "Última placa da carreta 1",
   placa_carreta2: "Última placa da carreta 2", celular: "Celular", celular2: "Celular alternativo",
   contato_nome: "Contato operacional (nome)", contato_telefone: "Contato operacional (telefone)",
   email_nf: "E-mail para envio da nota fiscal (emissão do CT-e)", usuario: "Usuário", papel: "Papel", id: "Id" };
@@ -4307,11 +4309,12 @@ function editarCadastro(linha, padrao) {
   CAD.colunas.forEach(k => {
     if (k === "id" && novo) return;
     let inp;
-    if (CAD_BOOL.has(k)) { inp = document.createElement("select"); envOpcao(inp, "false", "Não"); envOpcao(inp, "true", "Sim"); inp.value = String(!!linha?.[k]); }
+    if (CAD_BOOL.has(k)) { inp = document.createElement("select"); envOpcao(inp, "false", "Não"); envOpcao(inp, "true", "Sim"); inp.value = String(novo && k === "ativo" ? true : !!linha?.[k]); }   // registro novo nasce ativo
     else if (k === "torre_subclasse") { inp = document.createElement("select"); envOpcao(inp, "", "—");
       [["base", "Torre base"], ["telescopagem", "Torre telescopável (asa)"], ["torre", "Torre"], ["adaptador", "Adaptador de torre"],
        ["gaiola", "Gaiola de telescopagem"]].forEach(([v, n]) => envOpcao(inp, v, n));
       inp.value = linha?.[k] || ""; }
+    else if (k === "cno") { inp = document.createElement("select"); [["", "Não perguntado"], ["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]].forEach(([v, n]) => envOpcao(inp, v, n)); inp.value = linha?.cno || ""; }
     else if (k === "veiculo_exigido") { inp = document.createElement("select"); envOpcao(inp, "", "Nenhum"); (ENV.opcoes?.frota || []).forEach(v => envOpcao(inp, v.nome)); inp.value = linha?.[k] || ""; }
     else if (k === "pendencias" || k === "obs") { inp = document.createElement("textarea"); inp.rows = 3; inp.value = linha?.[k] ?? ""; }
     else if (CAD_LISTA.has(k)) { inp = document.createElement("input"); inp.placeholder = "ex.: 256HC; 185HC"; inp.value = cadValor(k, linha?.[k]) ?? ""; }
@@ -4353,7 +4356,7 @@ function editarCadastro(linha, padrao) {
     campos.tipo.after(aviso);
     const ajusta = () => {
       const obra = campos.tipo.value === "obra";
-      campos.pai_id.hidden = !obra; campos.pai_id.previousSibling.hidden = !obra;
+      ["pai_id", "cno", "cno_numero"].forEach(k => { if (campos[k]) campos[k].hidden = campos[k].previousSibling.hidden = !obra; });
       campos.cnpj.previousSibling.textContent = obra ? "CNPJ (opcional: obra SPE com CNPJ próprio)" : "CNPJ";
       aviso.textContent = obra && filhas.length
         ? `Este cliente tem ${filhas.length} obra(s). Se virar obra, elas continuam ligadas a ele: troque o cliente delas antes.` : "";
@@ -4384,7 +4387,7 @@ function editarCadastro(linha, padrao) {
       Object.entries(campos).forEach(([k, el]) => { if (k !== "id") d[k] = el.value; });
       if (!novo) d[chave] = linha[chave];
       if (tabela === "clientes") {
-        if (d.tipo === "empresa") d.pai_id = "";          // virou cliente: sai da construtora
+        if (d.tipo === "empresa") { d.pai_id = ""; if ("cno" in d) d.cno = d.cno_numero = ""; }   // virou cliente: sai da construtora e perde o CNO
         else if (!d.pai_id) { cadStatus("Escolha o cliente ao qual a obra pertence."); return; }
         const n = String(d.cnpj || "").replace(/\D/g, "");
         if (d.tipo === "empresa" && n.length !== 14) { cadStatus("CNPJ do cliente precisa ter 14 dígitos."); return; }
@@ -5039,6 +5042,7 @@ function pjView(v) {
   pjEl("pj-preco").hidden = v !== "preco";
   pjEl("pj-tpu").hidden = v !== "tpu";
   pjEl("pj-mapa").hidden = v !== "mapa";
+  pjEl("pj-iss").hidden = v !== "iss";
   document.querySelector(".main")?.classList.toggle("pr-largo", v === "mapa");
   window.scrollTo(0, 0);
 }
@@ -5053,7 +5057,7 @@ async function carregarProjetos() {
   j.obras.forEach(o => envOpcao(sel, o.id, `${o.nome}${o.cliente ? " · " + o.cliente : ""}`));
   pjEl("pj-pedir").hidden = !j.podePedir;
   renderQuadro();
-  prAcesso().then(a => { pjEl("pj-btn-tpu").hidden = !a.admin; });
+  prAcesso().then(a => { pjEl("pj-btn-tpu").hidden = !a.admin; pjEl("pj-btn-iss").hidden = !a.pode; });
 }
 
 // Kanban: colunas, cartões e ações vêm do servidor (_shared/kanban.mjs); a tela só desenha e pede o texto quando a ação exige
@@ -6233,7 +6237,7 @@ function renderNotificacoes() {
 const PR = { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, aba: "parametros", proposta: null };
 const prPost = (modo, dados, semSinal) => funcPost("precos", modo, dados, semSinal);
 function limparPrecos() { Object.assign(PR, { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, proposta: null }); Object.assign(MP, { pedido: null, d: null, defs: null, antes: null });
-  ["mp-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra"].forEach(i => pjEl(i)?.replaceChildren()); }
+  ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra"].forEach(i => pjEl(i)?.replaceChildren()); }
 // Só pergunta a quem pode ter a permissão (Comercial e admin); a decisão é do banco
 async function prAcesso() {
   if (PR.acesso) return PR.acesso;
@@ -6265,6 +6269,7 @@ function prResumoProposta(j) {
   if (com.length) box.appendChild(prTabela(["Máquina", "Mensal", "Eventos", "Inflatores", "TPU"], com.map(m => [
     m.nome, m.calculo.total_mensal == null ? "pendente" : fmtBRL(m.calculo.total_mensal), m.calculo.total_eventos == null ? "pendente" : fmtBRL(m.calculo.total_eventos),
     prInfl(m.calculo.inflatores), `${prVersao(m.calculo.versao)} · ${m.calculo.criado_por}`]), "pr-prop"));
+  j.maquinas.forEach(m => { if (m.iss_aviso) box.appendChild(eqEl("p", "env-aviso", `${m.nome}: ${m.iss_aviso}.`)); });
   if (sem) box.appendChild(eqEl("p", "secao-info", com.length ? `${sem} ${sem === 1 ? "máquina" : "máquinas"} ainda sem preço.` : "Nenhuma máquina com preço calculado."));
   return box;
 }
@@ -6312,6 +6317,7 @@ function visibilidadePr() {
     const ids = [].concat(c.se.campo), vale = "igual" in c.se ? e[ids[0]] === c.se.igual : ids.some(i => Number(e[i] || 0) > c.se.maior);
     prCampo(c.id).closest(".pj-campo").hidden = !vale;
   });
+  if (pjEl("pr-iss")) pjEl("pr-iss").hidden = !PR.d.iss || e.regime === "RENTAL";   // RENTAL é sem serviço: sem ISS
 }
 function renderPreco() {
   const d = PR.d, m = d.maquina, box = pjEl("pr-corpo"); box.replaceChildren();
@@ -6349,7 +6355,7 @@ function renderPreco() {
       cs.forEach(c => { const e = prCampo(c.id); if (c.obrig && !c.auto && c.tipo !== "lista" && !e.value.trim() && !e.closest(".pj-campo").hidden) { e.value = "0"; e.classList.remove("pr-falta"); } }); visibilidadePr(); prVelho(); }, "pj-link"));
     form.appendChild(fs);
   });
-  box.appendChild(form); visibilidadePr();
+  const caixaIss = eqEl("fieldset", "pj-etapa"); caixaIss.id = "pr-iss"; box.append(caixaIss, form); visibilidadePr(); desenhaIss(false);
   const ac = eqEl("div", "env-acoes pj-acoes"); ac.append(prBotao("Calcular", () => calcularPr(false), "", "pr-btn-calcular"), prBotao("Salvar preço", () => calcularPr(true), "pj-confirmar", "pr-btn-salvar")); const msg = eqEl("p", "pr-msg"); msg.id = "pr-msg"; msg.setAttribute("role", "status"); ac.appendChild(msg); box.appendChild(ac);
   const res = eqEl("div"); res.id = "pr-resultado"; box.appendChild(res);
   const h = eqEl("details", "pj-hist"); h.id = "pr-historico"; h.appendChild(eqEl("summary", "", `Preços salvos (${d.historico.length})`));
@@ -6360,6 +6366,67 @@ function renderPreco() {
     h.appendChild(l);
   });
   if (d.historico.length) box.appendChild(h);
+}
+// ---------- ISS da obra (v7.8.0) ----------
+// A regra (CNO → código de serviço → alíquota da cidade) é do banco, estoque.iss_da_obra. Aqui: perguntar o CNO, mostrar as alíquotas com a
+// data-base, pôr o valor nos campos de ISS e deixar corrigir a cidade.
+const ISS_CAMPOS = ["iss_locacao", "iss_montagem"];
+const issPct = v => prNum(v) + "%", issVals = g => (g.valores.length ? g.valores.map(x => issPct(x.valor) + (g.valores.length > 1 ? ` (${x.codigo})` : "")).join(" ou ") : "sem alíquota");
+function issUsar(v) { ISS_CAMPOS.map(prCampo).filter(Boolean).forEach(e => { e.value = String(v).replace(".", ","); e.dispatchEvent(new Event("input")); }); }
+function issBase(b) {
+  const p = eqEl("p", "secao-info pr-base", b?.tabela_de ? `Data-base: tabela do governo de ${fmtDia(b.tabela_de)}, carregada em ${fmtDia(new Date(b.carregada_em).toLocaleDateString("en-CA"))}. ` : "A tabela do governo ainda não foi carregada. ");
+  if (/^https:\/\//.test(b?.link || "")) { const a = eqEl("a", "", "Ver se há tabela nova"); a.href = b.link; a.target = "_blank"; a.rel = "noopener"; p.appendChild(a); }
+  return p;
+}
+function issTabela(grupos) {
+  return prTabela(["Código", "Alíquota", "De onde vem"], grupos.map(g => {
+    const o = eqEl("div", "", g.editada == null ? (g.oficial.length ? "Tabela do governo" : "Não está na tabela do governo") : `${g.por}, ${fmtDataHora(g.em)}: ${g.fonte}` + (g.oficial.length ? `. No governo: ${[...new Set(g.oficial.map(x => issPct(x.valor)))].join(" e ")}` : ""));
+    if (g.oficial_mudou) o.appendChild(eqEl("p", "mp-aviso", "A alíquota do governo mudou depois desta edição: confira."));
+    return [`${g.grupo}: ${g.nome}`, issVals(g), o];
+  }), "pr-v2");
+}
+// Alíquotas de uma cidade: grava só o que mudou; campo vazio volta para a do governo
+function issEditar(c, extra, depois) {
+  const nova = !c.id, v = Object.fromEntries((c.grupos || []).map(g => ["g" + g.grupo.replace(".", ""), g.valores.length === 1 ? g.valores[0].valor : null]));
+  abrirForm({ titulo: nova ? `ISS de ${c.nome ? `${c.nome}/${c.uf || "?"}` : "cidade nova"}` : `ISS de ${c.nome}/${c.uf}`, sub: "Vale para os próximos preços desta cidade; os já salvos não mudam. A alíquota do governo continua guardada: deixe vazio para voltar a ela.",
+    defs: [...(nova ? [{ id: "cidade", rotulo: "Cidade", obrigatorio: true }, { id: "uf", rotulo: "UF", obrigatorio: true }] : []), { id: "g0702", rotulo: "07.02, obra com CNO (%)", tipo: "numero", ponto: true }, { id: "g1104", rotulo: "11.04, sem CNO (%)", tipo: "numero", ponto: true },
+      { id: "g1414", rotulo: "14.14, guindaste e içamento (%)", tipo: "numero", ponto: true }, { id: "fonte", rotulo: "De onde veio (lei, site da prefeitura, contabilidade…)", obrigatorio: true }],
+    valores: { ...v, cidade: c.nome, uf: c.uf },
+    salvar: d => { const val = {}; [["g0702", "07.02"], ["g1104", "11.04"], ["g1414", "14.14"]].forEach(([k, g]) => { if (d[k] !== (v[k] ?? null)) val[g] = d[k]; }); return prPost("iss_editar", { id: c.id || null, cidade: d.cidade, uf: d.uf, valores: val, fonte: d.fonte, ...extra }); },
+    feito: "Alíquotas salvas.", depois });
+}
+function desenhaIss(aplicar) {
+  const i = PR.d.iss, box = pjEl("pr-iss"); if (!box) return; box.replaceChildren(eqEl("legend", "", "ISS da obra")); if (!i) { box.hidden = true; return; }
+  const troca = novo => { PR.d.iss = novo; desenhaIss(true); prVelho(); };
+  box.appendChild(eqEl("p", "pj-sub", "A obra tem CNO (Cadastro Nacional de Obras)?"));
+  const ac = eqEl("div", "env-acoes pr-cno"); [["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]].forEach(([k, t]) => { const b = prBotao(t, async () => {
+    ac.querySelectorAll("button").forEach(x => { x.disabled = true; }); const j = await prPost("obra_cno", { obra_id: i.obra_id, cno: k }); if (!j.ok) { ac.querySelectorAll("button").forEach(x => { x.disabled = false; }); prMsg("CNO não salvo: " + j.error); return; } troca(j.iss); }, "pj-aba" + (i.cno === k ? " ativa" : "")); b.setAttribute("aria-pressed", String(i.cno === k)); ac.appendChild(b); });
+  box.appendChild(ac); if (i.cno_numero) box.appendChild(eqEl("p", "secao-info", `CNO ${i.cno_numero}`));
+  box.appendChild(eqEl("p", i.confirmar || ["fora", "falta", "sem_cidade"].includes(i.situacao) ? "env-aviso" : "pr-iss-txt", (i.valor != null ? `ISS ${issPct(i.valor)}. ` : "") + i.texto));
+  if (i.opcoes.length) { const s = document.createElement("select"); s.id = "pr-iss-op"; s.setAttribute("aria-label", "Código do serviço na nota"); envOpcao(s, "", "Qual código vai na nota?"); i.opcoes.forEach((o, k) => envOpcao(s, k, `${o.codigo}: ${issPct(o.valor)}`)); s.addEventListener("change", () => { if (s.value !== "") issUsar(i.opcoes[s.value].valor); }); box.appendChild(s); }
+  if (i.grupos.length) box.appendChild(issTabela(i.grupos));
+  if (i.lugar) box.appendChild(prBotao(i.municipio_id ? `Corrigir alíquotas de ${i.lugar}` : `Cadastrar alíquotas de ${i.lugar}`, () => issEditar({ id: i.municipio_id, nome: i.cidade, uf: i.uf, grupos: i.grupos }, { obra_id: i.obra_id }, j => troca(j.iss)), "pj-link", "pr-iss-editar"));
+  box.appendChild(issBase(i.base));
+  const { e } = lerPreco(), usado = e.iss_locacao; if (aplicar && i.valor != null) issUsar(i.valor); else if (aplicar) ISS_CAMPOS.map(prCampo).filter(Boolean).forEach(x => { x.value = ""; });
+  else if (usado == null && i.valor != null) issUsar(i.valor);
+  else if (usado != null && i.valor != null && usado !== Number(i.valor) && !i.opcoes.some(o => Number(o.valor) === usado)) { const p = eqEl("p", "env-aviso", `Este preço está com ISS de ${issPct(usado)}, e a regra indica ${issPct(i.valor)}. `); p.appendChild(prBotao(`Usar ${issPct(i.valor)}`, () => { issUsar(i.valor); p.remove(); }, "pj-link")); box.appendChild(p); }
+  visibilidadePr();
+}
+// Tela "ISS por município": busca, alíquotas, edição e histórico
+async function abrirIss(texto = "") {
+  pjStatus("Carregando…"); const j = await prPost("iss_buscar", { texto }); if (!j.ok) { pjStatus("Erro: " + j.error); return; } pjStatus(""); pjView("iss");
+  const box = pjEl("pr-iss-corpo"), res = eqEl("div"); res.id = "pr-iss-res"; box.replaceChildren(issBase(j.base));
+  const b = document.createElement("input"); b.type = "search"; b.id = "pr-iss-busca"; b.placeholder = "Procurar cidade"; b.setAttribute("aria-label", "Procurar cidade"); b.value = texto; let t = null, seq = 0;
+  const lista = async v => { const n = ++seq, r = await prPost("iss_buscar", { texto: v }, true); if (n !== seq) return; if (r.ok) mostra(r, v); else pjStatus("Erro: " + r.error); };
+  b.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => lista(b.value.trim()), 350); });
+  const de_novo = () => lista(b.value.trim()), mostra = (r, v) => {
+    res.replaceChildren(eqEl("p", "pj-sub", v ? `${r.cidades.length === 30 ? "Primeiras 30 cidades" : r.cidades.length + (r.cidades.length === 1 ? " cidade" : " cidades")} com "${v}"` : "Cidades das nossas obras e as corrigidas"));
+    r.fora.forEach(c => { const p = eqEl("p", "env-aviso", `${c.cidade}${c.uf ? "/" + c.uf : ""}: temos obra lá, e a cidade não está na tabela. `); p.appendChild(prBotao("Cadastrar alíquotas", () => issEditar({ nome: c.cidade, uf: c.uf }, {}, de_novo), "pj-link")); res.appendChild(p); });
+    r.cidades.forEach(c => { const d = eqEl("section", "pr-cidade"); d.append(eqEl("h4", "", `${c.nome}/${c.uf}`), issTabela(c.grupos)); const ac = eqEl("div", "env-acoes"), h = eqEl("div");
+      ac.append(prBotao("Corrigir alíquotas", () => issEditar(c, {}, de_novo), "pj-link"), prBotao("Histórico", async () => { if (h.childElementCount) { h.replaceChildren(); return; } const x = await prPost("iss_cidade", { id: c.id }); if (!x.ok) { pjStatus("Erro: " + x.error); return; }
+        h.replaceChildren(...(x.cidade.historico.length ? x.cidade.historico.map(e => eqEl("p", "env-sub", `${fmtDataHora(e.em)} · ${e.usuario} · ${e.grupo}: ${e.aliquota == null ? "voltou para a do governo" : issPct(e.aliquota)} · ${e.fonte}`)) : [eqEl("p", "secao-info", "Nenhuma correção.")])); }, "pj-link")); d.append(ac, h); res.appendChild(d); });
+  };
+  box.append(b, prBotao("+ Cidade fora da tabela", () => issEditar({}, {}, de_novo), "", "pr-iss-nova"), res); mostra(j, texto);
 }
 // Mudou algum campo: o resultado na tela deixa de valer
 function prVelho() { const r = pjEl("pr-resultado"); if (r?.childElementCount && !r.classList.contains("pr-velho")) { r.classList.add("pr-velho"); r.prepend(eqEl("p", "env-aviso pr-velho-txt", "Você mudou os dados: calcule de novo.")); } }
@@ -6628,6 +6695,8 @@ window.addEventListener("DOMContentLoaded", () => {
   pjEl("pr-voltar")?.addEventListener("click", () => abrirProjeto(PJ.dados.projeto.id, PJ.revId));
   pjEl("pr-tpu-voltar")?.addEventListener("click", carregarProjetos);
   pjEl("pj-btn-tpu")?.addEventListener("click", () => abrirTpu());
+  pjEl("pj-btn-iss")?.addEventListener("click", () => abrirIss());
+  pjEl("pr-iss-voltar")?.addEventListener("click", carregarProjetos);
   pjEl("mp-voltar")?.addEventListener("click", () => { if (MP.volta === "tpu") abrirTpu(MP.d?.versao.id); else if (PR.maq) { if (MP.antes) abrirPreco(PR.maq); else pjView("preco"); } else carregarProjetos(); });
   pjEl("pj-voltar-projeto")?.addEventListener("click", () => abrirProjeto(PJ.dados.projeto.id, PJ.revId));
   pjEl("pj-btn-salvar-maq")?.addEventListener("click", salvarMaquinaPj);

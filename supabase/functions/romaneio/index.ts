@@ -1,3 +1,4 @@
+// romaneio v2.7 - Cadastros → Clientes e obras: CNO da obra (v7.8.0, ISS por município).
 // romaneio v2.5 - grupos de acesso (v7.0.0): comercial, engenharia, ativo, logistica (+ admin, consulta), matriz em
 //                  _shared/acesso.mjs. "me" devolve telas e cadastros do usuário; expedicao/operacional → logistica,
 //                  cadastro → por cadastro (clientes = comercial; peças/composição/quadros = engenharia; frota = logistica)
@@ -43,7 +44,7 @@ import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO } fr
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.6";
+const VERSION = "romaneio-v2.7";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -388,7 +389,7 @@ const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: strin
   veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: CADASTROS_GRUPO.veiculos.editar,
               ordem: "ordem", busca: ["nome"] },
   clientes: { chave: "id", colunas: ["tipo", "pai_id", "cnpj", "razao_social", "nome_fantasia", "nome", "endereco_envio", "cidade",
-              "uf", "cep", "obs", "ativo"], papel: CADASTROS_GRUPO.clientes.editar, ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
+              "uf", "cep", "cno", "cno_numero", "obs", "ativo"], papel: CADASTROS_GRUPO.clientes.editar, ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
   transportadoras: { chave: "id", colunas: ["nome", "cnpj", "contato_nome", "contato_telefone", "email_nf", "ativo"],
                      papel: CADASTROS_GRUPO.transportadoras.editar, ordem: "nome", busca: ["nome", "cnpj", "contato_nome"] },
   motoristas: { chave: "id", colunas: ["cpf", "nome", "celular", "celular2", "transportadora_id", "placa_cavalo", "placa_carreta1",
@@ -407,6 +408,11 @@ function valorCampo(col: string, v: unknown) {
   if (col === "torre_subclasse") {
     const v2 = txt(v).toLowerCase();
     if (v2 && !["base", "telescopagem", "torre", "adaptador", "gaiola"].includes(v2)) throw new Recusa("subclasse da torre: base, telescopagem, torre, adaptador ou gaiola");
+    return v2 || null;
+  }
+  if (col === "cno") {   // decide o código de serviço do ISS (estoque.iss_da_obra)
+    const v2 = txt(v).toLowerCase();
+    if (v2 && !["sim", "nao", "nao_sei"].includes(v2)) throw new Recusa("CNO: sim, nao ou nao_sei");
     return v2 || null;
   }
   if (col === "torre_tipo") return txt(v).toUpperCase().replace(/\s+/g, "") || null;
