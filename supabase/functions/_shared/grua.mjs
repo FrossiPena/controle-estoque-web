@@ -106,7 +106,20 @@ export function montarComLimite(config, dados, linhas, regraTorreBase = null) {
   return { config, ...r, limite, linha };
 }
 // Peça do quadro que só entra quando pedida (decisão do usuário: certo na ancoragem = o quadro e a gaiola)
-export const ehReforco = nome => /^REFOR[CÇ]O/.test(semAcento(nome));
+export const ehReforco = nome => /^(REFORCO|OPCIONAL)/.test(semAcento(nome));
+// Busca de "Outras peças": por que a peça não entra por ali ("" = pode). Peça de quadro ou de equipamento de telescopagem é reconhecida
+// pela raiz do desenho (CXXX.YYY-ZZZ) e vale para as famílias do conjunto dela.
+const raiz = cod => { const k = chaveCodigo(cod); return /^C\d{9}/.test(k) ? k.slice(0, 10) : k; };
+export function motivoOpcional(peca, conjuntos, familias) {
+  if (peca.torre_subclasse === "gaiola" || peca.torre_subclasse === "telescopagem") return "escolha em Telescopagem";
+  const fs = lista(familias), r = raiz(peca.codigo);
+  const meus = (conjuntos || []).filter(c => (c.pecas || []).some(k => k.codigo_c && raiz(k.codigo_c) === r));
+  if (!meus.length || !fs.length) return "";
+  const certo = meus.find(c => lista(c.torres).some(t => fs.includes(t)));
+  if (!certo) return `não serve às torres desta máquina (é da ${meus.map(c => c.classe).join(", ")})`;
+  if (certo.tipo === "equipamento_telescopagem") return "já vem com a gaiola";
+  return ehReforco(certo.pecas.find(k => k.codigo_c && raiz(k.codigo_c) === r).nome) ? 'marque "Com reforços" no quadro de ancoragem' : "já vem no quadro completo (Ancorada)";
+}
 const totalQuadros = config => (config.quadros || []).reduce((t, q) => t + (Number(q.qtd) || 0), 0);
 export const faltaQuadro = config => (config.ancorada && !totalQuadros(config) ? ["escolha o quadro de ancoragem"] : []);
 // Opcionais da ancoragem que o usuário quer lembrar
@@ -260,7 +273,7 @@ export function listaPecas(config, { relacaoItens = [], regras = [], pecas = {},
     }
   }
   if (config.telescopagem && config.gaiola) somar(config.gaiola, 1, "telescopagem", { grupo: "GAIOLA" });
-  (config.opcionais || []).forEach(o => somar(o.codigo, Number(o.qtd), "opcional", { descricao: o.descricao, grupo: o.grupo || "OPCIONAL" }));
+  (config.opcionais || []).forEach(o => somar(o.codigo, Number(o.qtd), o.origem || "opcional", { descricao: o.descricao, grupo: o.grupo || "OPCIONAL" }));
   for (const it of itens.values()) if (!pecas[it.codigo]) avisos.push(`${it.codigoExib}: sem cadastro de produto`);
   return { itens: [...itens.values()], avisos };
 }

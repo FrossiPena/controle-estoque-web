@@ -251,6 +251,18 @@ const assert = require("assert");
   assert.ok(g.ehReforco("Reforço de ancoragem") && !g.ehReforco("Banda A"));
   assert.deepStrictEqual(g.lembretesAncoragem({ ancorada: true }), ["Ancoragem, confira se vai precisar de: reforços do quadro, vigas ou tirantes, sapatas."]);
   assert.deepStrictEqual(g.lembretesAncoragem({ ancorada: true, quadros: [{ reforco: true }], opcionais: [{ descricao: "Tirante de arcoragem" }, { descricao: "Sapata laje" }] }), []);
+  // Busca de outras peças: por família da torre, pela raiz do desenho
+  const cjs = [{ tipo: "quadro_ancoragem", classe: "24HC1000", torres: ["24HC1000"], pecas: [{ nome: "Reforço de ancoragem", codigo_c: "C075.092-378.111" }] },
+    { tipo: "quadro_ancoragem", classe: "500HC", torres: ["500HC"], pecas: [{ nome: "Banda A", codigo_c: "C053.501-374.111" }, { nome: "Reforço de ancoragem", codigo_c: "C032.001-378.112" }] },
+    { tipo: "equipamento_telescopagem", classe: "24HC1000", torres: ["24HC1000"], pecas: [{ nome: "Sistema hidráulico", codigo_c: "C075.091-340.000" }] }];
+  const mot = (codigo, fs, sub) => g.motivoOpcional({ codigo, torre_subclasse: sub }, cjs, fs);
+  assert.match(mot("C075092378100", ["500HC"]), /não serve às torres desta máquina \(é da 24HC1000\)/);   // o caso relatado na 550
+  assert.match(mot("C075092378100", ["24HC1000"]), /Com reforços/);
+  assert.match(mot("C053501374111", ["500HC"]), /quadro completo/);
+  assert.match(mot("C075091340000", ["24HC1000"]), /já vem com a gaiola/);
+  assert.match(mot("X", ["500HC"], "gaiola"), /Telescopagem/);
+  assert.strictEqual(mot("CRADIO", ["500HC"]), ""); assert.strictEqual(mot("C075092378100", []), "", "sem torre escolhida não julga");
+  assert.ok(g.ehReforco("Opcional: sistema hidráulico para -40 °C"));
   // Transição: não classifica, mesmo com torres de sobra; sem tabela, sem máximo e abaixo do mínimo
   mx = monta(estac, "C041003336111", [{ codigo: "CADAPT", qtd: 1 }, { codigo: T25, qtd: 30 }]);
   assert.deepStrictEqual([mx.limite.situacao, !!mx.config.ancorada], ["transicao", false]);

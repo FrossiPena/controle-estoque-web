@@ -210,6 +210,24 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   sai sem as peças da base (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
+## Precificação (v7.6.0): SIGILO
+**Este repositório é público. Planilha de preço, valores, coeficientes, fórmulas e nomes de linhas de custo NUNCA entram aqui** (código,
+migration, teste, comentário, este arquivo, mensagem de commit) **nem na memória**. Decisão do usuário (2026-12-22); vale para o preço de venda.
+O preço padrão/nota das peças no cadastro continua como está.
+- **Onde fica:** SQL (schema `preco`, método, API, carga), planilha original, provas e pacotes em `C:\Users\ferna\Documents\Precificacao` (fora do Git; ler o
+  `LEIA-ME.md` de lá antes de mexer). O SQL é aplicado com `supabase db query -f` a partir dessa pasta, nunca como migration do repositório.
+- **Trava do commit:** `.git/hooks/pre-commit` (local, não versionado) roda `verificar_commit.py` da pasta privada: recusa planilha, SQL do schema e termos/valores da
+  lista de lá. Clone novo ou outra máquina: recriar o hook antes do primeiro commit. Não usar `--no-verify`.
+- **Função `precos`** (`supabase/functions/precos`): só confere o login, chama a porta única do banco e devolve; erro do banco vira texto genérico. Campos do formulário, linhas,
+  títulos e ajuda da tela vêm prontos do banco: linha nova de custo se cria lá, não no `app.js`.
+- **Quem vê:** login pessoal do Comercial (ou admin) com a permissão dada em Projetos → TPU → Permissões. Login genérico é recusado no banco. Só o administrador de preços vê e
+  edita a TPU. Engenharia e Logística não veem. Na tela, preço vive só na memória (`PR`, limpo no `sair`): nada em `localStorage` nem no Debug.
+- **Versões da TPU são imutáveis** (valores **e** método): publicada, o banco recusa alterar ou apagar; mudança = versão nova; conta nova = método novo ao lado do antigo. Cada preço
+  salvo guarda entrada, resultado, versão e método: "Refazer com a versão original" tem de dar idêntico, "Atualizar" cria outro. Publicou → baixar o pacote de recuperação para a pasta privada.
+- **Trava da proposta** (`travaDoPreco`, função projetos): preço com TPU em rascunho, com dado pendente ou de máquina que mudou não vai para a aprovação. Máquina sem preço não trava.
+- Tela: `abrirPreco`/`renderPreco`/`calcularPr` (botão "Preço" no cartão da máquina), `prNoProjeto` (resumo), `abrirTpu`/`tabelaTpu` (TPU). Teste `precos-tela.test.js` só com números inventados;
+  a prova contra o Excel fica na pasta privada.
+
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
 Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no .000 e no .111) e no cadastro `pecas`.
 - **Código C** `CXXX.YYY-ZZZ.SSS`: a raiz `CXXX.YYY-ZZZ` é o desenho; o final diz o nível (regra do usuário, confirmada nos dados):
@@ -247,7 +265,11 @@ Regras puras em `_shared/grua.mjs`: `acharLimite`, `conferirLimite` (ok/excede/a
 do usuário). Sem limite cadastrado só avisa e a Engenharia marca à mão. Tela: `aplicarLimitePj` marca e trava "Ancorada" e "telescopável" e,
 ao voltar ao limite, desmarca só o que o app marcou (`config.auto`). `relacao_abas.torre_preferida` (1ª na lista) e `asa_padrao` (130, 160).
 **Sem torre asa** (`relacao_abas.asa_dispensada`, usuário): 132, 200, 280, 550 e 630 EC-H, em que a gaiola acopla na saia da mesa de giro: telescopam só com a gaiola. A 1000 EC-H
-tem torre asa (C075.092-335.251, CAD-Planer 70380000, útil 5,70 m); falta cadastrar a gaiola dela (a curva da Liebherr cita C075.091-321.000).
+tem torre asa (C075.092-335.251, CAD-Planer 70380000, útil 5,70 m); conjunto C075.092-335.000, cód. 90043427): vai logo abaixo do suporte da coroa
+giratória, com o dispositivo de montagem C075.092-328.000. Gaiola C075.091-321.000 (equipamento 934451601, só torres 24HC1000).
+**Equipamento de telescopagem** = `acessorio_conjuntos` tipo `equipamento_telescopagem` (v7.5.1, migration `20261229140000`): escolher a gaiola puxa as outras peças do conjunto (componente
+"Opcional: …" não entra). Outra grua: basta cadastrar o conjunto com a gaiola entre os componentes. Asas 63LC/85LC: CAD-Planer 70140000 (3,915 m); o catálogo aceita as duas famílias,
+mas o usuário duvida do encaixe: cada uma só com a própria família. **Quadros e reforços não usam SNU/SNO**: a regra é a composição por família (`motivoOpcional` na busca).
 Cada grua tem uma **configuração padrão de catálogo**, com:
 1. **Asa na configuração padrão?** Em algumas gruas ela vai mesmo sem telescopar (130 EC-B…). É padrão, **não trava**: dá para tirar, por
    exemplo com elemento de transição (sem asa só avisa; telescopada sem transição pede a asa). O catálogo já soma a asa na altura com zero
@@ -406,5 +428,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js` e `projetos-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

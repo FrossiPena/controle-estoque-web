@@ -1,3 +1,6 @@
+// projetos v1.7 - Equipamento de telescopagem (acessorio_conjuntos tipo equipamento_telescopagem): a gaiola puxa as outras peças dele. Busca de
+//                 "Outras peças" separa pela família da torre (motivoOpcional) (v7.5.1). Proposta com preço em rascunho ou pendente
+//                 não vai para a aprovação (v7.6.0, travaDoPreco).
 // projetos v1.6 - Desenho da grua montada e gráfico de carga (v7.5.0): modo maquina_desenho (_shared/desenho.mjs e grafico_carga.mjs, peças do
 //                 bucket privado desenhos/2D). Modelo sem lança na RELAÇÃO usa os comprimentos das curvas de carga.
 //                 Grua em que a gaiola acopla na mesa de giro (relacao_abas.asa_dispensada) telescopa sem torre asa.
@@ -18,12 +21,12 @@ import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
-import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.6";
+const VERSION = "projetos-v1.7";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -72,6 +75,13 @@ type Modo = (tx: Tx, p: Record<string, unknown>, c: Ctx) => Promise<Record<strin
 const pode = (c: Ctx, ...g: string[]) => c.papeis.includes("admin") || g.some(x => c.papeis.includes(x));
 function exigir(c: Ctx, ...g: string[]) {
   if (!pode(c, ...g)) throw new Recusa(`sem permissão (precisa de: ${g.join(" ou ")})`, { semPermissao: true });
+}
+// Precificação (função "precos", schema fechado): motivo em texto para a proposta não seguir, sem nenhum valor. Não instalada = sem trava.
+async function travaDoPreco(tx: Tx, projetoId: number): Promise<string> {
+  const [{ f }] = await tx`select to_regprocedure('preco.trava_proposta(bigint)') is not null f`;
+  if (!f) return "";
+  const [{ t }] = await tx`select preco.trava_proposta(${projetoId}) t`;
+  return txt(t);
 }
 const hojeBR = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());   // AAAA-MM-DD
 const dia = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));   // coluna date
@@ -185,6 +195,15 @@ async function pecasPorCodigo(tx: Tx, codigos: string[]) {
   return Object.fromEntries(rows.map(r => [r.codigo, peca(r)]));
 }
 
+// Conjuntos de acessório (quadros de ancoragem e equipamentos de telescopagem) com as peças de cada um
+type Conjunto = { id: number; tipo: string; classe: string; torres: string[]; pecas: { nome: string; codigo_c: string | null; qtd: number | null }[] };
+async function conjuntosAcessorio(tx: Tx): Promise<Conjunto[]> {
+  const cs = await tx`select id, tipo, classe, torres from estoque.acessorio_conjuntos order by tipo, ordem`;
+  const ks = await tx`select conjunto_id, nome, codigo_c, qtd from estoque.acessorio_componentes order by ordem, id`;
+  return cs.map(c => ({ id: Number(c.id), tipo: c.tipo, classe: c.classe, torres: c.torres || [],
+    pecas: ks.filter(k => Number(k.conjunto_id) === Number(c.id)).map(k => ({ nome: k.nome, codigo_c: k.codigo_c, qtd: numOuNulo(k.qtd) })) }));
+}
+
 // Calcula a máquina inteira (o servidor é a fonte: a tela só mostra o que volta daqui)
 async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const modelo = txt(pedido.modelo);
@@ -216,10 +235,18 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
       if (ehReforco(k.nome) && !q.reforco) continue;   // opcional: só quando pedido
       if (!txt(k.codigo_c)) { avisosQuadro.push(`informe o Código C de "${k.nome}" (quadro ${cj.classe}): ficou fora da lista`); continue; }
       if (k.qtd == null) { avisosQuadro.push(`informe a quantidade de "${k.nome}" por quadro ${cj.classe}: ficou fora da lista`); continue; }
-      opc.push({ codigo: txt(k.codigo_c), qtd: Number(k.qtd) * n, descricao: txt(k.nome), grupo: `QUADRO ANCORAGEM ${cj.classe}` });
+      opc.push({ codigo: txt(k.codigo_c), qtd: Number(k.qtd) * n, descricao: txt(k.nome), grupo: `QUADRO ANCORAGEM ${cj.classe}`, origem: "ancoragem" });
     }
   }
-  const codigos = [txt(config.torre_base), txt(config.torre_base_2), txt(config.asa), txt(config.gaiola), ...torres.map(t => txt(t.codigo)), ...opc.map(o => txt(o.codigo)),
+  const conjuntos = await conjuntosAcessorio(tx);
+  const familiasDe = (ps: Record<string, Record<string, unknown>>) => [txt(config.torre_base), txt(config.torre_base_2), ...torres.map(t => txt(t.codigo))]
+    .map(k => txt(ps[chaveCodigo(k)]?.torre_tipo)).filter(Boolean);
+  const doUsuario = opc.filter(o => !(o as Record<string, unknown>).origem).map(o => txt(o.codigo));
+  // Equipamento de telescopagem: a gaiola escolhida puxa as outras peças do conjunto dela (hidráulico, elétrica, dispositivo de montagem…)
+  const eq = config.gaiola ? conjuntos.find(c => c.tipo === "equipamento_telescopagem" && c.pecas.some(k => chaveCodigo(k.codigo_c) === chaveCodigo(config.gaiola))) : null;
+  const doEquipamento = (eq?.pecas || []).filter(k => k.codigo_c && !ehReforco(k.nome) && chaveCodigo(k.codigo_c) !== chaveCodigo(config.gaiola))
+    .map(k => ({ codigo: k.codigo_c, qtd: k.qtd, descricao: k.nome, grupo: `TELESCOPAGEM ${eq!.classe}`, origem: "telescopagem" }));
+  const codigos = [...doEquipamento.map(k => txt(k.codigo)), txt(config.torre_base), txt(config.torre_base_2), txt(config.asa), txt(config.gaiola), ...torres.map(t => txt(t.codigo)), ...opc.map(o => txt(o.codigo)),
                    ...relacaoItens.map(i => txt(i.codigo)), ...regras.map(r => txt(r.codigo))].filter(Boolean);
   const pecas = await pecasPorCodigo(tx, codigos);
   const baseT = base ? { ...base, heff_m: numOuNulo(base.heff_m), sno: base.sno || [] } : null;
@@ -241,6 +268,12 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   if (config.lanca_m == null || config.lanca_m === "") validacao.informe.unshift("escolha a lança");
   validacao.valida = !validacao.erros.length && !validacao.informe.length;
   const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m), limite);
+  if (config.telescopagem) opc.push(...doEquipamento.filter(k => k.qtd != null) as typeof opc);
+  const familias = familiasDe(pecas);
+  for (const k of doUsuario) {
+    const m = motivoOpcional({ codigo: k }, conjuntos, familias);
+    if (/^não serve/.test(m)) avisosQuadro.push(`${pecas[chaveCodigo(k)]?.codigo_exibicao || k}: ${m}`);
+  }
   const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha });
   return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosLim, ...(base?.aviso_lista ? [txt(base.aviso_lista)] : []), ...avisosQuadro, ...lista.avisos] };
 }
@@ -395,6 +428,10 @@ const MODOS: Record<string, Modo> = {
     const texto = txt(p.texto);
     const { acao, mudancas, campos, erro, semPermissao } = aplicarAcao(limparProjeto(pr, true), txt(p.acao), texto, c.papeis, p.campos || {}, hojeBR());
     if (!acao || !mudancas) throw new Recusa(erro || "ação inválida", semPermissao ? { semPermissao } : {});
+    if (acao.id === "aprovacao" || acao.id === "aprovar") {
+      const trava = await travaDoPreco(tx, Number(pr.id));
+      if (trava) throw new Recusa(`a proposta não segue por causa do preço. ${trava}`);
+    }
     if (acao.id === "sem_mudanca") { await confirmarSemMudanca(tx, c, Number(pr.id)); return { id: Number(pr.id), novo: null }; }
     const obra = await obraEcliente(tx, Number(pr.obra_id));
     let alvo = Number(pr.id), novo: number | null = null;
@@ -731,10 +768,12 @@ const MODOS: Record<string, Modo> = {
     const b = txt(p.busca);
     if (b.length < 2) return { pecas: [] };
     const k = chaveCodigo(b);
-    const rows = await tx`select codigo, codigo_exibicao, descricao from estoque.pecas
+    const rows = await tx`select codigo, codigo_exibicao, descricao, torre_subclasse from estoque.pecas
                           where codigo like ${k + "%"} or codigo_exibicao ilike ${"%" + b + "%"} or descricao ilike ${"%" + b + "%"}
-                          order by codigo_exibicao limit 30`;
-    return { pecas: rows };
+                          order by codigo_exibicao limit 60`;
+    const conjuntos = await conjuntosAcessorio(tx), fams = Array.isArray(p.familias) ? p.familias : [];
+    const com = rows.map(r => ({ codigo: r.codigo, codigo_exibicao: r.codigo_exibicao, descricao: r.descricao, motivo: motivoOpcional(r, conjuntos, fams) }));
+    return { pecas: [...com.filter(r => !r.motivo), ...com.filter(r => r.motivo)].slice(0, 30) };
   },
 
   async configurador_calcular(tx, p, c) {

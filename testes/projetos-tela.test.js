@@ -146,6 +146,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     },
     configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: QUADROS, ancoragem: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", sapata: false }] }
       : { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }] },
+    peca_buscar: (p) => ({ pecas: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", motivo: "" }, { codigo: "R1000", codigo_exibicao: "C075.092-378.100", descricao: "REFORÇO", motivo: p.familias.includes("256HC") ? "não serve às torres desta máquina (é da 24HC1000)" : "" }] }),
     configurador_calcular: (p) => calcular(p.config),
     maquina_desenho: (p) => {
       const cfg = p.id ? S.maqs.find(m => m.id === p.id).config : p.config, r = calcular(cfg), op = [curva, { ...curva, lk_index: 2, lm: 2, carga_ponta_kg: 2800 }];
@@ -294,6 +295,10 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     assert.strictEqual(await page.inputValue('#pj-etapas [aria-label="Quadros 256HC"]'), "1");
     assert.match(await texto("#pj-etapas"), /Quadro completo 256HC\s*Cada quadro: 2 × Banda A C051\.001-374\.111 \+ 1 × Banda B/);
     assert.match(await texto("#pj-resultado"), /confira se vai precisar de: reforços do quadro, vigas ou tirantes, sapatas/);
+    await page.fill("#pj-opc-busca", "ref");
+    await page.waitForSelector(".cad-sugestao:disabled");
+    assert.match(await texto(".cad-sugestao:disabled"), /C075\.092-378\.100.*não serve às torres desta máquina/);
+    assert.strictEqual(await page.locator(".cad-sugestao:not(:disabled)").count(), 1);
     await page.check("#pj-reforco-4"); await page.selectOption("#pj-anc-viga", "TIR");
     await page.waitForFunction(() => /confira se vai precisar de: sapatas\./.test(document.getElementById("pj-resultado").textContent));
     await page.click('#pj-etapas .pj-opcionais .pj-link:text("Tirar")');

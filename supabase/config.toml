@@ -12,3 +12,7 @@ verify_jwt = false
 [functions.projetos]
 # Projetos (Comercial → Engenharia) e configurador de gruas: valida o token e os grupos (estoque.usuario_papeis) ela mesma
 verify_jwt = false
+
+[functions.precos]
+# Preço de venda: valida o token do Supabase Auth ela mesma; quem pode ver é decidido no banco (schema fechado, fora deste repositório)
+verify_jwt = false
