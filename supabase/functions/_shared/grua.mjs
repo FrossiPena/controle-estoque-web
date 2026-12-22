@@ -37,7 +37,7 @@ export function escolherVariante(linhas, variante) {
     : { base: null, falta: `escolha a versão da base "${ls[0].nome}" (${ls.map(l => l.variante).join(" ou ")})` };
 }
 
-// config: { modelo, base, base_variante, torre_base, torres: [{codigo, qtd}] (de baixo para cima), telescopagem, asa, gaiola }
+// config: { modelo, base, base_variante, torre_base, torre_base_2, torres: [{codigo, qtd}] (de baixo para cima), telescopagem, asa, gaiola }
 // dados: { pecas: {codigo → peça}, base: linha de base_tipos (ou null), baseFalta: texto, torresAceitas: text[] }
 export function montarPilha(config, dados) {
   const pc = c => (c ? dados.pecas[chaveCodigo(c)] || null : null);
@@ -57,9 +57,70 @@ export function montarPilha(config, dados) {
                                                 heff_m: null, qtd: Number(qtd) || 0, torre_tipo: "", subclasse: null });
   };
   add(config.torre_base, "torre_base");
+  if (config.torre_base) add(config.torre_base_2, "torre_base");   // segunda torre base, em cima da primeira (ex.: 140HC-S + 140HC)
   (config.torres || []).forEach(t => { if (Number(t.qtd) > 0) add(t.codigo, "torre", t.qtd); });
-  if (config.telescopagem) add(config.asa, "asa");
+  if (config.telescopagem || config.com_asa) add(config.asa, "asa");   // com_asa = a configuração padrão da grua leva a asa mesmo sem telescopar (relacao_abas.asa_padrao)
   return { pilha, erros };
+}
+
+// ---------- Limite de torres (estoque.limite_torres) ----------
+// modelo E base E torre base dão o máximo de torres intermediárias, contado em EQUIVALENTES ao múltiplo da tabela:
+// 10 torres 120HC de 2,5 m = 5 de 5,0 m. A asa NÃO conta: o máximo é só de torres normais (decisão do usuário).
+// linhas = as do modelo; torres_base (e torres_base_2, a de cima) = Códigos C equivalentes, vazio = sem; variante vazia = vale para todas.
+export function acharLimite(linhas, { base, variante, torre_base, torre_base_2 } = {}) {
+  const n = v => semAcento(v).replace(/\s+/g, " ").trim(), casa = (lista, cod) => (cod ? (lista || []).includes(chaveCodigo(cod)) : !(lista || []).length);
+  const ls = (linhas || []).filter(l => n(l.base) === n(base) && (!l.variante || n(l.variante) === n(variante)) &&
+    casa(l.torres_base, torre_base) && casa(l.torres_base_2, torre_base ? torre_base_2 : null));
+  return ls.find(l => l.variante) || ls[0] || null;
+}
+// situacao: ok · excede (ancorada e telescopada) · abaixo · sem_maximo (a linha existe, falta o máximo) · sem_tabela ·
+//           transicao (a tabela não vale: não classifica) · incompleta (falta a altura útil de uma torre)
+export function conferirLimite(pilha, limite) {
+  const inter = pilha.filter(e => e.papel === "torre");
+  const familia = limite ? fam(limite.torre_tipo) : null;
+  const r = { situacao: "sem_tabela", n: null, max: null, min: null, multiplo_m: null, torre_tipo: limite?.torre_tipo || null, quadros: null };
+  if (inter.some(e => e.subclasse === "adaptador" || (familia && e.torre_tipo && e.torre_tipo !== familia))) return { ...r, situacao: "transicao" };
+  if (!limite) return r;
+  const num = v => (v == null ? null : Number(v));
+  Object.assign(r, { max: num(limite.max_torres), min: num(limite.min_torres), multiplo_m: Number(limite.multiplo_m) });
+  if (inter.some(e => e.heff_m == null)) return { ...r, situacao: "incompleta" };
+  r.n = Math.round(inter.reduce((t, e) => t + e.heff_m * e.qtd, 0) / r.multiplo_m * 100) / 100;
+  if (r.min != null && r.n < r.min) return { ...r, situacao: "abaixo" };
+  if (r.max == null) return { ...r, situacao: "sem_maximo" };
+  if (r.n <= r.max) return { ...r, situacao: "ok" };
+  const acima = num(limite.torres_acima_quadro);
+  return { ...r, situacao: "excede", quadros: acima ? Math.ceil(Math.round((r.n - r.max) / acima * 1000) / 1000) : null };
+}
+
+// Monta a pilha e aplica o limite. Sem base ou sem decidir a torre base, limite = null (ainda não dá para cruzar os três).
+// Passou do máximo: a configuração volta ancorada e telescopada (e a pilha com a asa), sem depender da tela marcar.
+export function montarComLimite(config, dados, linhas, regraTorreBase = null) {
+  const decidido = !!config.base && (!!config.torre_base || !!config.sem_torre_base || regraTorreBase === "dispensada");
+  const linha = decidido ? acharLimite(linhas, { base: config.base, variante: config.base_variante, torre_base: config.torre_base, torre_base_2: config.torre_base_2 }) : null;
+  let r = montarPilha(config, dados), limite = decidido ? conferirLimite(r.pilha, linha) : null;
+  if (limite?.situacao === "excede" && !(config.telescopagem && config.ancorada)) {
+    config = { ...config, ancorada: true, telescopagem: true };
+    r = montarPilha(config, dados); limite = conferirLimite(r.pilha, linha);
+  }
+  return { config, ...r, limite, linha };
+}
+const br = v => String(v).replace(".", ",");
+export const textoAbaixo = l => `torres abaixo do mínimo da tabela: ${br(l.n)} de ${br(l.min)} (em torres de ${br(l.multiplo_m)} m)`;
+// Falta de dado aqui só avisa: a Engenharia marca à mão se é ancorada, como antes da tabela.
+export function avisosLimite({ config, pilha, limite, linha }) {
+  if (!limite || !pilha.some(e => e.papel === "torre")) return [];
+  const s = limite.situacao, a = [], semAsa = !pilha.some(e => e.papel === "asa");
+  if (s === "transicao") return [...(config.telescopagem && semAsa ? ["Telescopada sem elemento asa: a Engenharia confirma."] : []), "Com transição, o limite de torres da tabela não vale: a Engenharia define se é ancorada."];
+  if (config.com_asa && semAsa && !config.telescopagem) a.push("Sem elemento asa: a configuração padrão desta grua leva a asa.");
+  if (s === "sem_tabela") return [...a, "Sem limite de torres cadastrado para esta grua, base e torre base: marque à mão se é ancorada."];
+  if (s === "sem_maximo") a.push("Informe o máximo de torres desta combinação; até lá, marque à mão se é ancorada.");
+  if (linha?.obs) a.push(`Limite de torres: ${linha.obs}.`);
+  if (s === "excede") {
+    const tem = (config.quadros || []).reduce((t, q) => t + (Number(q.qtd) || 0), 0);
+    if (limite.quadros == null) a.push("Informe quantas torres podem ficar acima do quadro de ancoragem: a quantidade de quadros não foi calculada.");
+    else if (tem < limite.quadros) a.push(`Quadros de ancoragem: a tabela pede ${limite.quadros}, a configuração tem ${tem}.`);
+  }
+  return a;
 }
 
 const nome = e => e.rotulo || e.papel;
@@ -96,7 +157,8 @@ export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, 
   }
   // Telescopagem: asa e gaiola que abrace a família de alguma torre da pilha
   if (telescopagem) {
-    if (!pilha.some(e => e.papel === "asa")) informe.push("escolha o elemento asa da telescopagem");
+    // Com transição a asa pode sair (configuração especial): só avisa, em avisosLimite
+    if (!pilha.some(e => e.papel === "asa" || e.subclasse === "adaptador")) informe.push("escolha o elemento asa da telescopagem");
     if (!gaiola) informe.push("escolha a gaiola de telescopagem");
     else {
       const familias = [...new Set(pilha.filter(e => e.papel === "torre" || e.papel === "torre_base").map(e => e.torre_tipo).filter(Boolean))];
@@ -124,7 +186,8 @@ export function opcoesAbaixo(pecas, snuDeCima, filtro = () => true) {
 
 // Resumo da máquina (cartão e lista resumida)
 // gancho_m = do topo da torre até o gancho, por modelo (relacao_abas.gancho_m); sem ele a altura do gancho fica null
-export function resumoMaquina(config, validacao, base, gancho_m = null) {
+// limite = conferirLimite(): só entra no resumo quando informado
+export function resumoMaquina(config, validacao, base, gancho_m = null, limite = null) {
   const telesc = !!config.telescopagem;
   return {
     modelo: config.modelo || "", lanca_m: config.lanca_m ?? null, altura_m: validacao.altura_m,
@@ -133,6 +196,7 @@ export function resumoMaquina(config, validacao, base, gancho_m = null) {
     movel: base ? (base.movel == null ? null : !!base.movel) : null, telescopagem: telesc,
     valida: validacao.valida, pendencias: validacao.erros.length + validacao.informe.length,
     pendencias_lista: [...validacao.erros, ...validacao.informe],
+    ...(limite ? { torres: limite } : {}),
   };
 }
 

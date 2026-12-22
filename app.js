@@ -1,3 +1,4 @@
+// v7.4.0 - Configurador: máximo de torres por grua E base E torre base, contado em equivalentes (10 × 2,5 m = 5 × 5,0 m); passou = ancorada e telescopada; asa da configuração padrão, segunda torre base, carro 140HC, torre preferida, altura do gancho de mais 7 modelos; Cancelar das janelas não exige mais os campos obrigatórios; nova revisão em branco ou copiando a última, e apagar revisão em rascunho; projetos v1.5.
 // v7.3.0 - CRM no Kanban: contatos (A/C), responsável, próxima ação com data, atividades, validade, valor, espera, aceite, motivo da perda em lista, empreendimento e indicadores; revisão "sem mudança técnica"; projetos v1.4.
 // v7.2.0 - Projetos: anotações por cenário e por máquina (interna × ao cliente); altura do gancho; torres em lista com − / +; carros inferiores com a bitola no nome e regra da torre base; pendências por extenso; projetos v1.3, romaneio v2.6.
 // v7.1.1 - Kanban: trocar de quadro volta à 1ª coluna (no celular "Recebido do comercial" ficava escondida); a tela segue o cartão movido.
@@ -107,7 +108,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.3.0";
+const APP_VERSION = "v7.4.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -5273,14 +5274,18 @@ function renderProjeto() {
   });
   const ultima = revisoes[revisoes.length - 1];
   if (podeRevisar && p.status !== "pendencia" && (!ultima || ultima.status === "confirmada")) {
-    const b = eqEl("button", "pj-aba pj-nova", revisoes.length ? "+ Nova revisão (copia a última)" : "+ Começar revisão R1"); b.type = "button";
-    b.id = "pj-btn-revisao";
-    b.addEventListener("click", async () => {
-      const j = await projPost("revisao_nova", { projeto_id: p.id });
-      if (!j.ok) { pjStatus("Erro: " + j.error); return; }
-      abrirProjeto(p.id, j.revisao.id);
-    });
-    abas.appendChild(b);
+    const nova = (id, texto, copiar) => {
+      const b = eqEl("button", "pj-aba pj-nova", texto); b.type = "button"; b.id = id;
+      b.addEventListener("click", async () => {
+        abas.querySelectorAll(".pj-nova").forEach(x => { x.disabled = true; });
+        const j = await projPost("revisao_nova", { projeto_id: p.id, copiar });
+        if (!j.ok) { renderProjeto(); pjStatus("Erro: " + j.error); return; }
+        abrirProjeto(p.id, j.revisao.id);
+      });
+      abas.appendChild(b);
+    };
+    if (ultima) { nova("pj-btn-revisao-branco", "+ Nova revisão", false); nova("pj-btn-revisao", `+ Nova revisão copiando a R${ultima.numero}`, true); }
+    else nova("pj-btn-revisao", "+ Começar revisão R1", false);
   }
   renderRevisao();
   const h = pjEl("pj-historico"); h.replaceChildren();
@@ -5462,7 +5467,18 @@ function renderRevisao() {
     });
     const conf = eqEl("button", "pj-confirmar", "Confirmar revisão e avisar o Comercial"); conf.type = "button"; conf.id = "pj-btn-confirmar";
     conf.addEventListener("click", () => confirmarRevisao(rev, false));
-    ac.append(cen, conf);
+    // Só rascunho se apaga; depois de confirmada (enviada ao Comercial) não há este botão e o servidor recusa
+    const del = eqEl("button", "pj-apagar", `Apagar a R${rev.numero}`); del.type = "button"; del.id = "pj-btn-apagar-rev";
+    del.addEventListener("click", async () => {
+      const n = rev.cenarios.reduce((t, x) => t + x.maquinas.length, 0);
+      if (!confirm(`Apagar a revisão R${rev.numero}${n ? `, com ${n} ${n === 1 ? "máquina" : "máquinas"} e as anotações` : ""}? Não dá para desfazer.`)) return;
+      del.disabled = true;
+      const j = await projPost("revisao_excluir", { id: rev.id });
+      if (!j.ok) { del.disabled = false; pjStatus("Erro: " + j.error); return; }
+      await abrirProjeto(PJ.dados.projeto.id);
+      pjStatus(`Revisão R${j.excluida} apagada.${j.volta ? " A proposta voltou à Elaboração." : ""}`);
+    });
+    ac.append(cen, conf, del);
     const msg = eqEl("div"); msg.id = "pj-conf-msg"; msg.setAttribute("role", "alert");
     box.append(ac, msg);
   }
@@ -5474,6 +5490,7 @@ function dlResumo(r) {
     ["Modelo", r.modelo || "—"], ["Lança", r.lanca_m != null ? `${String(r.lanca_m).replace(".", ",")} m` : "—"],
     ["Altura do gancho", r.gancho_m != null ? fmtGancho(r.gancho_m) : r.altura_m != null ? "sem dado para este modelo" : "informe"],
     ["Altura até o topo da torre", r.altura_m != null ? fmtM(r.altura_m) : "informe"],
+    ...(r.torres ? [["Torres intermediárias", textoTorres(r.torres)]] : []),
     ["Ancorada", r.ancorada ? "Sim" : "Não"], ["Base", r.base ? (r.base_rotulo || r.base) + (r.base_variante ? ` (${r.base_variante})` : "") : "—"],
     ["Móvel ou estacionária", r.movel == null ? (r.base ? "informe" : "—") : r.movel ? "Móvel (sobre trilho)" : "Estacionária"],
     ["Telescopagem", r.telescopagem ? "Sim" : "Não"],
@@ -5481,6 +5498,19 @@ function dlResumo(r) {
   const dl = eqEl("dl", "pj-resumo");
   linhas.forEach(([k, v]) => { dl.appendChild(eqEl("dt", "", k)); dl.appendChild(eqEl("dd", "", v)); });
   return dl;
+}
+
+// Limite de torres (resumo.torres, do servidor): quantidade em equivalentes ao múltiplo da tabela da grua + base + torre base
+function textoTorres(t) {
+  const br = v => String(v).replace(".", ",");
+  if (t.situacao === "transicao") return "com transição, a tabela não vale";
+  if (t.situacao === "sem_tabela") return "sem limite cadastrado";
+  if (t.situacao === "incompleta") return "informe a altura útil das torres";
+  const un = ` (em torres de ${br(t.multiplo_m)} m)`;
+  if (t.situacao === "sem_maximo") return `${br(t.n)}${un}: informe o máximo`;
+  if (t.situacao === "abaixo") return `${br(t.n)}, abaixo do mínimo de ${br(t.min)}${un}`;
+  return `${br(t.n)} de ${br(t.max)}${un}: ` + (t.situacao === "ok" ? "dentro do limite"
+    : "passou do limite, ancorada e telescopada" + (t.quadros ? `, ${t.quadros} ${t.quadros === 1 ? "quadro" : "quadros"}` : ""));
 }
 
 function cartaoMaquina(m, edita) {
@@ -5579,7 +5609,7 @@ async function abrirMaquina(m, cen, edita) {
   const c = PJ.maq.config;
   c.torres = c.torres || []; c.opcionais = c.opcionais || []; c.quadros = c.quadros || [];
   c.inicio = c.inicio || "cima";
-  PJ.mod = null; PJ.calc = null; PJ.aberto = {};
+  PJ.mod = null; PJ.calc = null; PJ.excede = false; PJ.aberto = {};
   pjEl("pj-resultado").replaceChildren(); pjEl("pj-etapas").replaceChildren();   // não mostrar as escolhas da máquina anterior enquanto carrega
   pjEl("pj-maq-titulo").textContent = m ? (m.nome || `Grua ${m.numero}`) : "Nova máquina";
   pjEl("pj-maq-sub").textContent = edita ? "Cada escolha confere o encaixe e recalcula a lista." : "Somente leitura.";
@@ -5672,7 +5702,8 @@ function pjMelhorVao(p, c, snoBase, snuTopo) {
   vs.forEach(v => { if (v.nota != null && (melhor.nota == null || v.nota > melhor.nota)) melhor = v; });
   return melhor;
 }
-function listaTorres(c, tramos, snoBase, snuTopo, ed) {
+function listaTorres(c, tramos, snoBase, snuTopo, ed, preferida) {
+  const pref = p => String(p.torre_tipo || "").toUpperCase() === String(preferida || "-").toUpperCase();
   c.torres = c.torres.filter(t => t.codigo && t.qtd > 0);
   const box = eqEl("div", "pj-torres"), grupos = { sim: [], semDado: [], nao: [] };
   const qtdDe = cod => c.torres.reduce((n, t) => n + (t.codigo === cod ? Number(t.qtd) : 0), 0);
@@ -5686,7 +5717,7 @@ function listaTorres(c, tramos, snoBase, snuTopo, ed) {
     else { c.torres[i].qtd = Number(c.torres[i].qtd) + d; if (c.torres[i].qtd <= 0) c.torres.splice(i, 1); }
     pjMudou();
   };
-  [...tramos].sort((a, b) => (a.torre_subclasse === "adaptador") - (b.torre_subclasse === "adaptador")
+  [...tramos].sort((a, b) => (a.torre_subclasse === "adaptador") - (b.torre_subclasse === "adaptador") || pref(b) - pref(a)
     || String(a.torre_tipo || "").localeCompare(String(b.torre_tipo || ""), "pt-BR", { numeric: true }) || (b.heff_m || 0) - (a.heff_m || 0))
     .forEach(p => {
       const n = qtdDe(p.codigo), i = entrada(p.codigo);
@@ -5697,7 +5728,7 @@ function listaTorres(c, tramos, snoBase, snuTopo, ed) {
       const linha = eqEl("div", "pj-tl" + (n ? " tem" : "")); linha.dataset.codigo = p.codigo;
       const txt = eqEl("div", "pj-tl-txt");
       txt.append(eqEl("strong", "", String(p.descricao || p.codigo).replace(/\s*-\s*C[ÓO]D\..*$/i, "")),
-        eqEl("span", "", `${p.codigo_exibicao || p.codigo} · útil ${p.heff_m != null ? fmtM(p.heff_m) : "informe"}`));
+        eqEl("span", "", `${p.codigo_exibicao || p.codigo} · útil ${p.heff_m != null ? fmtM(p.heff_m) : "informe"}${pref(p) ? " · torre preferida" : ""}`));
       const unica = pjEncaixa(p.sno, p.snu) === false;   // adaptador: não encaixa nele mesmo
       const bt = (t, id, rot, off, f) => { const b = eqEl("button", "pj-tl-bt", t); b.type = "button"; b.id = `${id}-${p.codigo}`;
         b.disabled = !ed || off; b.setAttribute("aria-label", `${rot} ${p.descricao || p.codigo}`); b.addEventListener("click", f); return b; };
@@ -5749,7 +5780,7 @@ function listaTorres(c, tramos, snoBase, snuTopo, ed) {
 const fmtGancho = v => `${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",")} m`;
 const textoAltura = r => r.altura_m == null ? "altura: informe os dados que faltam" : r.gancho_m != null ? `gancho a ${fmtGancho(r.gancho_m)}` : `topo da torre a ${fmtM(r.altura_m)}`;
 function dicaTorres(c, altura) {
-  const n = (c.torre_base ? 1 : 0) + (c.torres || []).reduce((s, t) => s + (t.codigo ? Number(t.qtd) || 0 : 0), 0) + (c.telescopagem && c.asa ? 1 : 0);
+  const n = (c.torre_base ? 1 : 0) + (c.torre_base && c.torre_base_2 ? 1 : 0) + (c.torres || []).reduce((s, t) => s + (t.codigo ? Number(t.qtd) || 0 : 0), 0) + (c.asa ? 1 : 0);
   return `${n} ${n === 1 ? "elemento" : "elementos"} de torre · ${altura}`;
 }
 
@@ -5763,8 +5794,9 @@ function renderEtapas() {
   const variantes = baseNome?.variantes || [];
   const varEsc = variantes.length > 1 ? variantes.find(v => v.variante === c.base_variante) || null : null;
   const base = baseNome && varEsc ? { ...baseNome, ...varEsc } : baseNome;
-  const tb = pjPeca(c.torre_base);
+  const tb1 = pjPeca(c.torre_base), tb2 = tb1 && pjPeca(c.torre_base_2), tb = tb2 || tb1;   // tb = a de cima: é nela que a torre encaixa
   const ed = PJ.maq.edita;
+  const excede = PJ.calc?.resumo?.torres?.situacao === "excede";   // passou do máximo de torres: ancorada e telescopada
 
   // Grua: modelo e lança
   const mod = document.createElement("select"); mod.id = "pj-modelo"; mod.disabled = !ed;
@@ -5772,6 +5804,10 @@ function renderEtapas() {
   mod.addEventListener("change", async () => {
     c.modelo = mod.value; c.lanca_m = null; c.base = ""; c.base_variante = ""; c.lastro_t = null;
     if (c.modelo) await carregarModeloPj(c.modelo); else PJ.mod = null;
+    // Grua que leva a asa: já entra a da torre preferida, se houver uma só
+    const m = PJ.opc.modelos.find(x => x.aba === c.modelo) || {};
+    const asas = m.asa_padrao ? (PJ.mod?.pecas || []).filter(p => p.torre_subclasse === "telescopagem" && p.torre_tipo === m.torre_preferida) : [];
+    c.asa = asas.length === 1 ? asas[0].codigo : ""; PJ.calc = null;
     pjMudou();
   });
   const lan = document.createElement("select"); lan.id = "pj-lanca"; lan.disabled = !ed || !c.modelo;
@@ -5785,36 +5821,48 @@ function renderEtapas() {
 
   // Telescopagem: asa (encaixa sob a grua) e gaiola (abraça a família das torres)
   const telLb = pjCheck("pj-telesc", "Grua telescopável (asa e gaiola)", c.telescopagem, v => {
-    c.telescopagem = v; if (!v) { c.asa = ""; c.gaiola = ""; } pjMudou();
+    c.telescopagem = v; if (!v) { if (!modelo.asa_padrao) c.asa = ""; c.gaiola = ""; } pjMudou();
   });
+  if (excede) telLb.querySelector("input").disabled = true;
   let asaSel = null, gaiSel = null;
-  if (c.telescopagem) {
+  if (c.telescopagem || modelo.asa_padrao) {
     asaSel = selectPecas("pj-asa", pecas.filter(p => p.torre_subclasse === "telescopagem"), c.asa, aceitas, "abaixo");
+    if (!c.telescopagem || c.torres.some(t => pjPeca(t.codigo)?.torre_subclasse === "adaptador")) asaSel.options[0].text = "Sem asa";
     asaSel.addEventListener("change", () => { c.asa = asaSel.value; pjMudou(); });
+  }
+  if (c.telescopagem) {
     const fams = pjFamilias(c, tb);
     gaiSel = selectPecas("pj-gaiola", pecas.filter(p => p.torre_subclasse === "gaiola"), c.gaiola, fams.length ? fams : null, "acima");
     gaiSel.addEventListener("change", () => { c.gaiola = gaiSel.value; pjMudou(); });
   }
-  const telesc = etapa("Telescopagem", telLb, asaSel && pjLbl("Elemento asa", asaSel), gaiSel && pjLbl("Gaiola de telescopagem", gaiSel));
+  const telesc = etapa("Telescopagem", telLb, asaSel && pjLbl("Elemento asa", asaSel), gaiSel && pjLbl("Gaiola de telescopagem", gaiSel),
+    modelo.asa_padrao ? eqEl("p", "secao-info", "A configuração padrão desta grua leva a asa. Dá para tirar.") : null,
+    excede ? eqEl("p", "secao-info", "Passou do máximo de torres: telescopada.") : null);
 
   // Torres e adaptadores: nos dados de baixo para cima; na tela, na ordem de montagem escolhida
   const tramos = pecas.filter(p => ["torre", "adaptador"].includes(p.torre_subclasse));
-  const topoSnu = c.telescopagem && pjPeca(c.asa) ? pjPeca(c.asa).snu : aceitas;
+  const topoSnu = c.asa && pjPeca(c.asa) ? pjPeca(c.asa).snu : aceitas;
   // Torre base ainda não resolvida: não dá para conferir o encaixe por baixo
   const semTb = !tb && (c.sem_torre_base || base?.torre_base === "dispensada");
-  const torres = etapa("Torres e adaptadores", listaTorres(c, tramos, tb ? tb.sno : semTb ? base?.sno : null, topoSnu, ed));
+  const torres = etapa("Torres e adaptadores", listaTorres(c, tramos, tb ? tb.sno : semTb ? base?.sno : null, topoSnu, ed, modelo.torre_preferida));
 
   // Torre base
   const bases = pecas.filter(p => p.torre_subclasse === "base");
   const tbSel = c.inicio === "cima"
-    ? selectPecas("pj-torre-base", bases, c.torre_base, c.torres.length ? pjPeca(c.torres[0].codigo)?.snu : topoSnu, "abaixo")
+    ? selectPecas("pj-torre-base", bases, c.torre_base, tb2 ? tb2.snu : c.torres.length ? pjPeca(c.torres[0].codigo)?.snu : topoSnu, "abaixo")
     : selectPecas("pj-torre-base", bases, c.torre_base, base?.sno, "acima");
   // Regra do carro inferior: 500HC usa-se sem torre base; 630 EC-H exige; nos outros é escolha de quem configura
   const regraTb = base?.torre_base || null;
   if (regraTb !== "obrigatoria") tbSel.options[0].after(new Option("Sem torre base (a torre vai direto na base)", "sem"));
   if (!c.torre_base && (regraTb === "dispensada" || (c.sem_torre_base && regraTb !== "obrigatoria"))) tbSel.value = "sem";
-  tbSel.addEventListener("change", () => { c.sem_torre_base = tbSel.value === "sem"; c.torre_base = c.sem_torre_base ? "" : tbSel.value; pjMudou(); });
-  const torreBase = etapa("Torre base", tbSel, regraTb ? eqEl("p", "secao-info", regraTb === "dispensada"
+  tbSel.addEventListener("change", () => { c.sem_torre_base = tbSel.value === "sem"; c.torre_base = c.sem_torre_base ? "" : tbSel.value; if (!c.torre_base) c.torre_base_2 = ""; pjMudou(); });
+  // Duas torres base empilhadas (ex.: 140HC-S embaixo e 140HC em cima, no carro 140HC)
+  let tb2Sel = null;
+  if (tb1) {
+    tb2Sel = selectPecas("pj-torre-base-2", bases, c.torre_base_2, tb1.sno, "acima"); tb2Sel.options[0].text = "Nenhuma";
+    tb2Sel.addEventListener("change", () => { c.torre_base_2 = tb2Sel.value; pjMudou(); });
+  }
+  const torreBase = etapa("Torre base", tbSel, tb2Sel && pjLbl("Segunda torre base, em cima da primeira (opcional)", tb2Sel), regraTb ? eqEl("p", "secao-info", regraTb === "dispensada"
     ? "Este carro inferior se usa sem torre base." : "Este carro inferior exige torre base.") : null);
 
   // Base: carro inferior, chumbador ou cruciforme (Base de Dados Grua + dados de encaixe)
@@ -5847,6 +5895,7 @@ function renderEtapas() {
 
   // Opcionais: ancoragem (quadros pela família da torre) e peças avulsas (rádio, trilhos, vigas…)
   const ancLb = pjCheck("pj-ancorada", "Ancorada", c.ancorada, v => { c.ancorada = v; if (!v) c.quadros = []; pjMudou(); });
+  if (excede) ancLb.querySelector("input").disabled = true;
   const fams = pjFamilias(c, tb);
   const quadrosBox = eqEl("div", "pj-opcionais");
   if (c.ancorada) {
@@ -5891,7 +5940,7 @@ function renderEtapas() {
     });
     busca.append(inp, res);
   }
-  const opcionais = etapa("Opcionais", ancLb, quadrosBox, eqEl("p", "pj-sub", "Outras peças"), opcBox, busca);
+  const opcionais = etapa("Opcionais", ancLb, excede ? eqEl("p", "secao-info", "Passou do máximo de torres: ancorada.") : null, quadrosBox, eqEl("p", "pj-sub", "Outras peças"), opcBox, busca);
 
   const etapas = c.inicio === "cima" ? [grua, telesc, torres, torreBase, baseEt, opcionais] : [baseEt, torreBase, torres, telesc, grua, opcionais];
   etapas.forEach(e => box.appendChild(e));
@@ -5900,6 +5949,30 @@ function renderEtapas() {
 function configLimpa() {
   const c = PJ.maq.config;
   return { ...c, torres: c.torres.filter(t => t.codigo), opcionais: c.opcionais.filter(o => o.codigo && o.qtd > 0), quadros: c.quadros.filter(q => q.qtd > 0) };
+}
+
+// Passou do máximo de torres: marca ancorada e telescopada. Voltou ao limite: desmarca só o que o app marcou (c.auto) e
+// a telescopagem só se nada foi escolhido nela. Devolve true quando precisa calcular de novo.
+function aplicarLimitePj(j) {
+  const c = PJ.maq.config, ex = j.resumo.torres?.situacao === "excede", era = PJ.excede, a = { ...(c.auto || {}) };
+  PJ.excede = ex;
+  if (!PJ.maq.edita) return false;
+  const regra = PJ.opc.modelos.find(m => m.aba === c.modelo)?.asa_padrao;
+  let mexeu = false, refaz = false;
+  if (ex) {
+    ["ancorada", "telescopagem"].forEach(k => { if (!c[k]) { c[k] = true; a[k] = true; mexeu = true; } });
+  } else {
+    if (a.ancorada) { c.ancorada = false; c.quadros = []; refaz = true; }
+    if (a.telescopagem && !c.gaiola && (!c.asa || regra)) { c.telescopagem = false; refaz = true; }
+    delete a.ancorada; delete a.telescopagem;
+  }
+  if (Object.keys(a).length) c.auto = a; else delete c.auto;
+  if (mexeu || refaz || ex !== era) {
+    const foco = document.activeElement?.id;
+    renderEtapas();
+    if (foco) pjEl(foco)?.focus({ preventScroll: true });
+  }
+  return refaz;
 }
 
 function recalcularPj(agora) {
@@ -5913,6 +5986,7 @@ function recalcularPj(agora) {
     if (seq !== PJ.seq) return;   // houve outra mudança no meio
     if (!j.ok) { box.replaceChildren(eqEl("p", "eq-aviso", "Erro: " + j.error)); pjEl("pj-maq-dica").textContent = dicaTorres(PJ.maq.config, "altura não calculada"); return; }
     PJ.calc = j;
+    if (aplicarLimitePj(j)) { recalcularPj(true); return; }
     let est = null;
     if (j.pecas.length) { const e = await romPost("estoque_codigos", { codigos: j.pecas.map(p => p.codigo) }); if (e.ok) est = e; }
     if (seq !== PJ.seq) return;
@@ -5923,7 +5997,8 @@ function recalcularPj(agora) {
 function renderResultadoPj(j, est) {
   const box = pjEl("pj-resultado"); box.replaceChildren();
   const v = j.validacao;
-  pjEl("pj-maq-dica").textContent = dicaTorres(PJ.maq.config, textoAltura(j.resumo));
+  const lim = j.resumo.torres;
+  pjEl("pj-maq-dica").textContent = dicaTorres(PJ.maq.config, textoAltura(j.resumo)) + (["ok", "excede"].includes(lim?.situacao) ? ` · torres: ${textoTorres(lim)}` : "");
   box.appendChild(eqEl("p", v.valida ? "pj-ok" : "env-aviso", v.valida ? "Configuração completa: todas as peças encaixam." : "Configuração com pendências:"));
   if (v.erros.length || v.informe.length) {
     const ul = eqEl("ul", "pj-pend");
@@ -5933,7 +6008,7 @@ function renderResultadoPj(j, est) {
   }
   box.appendChild(eqEl("h4", "", "Resumo"));
   box.appendChild(dlResumo(j.resumo));
-  box.appendChild(eqEl("p", "secao-info", "Altura até o topo da torre = soma das alturas úteis (CAD-Planer). Altura do gancho = topo + a medida do modelo até o gancho, tirada da Base de Dados Grua (±0,1 m). Encaixar não quer dizer configuração aprovada pela estrutura."));
+  box.appendChild(eqEl("p", "secao-info", "Altura até o topo da torre = soma das alturas úteis (CAD-Planer). Altura do gancho = topo + a medida do modelo até o gancho, tirada do catálogo ou das planilhas (±0,1 m). Encaixar não quer dizer configuração aprovada pela estrutura."));
   if (j.pilha.length) {
     box.appendChild(eqEl("h4", "", "Pilha (de cima para baixo)"));
     const ol = eqEl("ol", "pj-pilha");

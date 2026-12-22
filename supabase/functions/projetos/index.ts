@@ -1,3 +1,6 @@
+// projetos v1.5 - Limite de torres por modelo E base E torre base (v7.4.0): passou do máximo = ancorada e telescopada; asa da
+//                 configuração padrão (relacao_abas.asa_padrao, dá para tirar); base que só existe em base_tipos também aparece no configurador.
+//                 Revisão nova em branco ou copiando a última; revisão em rascunho pode ser apagada (revisao_excluir).
 // projetos v1.4 - CRM no Kanban (v7.3.0): contatos, acompanhamento (responsável, próxima ação, validade, valor, espera,
 //                 empreendimento), atividades, aceite, motivo da perda em lista, "sem mudança técnica" e indicadores. Dados
 //                 comerciais só vão para o Comercial e o admin. Avisos de data saem na leitura do sino (não há agendador).
@@ -9,12 +12,12 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
-import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.4";
+const VERSION = "projetos-v1.5";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -149,7 +152,7 @@ async function dadosCrm(tx: Tx, pr: Record<string, unknown>, obra: Record<string
 
 // ---------- Dados do configurador ----------
 async function abaDoModelo(tx: Tx, modelo: string) {
-  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas, gancho_m from estoque.relacao_abas`;
+  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas, gancho_m, torre_preferida, asa_padrao from estoque.relacao_abas`;
   return abas.find(a => normNome(a.aba) === normNome(modelo)) || null;
 }
 const COLS_PECA = ["codigo", "codigo_exibicao", "descricao", "peso_kg", "comp_m", "snu", "sno", "heff_m", "torre_tipo", "torre_subclasse", "cad_pid"];
@@ -163,9 +166,10 @@ async function pecasPorCodigo(tx: Tx, codigos: string[]) {
 }
 
 // Calcula a máquina inteira (o servidor é a fonte: a tela só mostra o que volta daqui)
-async function calcular(tx: Tx, config: Record<string, unknown>) {
-  const modelo = txt(config.modelo);
+async function calcular(tx: Tx, pedido: Record<string, unknown>) {
+  const modelo = txt(pedido.modelo);
   const aba = modelo ? await abaDoModelo(tx, modelo) : null;
+  let config: Record<string, unknown> = { ...pedido, com_asa: !!aba?.asa_padrao };
   const relacaoItens = aba ? (await tx`select codigo_lbr, descricao, grupo, linha_planilha, gt, qtd
                                        from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
     .map(r => ({ codigo: r.codigo_lbr, descricao: r.descricao, grupo: r.grupo, linha: r.linha_planilha, gt: r.gt, qtd: r.qtd })) : [];
@@ -173,7 +177,8 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
                            where componente in ('base', 'lastro')`)
     .filter(r => normNome(r.modelo) === normNome(modelo))
     .map(r => ({ ...r, lastro_t: numOuNulo(r.lastro_t), quantidade: Number(r.quantidade) }));
-  const linhasBase = config.base ? await tx`select t.*, (select b.rotulo from estoque.bases b where lower(b.modelo) = lower(t.modelo) and lower(b.base) = lower(t.nome) limit 1) rotulo
+  const linhasBase = config.base ? await tx`select t.*, (select b.rotulo from estoque.bases b where lower(b.base) = lower(t.nome) and (lower(b.modelo) = lower(t.modelo) or b.rotulo is not null)
+      order by lower(b.modelo) = lower(t.modelo) desc limit 1) rotulo
     from estoque.base_tipos t where lower(t.modelo) = lower(${modelo}) and lower(t.nome) = lower(${txt(config.base)}) order by t.variante` : [];
   const { base, falta: baseFalta } = escolherVariante(linhasBase, txt(config.base_variante));
   const torres = Array.isArray(config.torres) ? config.torres as { codigo: string; qtd: number }[] : [];
@@ -193,23 +198,29 @@ async function calcular(tx: Tx, config: Record<string, unknown>) {
       opc.push({ codigo: txt(k.codigo_c), qtd: Number(k.qtd) * n, descricao: txt(k.nome), grupo: `QUADRO ANCORAGEM ${cj.classe}` });
     }
   }
-  const codigos = [txt(config.torre_base), txt(config.asa), txt(config.gaiola), ...torres.map(t => txt(t.codigo)), ...opc.map(o => txt(o.codigo)),
+  const codigos = [txt(config.torre_base), txt(config.torre_base_2), txt(config.asa), txt(config.gaiola), ...torres.map(t => txt(t.codigo)), ...opc.map(o => txt(o.codigo)),
                    ...relacaoItens.map(i => txt(i.codigo)), ...regras.map(r => txt(r.codigo))].filter(Boolean);
   const pecas = await pecasPorCodigo(tx, codigos);
   const baseT = base ? { ...base, heff_m: numOuNulo(base.heff_m), sno: base.sno || [] } : null;
-  const { pilha, erros } = montarPilha(config, { pecas, base: baseT, baseFalta });
+  // Limite de torres: modelo E base E torre base (estoque.limite_torres). Passou do máximo = ancorada e telescopada.
+  const linhasLim = config.base ? await tx`select * from estoque.limite_torres where lower(modelo) = lower(${modelo})` : [];
+  const mc = montarComLimite(config, { pecas, base: baseT, baseFalta }, linhasLim, linhasBase[0]?.torre_base || null);
+  const { pilha, erros, limite } = mc;
+  config = mc.config;
   const gaiola = config.telescopagem && config.gaiola ? pecas[chaveCodigo(config.gaiola)] || { codigo: txt(config.gaiola), sno: [] } : null;
   const validacao = validarPilha(pilha, { torresAceitas: aba?.torres_aceitas || [], telescopagem: !!config.telescopagem, gaiola, semTorreBase: !!config.sem_torre_base,
                                           torreBase: linhasBase[0]?.torre_base || null,
                                           ancorada: !!config.ancorada });
   validacao.erros.unshift(...erros);
+  const avisosLim = avisosLimite(mc);
+  if (limite?.situacao === "abaixo") validacao.erros.push(textoAbaixo(limite));
   if (!modelo) validacao.informe.unshift("escolha o modelo da grua");
   else if (!aba) validacao.erros.unshift(`modelo ${modelo} sem aba da RELAÇÃO no Supabase`);
   if (config.lanca_m == null || config.lanca_m === "") validacao.informe.unshift("escolha a lança");
   validacao.valida = !validacao.erros.length && !validacao.informe.length;
-  const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m));
+  const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m), limite);
   const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha });
-  return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosQuadro, ...lista.avisos] };
+  return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosLim, ...(base?.aviso_lista ? [txt(base.aviso_lista)] : []), ...avisosQuadro, ...lista.avisos] };
 }
 
 async function revisaoEditavel(tx: Tx, revisaoId: number) {
@@ -529,15 +540,43 @@ const MODOS: Record<string, Modo> = {
     const ult = await ultimaRevisao(tx, Number(pr.id));
     if (ult && ult.status === "rascunho") throw new Recusa(`a revisão R${ult.numero} ainda está em rascunho: edite-a ou confirme antes`);
     const numero = ult ? Number(ult.numero) + 1 : 1;
-    const rev = await criarRevisao(tx, c, Number(pr.id), numero, txt(p.obs), ult ? Number(ult.id) : null);
+    // copiar: false = em branco (Cenário 1 vazio); sem o campo copia a última, como o app antigo esperava
+    const origem = ult && p.copiar !== false ? ult : null;
+    const rev = await criarRevisao(tx, c, Number(pr.id), numero, txt(p.obs), origem ? Number(origem.id) : null);
     await tx`update estoque.projetos set status = 'em_engenharia', etapa = 'aguardando_engenharia', atualizado_em = now(),
                etapa_em = case when etapa = 'aguardando_engenharia' then etapa_em else now() end where id = ${pr.id}`;
     if (pr.etapa === "elaboracao") {
       await notificar(tx, c, "comercial", "revisao_engenharia", `A Engenharia reabriu: ${nomeObra(await obraEcliente(tx, Number(pr.obra_id)))}`,
                       `Revisão R${numero} aberta por ${c.usuario}: aguarde antes de seguir com a proposta`, Number(pr.id));
     }
-    await log(tx, c, pr.id, "revisao_nova", { numero, copiada_de: ult ? Number(ult.numero) : null });
+    await log(tx, c, pr.id, "revisao_nova", { numero, copiada_de: origem ? Number(origem.numero) : null, etapa_antes: pr.etapa });
     return { revisao: { ...rev, id: Number(rev.id) } };
+  },
+
+  // Só rascunho: confirmada já foi para o Comercial e não se apaga (revisaoEditavel recusa).
+  async revisao_excluir(tx, p, c) {
+    exigir(c, "engenharia");
+    const rev = await revisaoEditavel(tx, int(p.id) as number);
+    const projetoId = Number(rev.projeto_id);
+    if (rev.projeto_status === "pendencia") throw new Recusa("há pendência do Comercial em aberto: resolva antes de apagar a revisão");
+    // Quem abriu? A Engenharia grava "revisao_nova" na mesma transação da revisão (mesmo horário); a pedida pelo Comercial não tem esse registro
+    const [aberta] = await tx`select l.detalhe from estoque.projeto_log l join estoque.projeto_revisoes r on r.projeto_id = l.projeto_id and r.criado_em = l.em
+                              where r.id = ${rev.id} and l.acao = 'revisao_nova' limit 1`;
+    const [{ n }] = await tx`select count(*)::int n from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id where s.revisao_id = ${rev.id}`;
+    await tx`delete from estoque.projeto_revisoes where id = ${rev.id}`;
+    const ult = await ultimaRevisao(tx, projetoId);
+    // Reaberta pela Engenharia por cima de uma revisão já entregue: a proposta volta à Elaboração. Senão o pedido do Comercial continua valendo.
+    const antes = (aberta?.detalhe as Record<string, unknown> | undefined)?.etapa_antes ?? "elaboracao";
+    const volta = !!aberta && antes === "elaboracao" && ult?.status === "confirmada";
+    if (volta) await tx`update estoque.projetos set status = 'configurado', etapa = 'elaboracao', etapa_em = now(), atualizado_em = now() where id = ${projetoId}`;
+    else await tx`update estoque.projetos set status = 'solicitado', atualizado_em = now() where id = ${projetoId}`;
+    await log(tx, c, projetoId, "revisao_excluida", { numero: Number(rev.numero), maquinas: n });
+    if (volta) {
+      const [pr] = await tx`select obra_id from estoque.projetos where id = ${projetoId}`;
+      await notificar(tx, c, "comercial", "revisao_excluida", `Pode seguir com a proposta: ${nomeObra(await obraEcliente(tx, Number(pr.obra_id)))}`,
+                      `A Engenharia apagou a R${rev.numero}, que estava em rascunho: vale a R${ult.numero}`, projetoId);
+    }
+    return { excluida: Number(rev.numero), volta };
   },
 
   async cenario_salvar(tx, p, c) {
@@ -586,12 +625,16 @@ const MODOS: Record<string, Modo> = {
   // Opções do configurador: modelos; com modelo, bases, lastros, peças de torre (com encaixe) e quadros de ancoragem
   async configurador_opcoes(tx, p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
-    const modelos = (await tx`select aba, lancas, lanca_max, torres_aceitas from estoque.relacao_abas order by aba`)
+    const modelos = (await tx`select aba, lancas, lanca_max, torres_aceitas, torre_preferida, asa_padrao from estoque.relacao_abas order by aba`)
       .map(a => ({ ...a, lanca_max: numOuNulo(a.lanca_max), torres_aceitas: a.torres_aceitas || [] }));
     if (!txt(p.modelo)) return { modelos };
     const modelo = txt(p.modelo);
-    const linhasB = (await tx`select modelo, base, rotulo from estoque.bases order by base`).filter(b => normNome(b.modelo) === normNome(modelo));
-    const tipos = (await tx`select * from estoque.base_tipos`).filter(b => normNome(b.modelo) === normNome(modelo));
+    const todasB = await tx`select modelo, base, rotulo from estoque.bases order by base`;
+    const linhasB = todasB.filter(b => normNome(b.modelo) === normNome(modelo));
+    const tipos = (await tx`select * from estoque.base_tipos order by nome`).filter(b => normNome(b.modelo) === normNome(modelo));
+    // Base só em base_tipos (fora da Base de Dados Grua para este modelo): chumbador 120HC, bases da 85 EC-B
+    for (const t of tipos) if (!linhasB.some(b => normNome(b.base) === normNome(t.nome)))
+      linhasB.push({ modelo, base: t.nome, rotulo: todasB.find(b => b.rotulo && normNome(b.base) === normNome(t.nome))?.rotulo || null });
     // Uma entrada por base; versões (estacionária / sobre trilho) em "variantes". Versão única: os dados vão direto na base.
     const bases = linhasB.map(({ base: n, rotulo }) => {
       const vs = tipos.filter(x => normNome(x.nome) === normNome(n)).sort((a, b) => String(a.variante).localeCompare(String(b.variante)))
@@ -688,7 +731,7 @@ const MODOS: Record<string, Modo> = {
   },
 };
 
-const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "cenario_salvar", "anotacao_salvar", "maquina_salvar", "revisao_confirmar",
+const MODOS_GRAVACAO = ["pedido_criar", "cartao_mover", "revisao_nova", "revisao_excluir", "cenario_salvar", "anotacao_salvar", "maquina_salvar", "revisao_confirmar",
                         "crm_salvar", "atividade_salvar", "contato_salvar", "crm_config_salvar"];
 
 Deno.serve(async (req) => {

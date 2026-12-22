@@ -1,13 +1,13 @@
-<!-- index.html - v7.3.0 (CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.4.0 (Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.3.0" />
+  <meta name="app-version" content="v7.4.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.3.0" />
+  <link rel="stylesheet" href="style.css?v=7.4.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -968,7 +968,7 @@
           <textarea id="pj-acao-texto" rows="3"></textarea>
           <div id="pj-acao-campos"></div>
           <p id="pj-acao-erro" class="env-aviso" hidden></p>
-          <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-acao-ok">Confirmar</button></div>
+          <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button type="button" id="pj-acao-ok">Confirmar</button></div>
         </form>
       </dialog>
       <dialog id="pj-dlg-form" class="pj-dlg">
@@ -977,7 +977,7 @@
           <p id="pj-form-sub" class="secao-info"></p>
           <div id="pj-form-campos"></div>
           <p id="pj-form-erro" class="env-aviso" role="alert" hidden></p>
-          <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-form-ok">Salvar</button></div>
+          <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button type="button" id="pj-form-ok">Salvar</button></div>
         </form>
       </dialog>
       <dialog id="pj-dlg-nota" class="pj-dlg">
@@ -988,7 +988,7 @@
           <label class="campo-label" for="pj-nota-interna">Interna (não divulgar ao cliente)</label>
           <textarea id="pj-nota-interna" rows="4" class="pj-campo-int"></textarea>
           <p id="pj-nota-erro" class="env-aviso" hidden></p>
-          <div class="env-acoes"><button value="cancelar">Cancelar</button><button type="button" id="pj-nota-ok">Salvar</button></div>
+          <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button type="button" id="pj-nota-ok">Salvar</button></div>
         </form>
       </dialog>
       <dialog id="pj-dlg-ref" class="pj-dlg">
@@ -996,7 +996,7 @@
           <h3>Projeto de engenharia</h3>
           <p class="secao-info">Cole o caminho de rede (\\servidor\pasta\projeto.pdf) ou o link do Drive do desenho feito para esta configuração. Só o texto fica gravado: o arquivo continua onde está.</p>
           <input id="pj-ref-texto" placeholder="\\servidor\projetos\obra\grua1.pdf ou https://…" />
-          <div class="env-acoes"><button value="cancelar">Cancelar</button><button value="ok" id="pj-ref-ok">Usar</button></div>
+          <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" id="pj-ref-ok">Usar</button></div>
         </form>
       </dialog>
     </section>
@@ -1036,7 +1036,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.3.0"></script>
+  <script src="app.js?v=7.4.0"></script>
 </body>
 </html>
 

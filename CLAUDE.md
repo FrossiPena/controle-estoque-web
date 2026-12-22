@@ -149,6 +149,8 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   exige toda máquina válida (sem projeto só com `confirmar_sem_projeto`) e avisa o grupo comercial. `notificacoes` (por grupo
   ou usuário) + `notificacao_lidas`. Log em `projeto_log`. O servidor calcula a máquina (`calcular` → `_shared/grua.mjs`); o
   "Disponível" vem da romaneio (`estoque_codigos`, mesmo `statusEstoque` do painel Torres; livro vazio = "sem saldo lançado").
+  `revisao_nova` (`copiar: false` = em branco; senão copia a última) e `revisao_excluir` (v7.4.0): **só rascunho**; confirmada nunca se apaga. Se a Engenharia a abriu
+  por cima de uma confirmada, a proposta volta à Elaboração e o Comercial é avisado; se foi pedida pelo Comercial, o pedido continua aberto.
 - **Kanban de propostas** (v7.1.0, migration `20261223120000_kanban_propostas.sql`, projetos v1.2): cartão = linha de `projetos` = uma
   proposta da obra (`proposta_numero`; `origem_id` = fork). Dois quadros sobre o mesmo cartão: `etapa` (Comercial: dados_iniciais →
   aguardando_engenharia → elaboracao → aguardando_aprovacao → envio → followup → preparar_as → emitir_as; revisao; perdido) e `status`
@@ -189,9 +191,9 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   e carregados em 2026-12-21 (migration `20261222130000_fase2_encaixe.sql`, log `cadplaner-fase2`). Base com mais de uma versão
   (`variante` = estacionária / sobre trilho: todos os carros inferiores): o configurador pergunta (`config.base_variante`,
   `escolherVariante`, projetos v1.1). Sem dado, mostram "informe": CHUMBADOR REINF 256HC (**a discutir com o usuário**, não usar
-  analogia), CHUMBADOR 630, CHUMBADOR genérico da 280 EC-H 12 e adaptador
-  C062.072-335.111. Limites: a lista de peças da base não muda com a versão; 85 EC-B sem bases no
-  configurador (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
+  analogia), CHUMBADOR genérico da 280 EC-H 12 e adaptador
+  C062.072-335.111. Limites: a lista de peças da base não muda com a versão; na 85 EC-B a lista
+  sai sem as peças da base (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
@@ -221,8 +223,77 @@ Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no 
   9 torres: 54,7 no programa, 56,0 confirmado pelo usuário; 85 EC-B: 1,5 m a mais que a planilha). Não há a cota do gancho no banco
   (`DELTAHH` = 0 em todas as peças): `relacao_abas.gancho_m` só com altura de catálogo ou da planilha. Sem dado estrutural (`STATIKREF` vazio): encaixar não quer dizer configuração aprovada.
 
+## Seleção técnica de máquina (premissas do usuário, 2026-12-22)
+**Implementado na v7.4.0** (migration `20261227120000_limite_torres.sql`, projetos v1.5). O encaixe é do SNU/SNO (não usar a lógica
+"pé, perna, tronco, cabeça" da planilha) e a altura é a soma da pilha + `gancho_m`. O que a tabela `estoque.limite_torres` acrescenta é o
+máximo de torres: **modelo E base E torre base** (versão da base opcional; null = todas) → `max_torres`, em **equivalentes** ao `multiplo_m`
+(10 × 2,5 m 120HC = 5 × 5,0 m). `torres_base` = Códigos C equivalentes (vazio = sem torre base); `torres_base_2` = a segunda, empilhada em cima (`config.torre_base_2`; ex.: 140HC-S + 140HC); a base reforçada não entra sem dado próprio.
+Regras puras em `_shared/grua.mjs`: `acharLimite`, `conferirLimite` (ok/excede/abaixo/sem_maximo/sem_tabela/transicao/incompleta),
+`montarComLimite` (excede → a configuração volta ancorada e telescopada), `avisosLimite`. **A asa não conta** no máximo (só torres normais; decisão
+do usuário). Sem limite cadastrado só avisa e a Engenharia marca à mão. Tela: `aplicarLimitePj` marca e trava "Ancorada" e "telescopável" e,
+ao voltar ao limite, desmarca só o que o app marcou (`config.auto`). `relacao_abas.torre_preferida` (1ª na lista) e `asa_padrao` (130, 132, 160, 200).
+Cada grua tem uma **configuração padrão de catálogo**, com:
+1. **Asa na configuração padrão?** Em algumas gruas ela vai mesmo sem telescopar (130 EC-B…). É padrão, **não trava**: dá para tirar, por
+   exemplo com elemento de transição (sem asa só avisa; telescopada sem transição pede a asa). O catálogo já soma a asa na altura com zero
+   torres; na planilha o usuário a tirou de propósito para somar à parte, como faz o app (160: 14,3 no catálogo = 11,8 + asa 2,5).
+2. **Torre preferencial**: a que a grua usa de fato, mesmo que outra encaixe (ex.: 200 EC-H 10 e 202 EC-B 10 usam 185HC, embora a 256HC encaixe).
+   Encaixar (SNU/SNO) não quer dizer ser a padrão.
+3. **Altura = constante + nº de torres × comprimento da torre.** Constante = altura do gancho com **zero torres** na tabela do catálogo,
+   por grua + tipo de base (carro móvel, carro estacionário, chumbador) + torre base. Se a tabela não começa em zero (há gruas com
+   mínimo de 1 torre), descontar da primeira altura as torres dela. Cuidado com o múltiplo da tabela (na 120HC, 2,5 m ou 5,0 m).
+4. **Mínimo e máximo de torres** por grua + tipo de base + torre base: é a base que manda na altura máxima.
+5. **Passou do máximo → a grua é automaticamente ancorada e telescopada.** Abaixo do máximo a telescopagem é opcional (às vezes
+   facilita a montagem): nunca deduzir "não telescopada" pela altura.
+6. **Com elemento de transição, o mínimo/máximo da tabela não vale**: não classificar sozinho.
+Os limites vêm da tabela de catálogo que o usuário manda; grua sem tabela = "informe", nunca analogia. A Base de Dados Grua não
+serve de máximo (na 110 EC-B vai a 16 torres no carro, uma acima do catálogo).
+
+**110 EC-B 6 com torre 120HC** (catálogo, imagem enviada em 2026-12-22; torres contadas em elementos de 2,5 m; mínimo 0 em todas):
+
+| Base | Torre base | Constante (0 torres) | Máx. de torres | Altura máx. |
+|---|---|---|---|---|
+| Carro 120HC móvel (4,5 m) | 6,85 m | 10,5 | 15 | 48,0 |
+| Carro 120HC móvel (4,5 m) | 10,0 m | 13,6 | 15 | 51,1 |
+| Carro 120HC estacionário (4,0 m) | 6,85 m | 10,0 | 15 | 47,5 |
+| Carro 120HC estacionário (4,0 m) | 10,0 m | 13,1 | 15 | 50,6 |
+| Chumbador (0,22 m) | 6,85 m | 6,2 | 16 | 46,2 |
+| Chumbador (0,22 m) | 10,0 m | 9,3 | 15 | 46,8 |
+
+- As notas de rodapé 1) a 4) dessa tabela eram de uma norma antiga: ignorar (usuário).
+- Equivale a `gancho_m` = −0,88: base + torre base − 0,88 reproduz as seis constantes, arredondadas a 0,1 m (gravado pela migration).
+- As alturas da 110 na Base de Dados Grua são do carro **estacionário** (10,0 e 13,1 com zero torres). A linha "23,01" está errada:
+  é 23,1 e leva 2 torres de 5,0 m; a planilha traz 1 de 5,0 m + 1 de 2,5 m.
+- Chumbador 120HC: só em `base_tipos` (110, 130, 132, 160; 0,22 m no catálogo e no CAD-Planer). Peças: 4 × C026.001-372.111
+  (MachineCard da GT-01). `configurador_opcoes` passou a mostrar também as bases que só existem em `base_tipos` (por isso a 85 EC-B agora tem bases).
+
+**Planilha de referência do usuário** (`CALCULO_COMERCIAL_R26_ROSSI.xlsm`, lida em 2026-12-22; não finalizada, **só referência**):
+- `1D_TORRE` grua → famílias de torre (a 1ª é a preferida); `1D_BASE` grua → bases; `1D_TBS` família → torres base; `2D_TORRE` família →
+  tramos. Essas quatro **já existem no banco** (`relacao_abas.torres_aceitas`, `base_tipos`, `pecas.torre_tipo`/`torre_subclasse`): não copiar.
+  Só a aba `Altura` traz dado novo: por grua × (base + torre base) → altura com zero torres (h0), múltiplo, limite autoestável em nº de
+  torres e nº de torres acima do último quadro de ancoragem. Não traz o mínimo de torres nem a 1000 EC-H.
+- Conta da aba `INSERIR_EQUIPAMENTO`: n = Σ (comprimento ÷ múltiplo) de todos os tramos (torre de 5 m na 120HC = 2; a fórmula soma também a asa, mas o limite não a conta);
+  altura = h0 + Σ comprimentos (+ acréscimo se móvel); quadros = arredonda para cima ((n − limite) ÷ torres acima do quadro); ancorada → gaiola obrigatória.
+- Configuração padrão por grua está na macro `btnCraneSTD_Click`: asa em 130 EC-B, 132 EC-H, 160 EC-B e 200 EC-H; sem asa em 71, 85, 110,
+  202, 280, 550 e 630. Torre base padrão: 110 = 120HC 10 m; 130 e 160 = 140HC 10 m; 132 = 120HC 6,85 m; 200 e 202 = 185HC 8,85 m; 280 = 256HC 12,4 m; 550 e 630 = sem.
+- Conferência com a pilha do app (h0 − base − torre base = `gancho_m`): 110 −0,88 · 130 −1,10 · 132 +1,65 a +1,78 · 200 +2,20 a +2,34 ·
+  202 −1,90 a −1,95 · 280-16 igual à 280-12 · 160 −2,20 (11,80 = estacionário; 12,31 é o estudo com o carro sobre trilho).
+- Não copiar sem corrigir: 130 no chumbador 120HC com base 140HC = 11,6 (ainda tem a asa; sem ela 9,1); colunas "torres anc." de 550/630 no chumbador 500HC
+  (76,6 e 53,69 são alturas); acréscimo móvel fixo de 0,5 m (certo só no carro 120HC; pelo CAD-Planer 0,32 no 185HC e 0,65 no 256HC; nas de 10 m a planilha usa 1,3, e são 1,19/1,20);
+  a Base de Dados Grua traz 8 na 85 cruciforme e 10 na 550 no carro 630: valem 9 e 11.
+
+**Carro inferior 140HC** (C050.020-310, código 9 932833201; GT-07 e GT-24): variação do 120HC, base da 110, 130, 132 e 160 só em `base_tipos`. No CAD-Planer é o
+16 HC 175 UCm-0460r (4,000 m estacionário, 4,994 m sobre trilho). Torres base aceitas (usuário): carro 120HC = 120HC e 140HC; carro 140HC = 120HC, 140HC e 140HC-S
+(por isso o `snu` da 140HC-S é só "140HC-S"). Peças em `config_regras` tiradas das MachineCards; faltam pés fixos/trucks (`base_tipos.aviso_lista`).
+**Chumbador 630** (CAD-Planer 10110000, 0,20 m): chumbador e carro 630 são parafusados e só recebem a torre base 630 (pé parafusado, cabeça pinada como as
+torres 500HC); `torre_base` = obrigatoria. Sem as peças no cadastro (o configurador avisa).
+**Máximos confirmados pelo usuário em 2026-12-22:** no chumbador 630, 12 na 550 e 10 na 630; 85 na cruciforme = 9; 550 no carro 630 = 11; 160 no carro 140HC com base 140HC = 12.
+**Sem máximo cadastrado (perguntar, não deduzir):** 1000 EC-H, 110 e 132 no carro 140HC, 130 no carro 140HC com uma torre base só, bases com
+adaptador e CHUMBADOR REINF 256HC. 200/202 com carro ou chumbador 256HC estão na planilha, mas essas bases não estão no cadastro da grua: não carregados.
+Sem `gancho_m`: 1000 EC-H. Torres acima do quadro faltam nas de 500HC em chumbador, no carro 630 e no chumbador 630. A 130 com 140HC-S + 140HC dá 0,27 m a mais no app que na planilha (25,40 × 25,13).
+
 ## Frontend
 - Chamadas ao backend sempre via `apiGet`/`netFetch` (credenciais, "acesso negado" e sinal de comunicação).
+- Janela (`<dialog>`) com campo obrigatório: o botão Cancelar precisa de `formnovalidate`, senão não fecha.
 - Dados vindos da planilha entram no DOM com `textContent`, não `innerHTML`.
 
 ## Mapa do código

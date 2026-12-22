@@ -146,6 +146,16 @@ const assert = require("assert");
   const pl630 = g.montarPilha({ base: "CARRO INFERIOR 630", torre_base: "C048002336000", torres: [{ codigo: "C053002332111", qtd: 1 }] }, { pecas: p630, base: b630 }).pilha;
   v = g.validarPilha(pl630, { torresAceitas: a550, torreBase: "obrigatoria" });
   assert.ok(v.valida && Math.abs(v.altura_m - 25.5) < 1e-9, JSON.stringify(v));
+  // Chumbador 630 (0,20 m): torre base 630 obrigatória; máximo de 12 torres na 550 e 10 na 630 (usuário). A 500HC não vai direto nele
+  const ch630 = { nome: "CHUMBADOR 630", heff_m: 0.2, sno: ["24HC630r", "630ECH"] };
+  for (const [max, gancho, h0] of [[12, 0.77, 13.4], [10, 1.07, 13.7]]) {
+    const lim = [{ base: "CHUMBADOR 630", torres_base: ["C048002336000"], torre_tipo: "500HC", multiplo_m: 5.8, max_torres: max }];
+    const com = n => g.montarComLimite({ base: ch630.nome, torre_base: "C048002336000", torres: n ? [{ codigo: "C053002332111", qtd: n }] : [] }, { pecas: p630, base: ch630 }, lim, "obrigatoria");
+    const z = com(0); assert.strictEqual(Math.round(g.resumoMaquina(z.config, g.validarPilha(z.pilha, { torresAceitas: a550 }), null, gancho).gancho_m * 10) / 10, h0);
+    assert.deepStrictEqual([com(max).limite.situacao, com(max + 1).limite.situacao], ["ok", "excede"]);
+  }
+  v = g.validarPilha(g.montarPilha({ base: ch630.nome, sem_torre_base: true, torres: [{ codigo: "C053002332111", qtd: 1 }] }, { pecas: p630, base: ch630 }).pilha, { torresAceitas: a550, semTorreBase: true, torreBase: "obrigatoria" });
+  assert.ok(!v.valida && v.erros.some(e => /não encaixa/.test(e)) && v.informe.some(t => /exige/.test(t)));
   assert.strictEqual(pl630[0].rotulo, "Carro inferior 630 EC-H 10 × 10 m");
   v = g.validarPilha(g.montarPilha(c550, { pecas: t500, base }).pilha, { torresAceitas: a550, semTorreBase: true });
   assert.ok(!v.valida && v.erros.some(e => /não encaixa sobre/.test(e)), "sem torre base não dispensa o encaixe");
@@ -166,5 +176,101 @@ const assert = require("assert");
   const rs = g.resumoMaquina({ ...cfg, base_variante: "sobre trilho" }, v, ev.base);
   assert.ok(rs.movel === true && rs.base_variante === "sobre trilho");
 
-  console.log("ok grua: encaixe, pilha, altura, informe, telescopagem, opções, resumo, versão da base, lista e estoque");
+  // ---------- Limite de torres: modelo E base E torre base ----------
+  // Tabela do catálogo da 110 EC-B com torre 120HC (imagem do usuário): altura com zero torres e máximo, por base e torre base
+  const t120 = {
+    C041002336111: { codigo: "C041002336111", snu: ["120HC"], sno: ["120HC"], heff_m: 6.85, torre_tipo: "120HC", torre_subclasse: "base" },
+    C041003336111: { codigo: "C041003336111", snu: ["120HC"], sno: ["120HC"], heff_m: 10, torre_tipo: "120HC", torre_subclasse: "base" },
+    C041002332111: { codigo: "C041002332111", snu: ["120HC"], sno: ["120HC"], heff_m: 2.5, torre_tipo: "120HC", torre_subclasse: "torre" },
+    C041003332111: { codigo: "C041003332111", snu: ["120HC"], sno: ["120HC"], heff_m: 5, torre_tipo: "120HC", torre_subclasse: "torre" },
+    C067001335111: { codigo: "C067001335111", snu: ["120HC"], sno: ["120HC"], heff_m: 2.5, torre_tipo: "120HC", torre_subclasse: "telescopagem" },
+    CADAPT: { codigo: "CADAPT", snu: ["256HC"], sno: ["120HC"], heff_m: 0.44, torre_subclasse: "adaptador" },
+  };
+  const T25 = "C041002332111", T50 = "C041003332111";
+  const L = (base, tb, max, mais = {}) => ({ base, torres_base: tb, torre_tipo: "120HC", multiplo_m: 2.5, min_torres: 0, max_torres: max, torres_acima_quadro: 16, ...mais });
+  const lim110 = [L("CARRO INFERIOR 120HC", ["C041002336111"], 15), L("CARRO INFERIOR 120HC", ["C041003336111"], 15),
+                  L("CHUMBADOR 120HC", ["C041002336111"], 16), L("CHUMBADOR 120HC", ["C041003336111"], 15)];
+  const bs = (nome, heff_m) => ({ nome, heff_m, sno: ["120HC"] });
+  const monta = (base, tb, torres, mais = {}) => g.montarComLimite({ base: base.nome, torre_base: tb, torres, ...mais }, { pecas: t120, base }, lim110);
+  const h = m => { const x = g.resumoMaquina(m.config, g.validarPilha(m.pilha, { torresAceitas: ["120HC"] }), null, -0.88, m.limite); return Math.round(x.gancho_m * 10) / 10; };
+  const movel = bs("CARRO INFERIOR 120HC", 4.5), estac = bs("CARRO INFERIOR 120HC", 4), chumb = bs("CHUMBADOR 120HC", 0.22);
+  for (const [b, tb, h0, hmax, max] of [[movel, "C041002336111", 10.5, 48, 15], [movel, "C041003336111", 13.6, 51.1, 15], [estac, "C041002336111", 10, 47.5, 15],
+    [estac, "C041003336111", 13.1, 50.6, 15], [chumb, "C041002336111", 6.2, 46.2, 16], [chumb, "C041003336111", 9.3, 46.8, 15]]) {
+    assert.strictEqual(h(monta(b, tb, [])), h0, `${b.nome} ${b.heff_m} ${tb}: zero torres`);
+    const m = monta(b, tb, [{ codigo: T25, qtd: max }]);
+    assert.strictEqual(h(m), hmax, `${b.nome} ${b.heff_m} ${tb}: máximo`);
+    assert.deepStrictEqual([m.limite.situacao, m.limite.n, m.limite.max, !!m.config.ancorada], ["ok", max, max, false]);
+    assert.strictEqual(monta(b, tb, [{ codigo: T25, qtd: max + 1 }]).limite.situacao, "excede");
+  }
+  // Exemplo do usuário: estacionário, torre base de 10 m, 10 torres de 2,5 m = 38,1 m; e 10 × 2,5 m = 5 × 5,0 m
+  const dez = monta(estac, "C041003336111", [{ codigo: T25, qtd: 10 }]), cinco = monta(estac, "C041.003-336.111", [{ codigo: T50, qtd: 5 }]);
+  assert.deepStrictEqual([h(dez), h(cinco)], [38.1, 38.1]);
+  assert.deepStrictEqual(dez.limite, cinco.limite, "equivalentes");
+  assert.strictEqual(cinco.limite.n, 10);
+  // Passou do máximo: ancorada e telescopada sozinha, asa entra na pilha mas não conta no limite, quadros = (n − máx.) ÷ torres acima, para cima
+  let mx = monta(estac, "C041003336111", [{ codigo: T50, qtd: 8 }], { asa: "C067001335111" });
+  assert.ok(mx.config.ancorada && mx.config.telescopagem && mx.pilha.some(e => e.papel === "asa"));
+  assert.deepStrictEqual([mx.limite.n, mx.limite.quadros], [16, 1]);
+  assert.ok(g.avisosLimite(mx).some(a => /pede 1, a configuração tem 0/.test(a)));
+  assert.strictEqual(monta(estac, "C041003336111", [{ codigo: T25, qtd: 31 }]).limite.quadros, 1);
+  assert.strictEqual(monta(estac, "C041003336111", [{ codigo: T25, qtd: 32 }]).limite.quadros, 2);
+  // Telescopada abaixo do máximo continua sendo escolha: não vira ancorada
+  mx = monta(estac, "C041003336111", [{ codigo: T25, qtd: 4 }], { telescopagem: true, asa: "C067001335111" });
+  assert.deepStrictEqual([mx.limite.situacao, mx.limite.n, !!mx.config.ancorada, mx.config.telescopagem], ["ok", 4, false, true]);
+  mx = monta(estac, "C041003336111", [{ codigo: T25, qtd: 15 }], { telescopagem: true, asa: "C067001335111" });
+  assert.deepStrictEqual([mx.limite.situacao, mx.limite.n], ["ok", 15], "15 torres + asa = no limite");
+  // 160 EC-B (exemplo do usuário): 14,3 m de catálogo com zero torres e a asa; 12 torres de 2,5 m = 44,3 m, no limite
+  const l160 = [L("CARRO INFERIOR 120HC", ["C041003336111"], 12, { min_torres: null })];
+  for (const [n, alt, sit] of [[0, 14.3, "ok"], [12, 44.3, "ok"], [13, 46.8, "excede"]]) {
+    const m = g.montarComLimite({ base: "CARRO INFERIOR 120HC", torre_base: "C041003336111", com_asa: true, asa: "C067001335111", torres: [{ codigo: T25, qtd: n }].filter(t => t.qtd) }, { pecas: t120, base: estac }, l160);
+    const x = g.resumoMaquina(m.config, g.validarPilha(m.pilha, { torresAceitas: ["120HC"] }), null, -2.2, m.limite);
+    assert.deepStrictEqual([Math.round(x.gancho_m * 10) / 10, m.limite.situacao, m.limite.n], [alt, sit, n]);
+  }
+  // Asa da configuração padrão: entra sem telescopar; sem ela só avisa
+  assert.ok(monta(estac, "C041003336111", [], { com_asa: true, asa: "C067001335111" }).pilha.some(e => e.papel === "asa"));
+  assert.ok(!monta(estac, "C041003336111", [], { asa: "C067001335111" }).pilha.some(e => e.papel === "asa"));
+  mx = monta(estac, "C041003336111", [{ codigo: T25, qtd: 2 }], { com_asa: true });
+  assert.ok(g.avisosLimite(mx).some(a => /configuração padrão desta grua leva a asa/.test(a)));
+  // Telescopada com transição e sem asa: não bloqueia, avisa; sem transição, pede a asa
+  const gai = { codigo: "G", sno: ["120HC"] }, op = { torresAceitas: ["120HC"], telescopagem: true, gaiola: gai };
+  const b256 = { nome: "CARRO INFERIOR 256HC", heff_m: 4.3, sno: ["256HC"] };
+  mx = g.montarComLimite({ base: b256.nome, sem_torre_base: true, telescopagem: true, torres: [{ codigo: "CADAPT", qtd: 1 }, { codigo: T25, qtd: 2 }] }, { pecas: t120, base: b256 }, lim110);
+  v = g.validarPilha(mx.pilha, { ...op, semTorreBase: true });
+  assert.ok(v.valida, JSON.stringify(v));
+  assert.ok(g.avisosLimite(mx).some(a => /sem elemento asa/.test(a)));
+  assert.ok(g.validarPilha(monta(estac, "C041003336111", [{ codigo: T25, qtd: 2 }], { telescopagem: true }).pilha, op).informe.some(t => /elemento asa/.test(t)));
+  // Transição: não classifica, mesmo com torres de sobra; sem tabela, sem máximo e abaixo do mínimo
+  mx = monta(estac, "C041003336111", [{ codigo: "CADAPT", qtd: 1 }, { codigo: T25, qtd: 30 }]);
+  assert.deepStrictEqual([mx.limite.situacao, !!mx.config.ancorada], ["transicao", false]);
+  mx = monta(bs("CARRO INFERIOR 256HC", 4.3), "C041003336111", [{ codigo: T25, qtd: 30 }]);
+  assert.deepStrictEqual([mx.limite.situacao, !!mx.config.ancorada], ["sem_tabela", false]);
+  assert.ok(g.avisosLimite(mx).some(a => /Sem limite de torres/.test(a)));
+  assert.strictEqual(g.montarComLimite({ base: "CARRO INFERIOR 120HC", torres: [] }, { pecas: t120, base: estac }, lim110).limite, null, "torre base não decidida");
+  const uma = (mais, torres) => g.montarComLimite({ base: "B", sem_torre_base: true, torres }, { pecas: t120, base: bs("B", 1) }, [L("B", [], 3, mais)]);
+  assert.strictEqual(uma({ max_torres: null }, [{ codigo: T25, qtd: 9 }]).limite.situacao, "sem_maximo");
+  assert.strictEqual(uma({ min_torres: 1 }, []).limite.situacao, "abaixo");
+  assert.strictEqual(uma({ torres_acima_quadro: null }, [{ codigo: T25, qtd: 9 }]).limite.quadros, null);
+  // Duas torres base empilhadas (160 e 130 na planilha: 140HC-S + 140HC no carro 140HC). O carro 120HC não aceita a 140HC-S
+  const S140 = "C041003338111", N140 = "C041070338111";
+  const p140 = { ...t120, [S140]: { codigo: S140, snu: ["140HC-S"], sno: ["120HC", "140HC"], heff_m: 10, torre_tipo: "140HC-S", torre_subclasse: "base" },
+                 [N140]: { codigo: N140, snu: ["120HC", "140HC"], sno: ["120HC", "140HC"], heff_m: 10, torre_tipo: "140HC", torre_subclasse: "base" } };
+  const c140 = { nome: "CARRO INFERIOR 140HC", heff_m: 4, sno: ["120HC", "140HC", "140HC-S"] }, c120 = { nome: "CARRO INFERIOR 120HC", heff_m: 4, sno: ["120HC", "140HC"] };
+  const l140 = [L(c140.nome, [S140], 11, { torres_base_2: [N140], min_torres: null }), L(c140.nome, [N140], 12, { min_torres: null })];
+  const m140 = (b, cfg) => { const m = g.montarComLimite({ base: b.nome, com_asa: true, asa: "C067001335111", ...cfg }, { pecas: p140, base: b }, l140);
+    const val = g.validarPilha(m.pilha, { torresAceitas: ["120HC"] }); return { m, val, h: Math.round(g.resumoMaquina(m.config, val, null, -2.2, m.limite).gancho_m * 10) / 10 }; };
+  let d = m140(c140, { torre_base: S140, torre_base_2: N140, torres: [] });
+  assert.deepStrictEqual([d.val.valida, d.h, d.m.limite.max], [true, 24.3, 11], JSON.stringify(d.val));   // planilha: 24,3 com a asa
+  d = m140(c140, { torre_base: N140, torres: [{ codigo: T25, qtd: 12 }] });
+  assert.deepStrictEqual([d.val.valida, d.h, d.m.limite.situacao], [true, 44.3, "ok"]);
+  assert.ok(m140(c120, { torre_base: S140, torres: [] }).val.erros.some(e => /não encaixa/.test(e)), "140HC-S fora do carro 120HC");
+  assert.ok(m140(c120, { torre_base: N140, torres: [] }).val.valida, "140HC no carro 120HC");
+  assert.strictEqual(m140(c140, { torre_base: S140, torres: [] }).m.limite.situacao, "sem_tabela", "só a 140HC-S: outra combinação");
+  assert.strictEqual(m140(c140, { torre_base: "", torre_base_2: N140, torres: [] }).m.pilha.length, 2, "segunda sem a primeira não entra (base + asa)");
+
+  // Linha só de uma versão da base vence a geral
+  const lv = [L("B", [], 3), L("B", [], 5, { variante: "sobre trilho" })];
+  assert.strictEqual(g.acharLimite(lv, { base: "b", variante: "sobre trilho" }).max_torres, 5);
+  assert.strictEqual(g.acharLimite(lv, { base: "b", variante: "estacionária" }).max_torres, 3);
+
+  console.log("ok grua: limite de torres, encaixe, pilha, altura, informe, telescopagem, opções, resumo, versão da base, lista e estoque");
 })().catch(e => { console.error(e); process.exit(1); });

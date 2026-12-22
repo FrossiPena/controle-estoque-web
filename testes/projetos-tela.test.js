@@ -44,17 +44,19 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const S = { contatos: [], ativs: [], avisoDias: null, papeis: ["comercial"], usuario: "ana", clientes: [{ id: 7, tipo: "empresa", nome: "Construtora X", cnpj: "11222333000181", ativo: true }],
               projetos: [], revs: [], cens: [], maqs: [], notifs: [], lidas: new Set(), chamadas: [], seq: 100 };
   const novoId = () => ++S.seq;
-  const calcular = config => {
-    const ev = baseDe(config);
-    const { pilha, erros } = G.montarPilha(config, { pecas: porCod, base: ev.base, baseFalta: ev.falta });
+  // Limite da planilha do usuário para 280 EC-H 12 no carro 256HC com torre base de 12,4 m: 9 torres de 4,14 m, 8 acima do quadro
+  const limites = [{ base: "CARRO INFERIOR 256HC", torres_base: ["C028047337111"], torre_tipo: "256HC", multiplo_m: 4.14, max_torres: 9, torres_acima_quadro: 8 }];
+  const calcular = pedido => {
+    const ev = baseDe(pedido);
+    const mc = G.montarComLimite(pedido, { pecas: porCod, base: ev.base, baseFalta: ev.falta }, limites), { config, pilha, erros } = mc;
     const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, ancorada: !!config.ancorada, semTorreBase: !!config.sem_torre_base });
     v.erros.unshift(...erros);
     if (!config.modelo) v.informe.unshift("escolha o modelo da grua");
     if (config.lanca_m == null) v.informe.unshift("escolha a lança");
     v.valida = !v.erros.length && !v.informe.length;
-    const resumo = G.resumoMaquina(config, v, ev.base, 2.07);
+    const resumo = G.resumoMaquina(config, v, ev.base, 2.07, mc.limite);
     const lista = G.listaPecas(config, { relacaoItens: config.modelo ? relacaoItens : [], regras: [], pecas: porCod, pilha });
-    return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: lista.avisos };
+    return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: [...G.avisosLimite(mc), ...lista.avisos] };
   };
   const obraDe = id => { const o = S.clientes.find(c => c.id === id); const c = S.clientes.find(x => x.id === o.pai_id); return { ...o, cliente: c?.nome }; };
   const notificar = (grupo, titulo, projeto_id) => S.notifs.unshift({ id: novoId(), grupo, tipo: "x", titulo, texto: "", projeto_id, criado_em: new Date().toISOString() });
@@ -116,11 +118,19 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     crm_indicadores: () => ({ etapas: K.ETAPAS.map(e => ({ ...e, n: S.projetos.filter(p => p.etapa === e.id).length, valor: e.id === "followup" ? 98215.28 : null, sem_valor: 0, dias: e.id === "envio" ? 2.5 : null, passagens: 0 })),
       ganhas: { n: 1, valor: null }, perdidas: [{ motivo: "Preço", n: 2, valor: 1000 }], avisoDias: S.avisoDias, podeConfigurar: S.papeis.includes("admin") }),
     crm_config_salvar: (p) => { S.avisoDias = p.aviso_validade_dias === "" ? null : Number(p.aviso_validade_dias); return { avisoDias: S.avisoDias }; },
+    revisao_excluir: (p) => {
+      const r = S.revs.find(x => x.id === p.id);
+      if (r.status !== "rascunho") return { ok: false, error: "já confirmada" };
+      S.revs = S.revs.filter(x => x !== r);
+      Object.assign(S.projetos.find(x => x.id === r.projeto_id), r.volta ? { status: "configurado", etapa: "elaboracao" } : { status: "solicitado" });
+      return { excluida: r.numero, volta: r.volta };
+    },
     revisao_nova: (p) => {
       const ant = S.revs.filter(r => r.projeto_id === p.projeto_id).pop();
       const r = { id: novoId(), projeto_id: p.projeto_id, numero: ant ? ant.numero + 1 : 1, status: "rascunho", criado_por: S.usuario, criado_em: new Date().toISOString() };
       S.revs.push(r);
-      if (ant) S.cens.filter(c => c.revisao_id === ant.id).forEach(c => {
+      r.volta = !!ant && p.copiar !== undefined;   // aberta pela Engenharia por cima de uma confirmada
+      if (ant && p.copiar !== false) S.cens.filter(c => c.revisao_id === ant.id).forEach(c => {
         const n = { ...c, id: novoId(), revisao_id: r.id }; S.cens.push(n);
         S.maqs.filter(m => m.cenario_id === c.id).forEach(m => S.maqs.push({ ...m, id: novoId(), cenario_id: n.id }));
       });
@@ -254,18 +264,33 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
     const res = await texto("#pj-resultado");
     assert.match(res, /Altura até o topo da torre\s*20,85 m/);
-    assert.strictEqual(await texto("#pj-maq-dica"), "2 elementos de torre · gancho a 22,9 m");
+    assert.strictEqual(await texto("#pj-maq-dica"), "2 elementos de torre · gancho a 22,9 m · torres: 1 de 9 (em torres de 4,14 m): dentro do limite");
     if (process.env.FOTO) { await page.$eval("#pj-ta-C028047332111", x => x.scrollIntoView({ block: "center" })); await page.screenshot({ path: process.env.FOTO.replace(".png", "-torres.png") }); }
     // Quantidade digitada
     await page.fill("#pj-tq-C028047332111", "3"); await page.press("#pj-tq-C028047332111", "Tab");
     await page.waitForFunction(() => /4 elementos de torre · gancho a 31,2 m/.test(document.getElementById("pj-maq-dica").textContent));   // 4,30 + 12,41 + 3 × 4,14
     await page.fill("#pj-tq-C028047332111", "1"); await page.press("#pj-tq-C028047332111", "Tab");
     await page.waitForFunction(() => /22,9 m/.test(document.getElementById("pj-maq-dica").textContent));
+    // Passou do máximo (9): o app marca ancorada e telescopada, trava as duas e pede asa, gaiola e quadro; voltando, desmarca
+    await page.fill("#pj-tq-C028047332111", "10"); await page.press("#pj-tq-C028047332111", "Tab");
+    await page.waitForFunction(() => /10 de 9 .*passou do limite, ancorada e telescopada, 1 quadro/.test(document.getElementById("pj-maq-dica").textContent));
+    for (const i of ["#pj-ancorada", "#pj-telesc"]) assert.ok(await page.isChecked(i) && await page.isDisabled(i), i);
+    assert.match(await texto("#pj-resultado"), /elemento asa[\s\S]*a tabela pede 1, a configuração tem 0/);
+    if (process.env.FOTO) { await page.$eval("#pj-maq-dica", x => x.scrollIntoView({ block: "start" })); await page.screenshot({ path: process.env.FOTO.replace(".png", "-limite.png") }); }
+    await page.fill("#pj-tq-C028047332111", "1"); await page.press("#pj-tq-C028047332111", "Tab");
+    await page.waitForFunction(() => /22,9 m/.test(document.getElementById("pj-maq-dica").textContent) && !document.getElementById("pj-telesc").checked);
+    for (const i of ["#pj-ancorada", "#pj-telesc"]) assert.ok(!await page.isChecked(i) && !await page.isDisabled(i), i);
     assert.match(res, /Estacionária/);
     assert.match(res, /Carro inferior 256HC 6 × 6 m \(estacionária\)/, "nome com a bitola");
     assert.match(res, /Estoque sem saldo lançado/);
     assert.deepStrictEqual(await page.$$eval("#pj-lista-pecas tr td:first-child", l => l.map(x => x.textContent)),
       ["CLANCA", "C028.047-337.111", "C028.047-332.111"]);
+    // Segunda torre base, em cima da primeira
+    await page.selectOption("#pj-torre-base-2", "C028047337111");
+    await page.waitForFunction(() => /33,26 m/.test(document.getElementById("pj-resultado").textContent));   // 4,30 + 2 × 12,41 + 4,14
+    assert.match(await texto("#pj-maq-dica"), /^3 elementos/);
+    await page.selectOption("#pj-torre-base-2", "");
+    await page.waitForFunction(() => /20,85 m/.test(document.getElementById("pj-resultado").textContent));
     // Sem torre base: opção explícita; a escolha volta depois
     await page.selectOption("#pj-torre-base", "sem");
     await page.waitForFunction(() => /8,44 m/.test(document.getElementById("pj-resultado").textContent));   // 4,30 + 4,14
@@ -353,6 +378,21 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await entrar("beto", ["engenharia"], "Engenharia");
     await page.evaluate(() => abrirProjeto(PJ.dados.projeto.id));
     await page.waitForSelector("#pj-btn-revisao");
+    assert.strictEqual(await page.locator("#pj-btn-apagar-rev").count(), 0, "confirmada não se apaga");
+    assert.deepStrictEqual(await page.$$eval("#pj-revisoes .pj-nova", l => l.map(x => x.textContent)), ["+ Nova revisão", "+ Nova revisão copiando a R1"]);
+    // Em branco, por engano: apaga e a proposta volta à Elaboração; desistir na pergunta não apaga
+    await page.click("#pj-btn-revisao-branco");
+    await page.waitForSelector("#pj-btn-apagar-rev");
+    assert.strictEqual(await page.locator("#pj-revisao .pj-maq").count(), 0, "em branco");
+    const perguntas = []; let aceita = false;
+    const resp = d => { perguntas.push(d.message()); return aceita ? d.accept() : d.dismiss(); };
+    page.removeAllListeners("dialog"); page.on("dialog", resp);
+    await page.click("#pj-btn-apagar-rev");
+    assert.ok(/Apagar a revisão R2\?/.test(perguntas[0]) && !S.chamadas.includes("revisao_excluir"));
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-rev.png"), fullPage: true });
+    aceita = true; await page.click("#pj-btn-apagar-rev");
+    await page.waitForFunction(() => /R2 apagada\. A proposta voltou à Elaboração/.test(document.getElementById("pj-status").textContent));
+    assert.ok(!/R2/.test(await texto("#pj-revisoes")));
     await page.click("#pj-btn-revisao");
     await page.waitForFunction(() => /R2/.test(document.getElementById("pj-revisoes").textContent) && document.querySelector("#pj-revisao .pj-maq"));
     assert.match(await texto("#pj-revisao"), /rascunho[\s\S]*Grua 1/);
@@ -447,6 +487,13 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     assert.strictEqual(S.projetos[0].valor_total, 98215.28);
     assert.match((await texto("#pj-crm dl")).replace(/\u00a0/g, " "), /R\$ 98\.215,28/);
     if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-crm.png"), fullPage: true });
+    // Cancelar fecha mesmo com campo obrigatório vazio, sem gravar (vale para as quatro janelas)
+    await page.click("#pj-btn-atividade");
+    await page.waitForSelector("#pj-dlg-form[open]");
+    await page.click('#pj-dlg-form button[value="cancelar"]');
+    await page.waitForFunction(() => !document.getElementById("pj-dlg-form").open, null, { timeout: 3000 });
+    assert.strictEqual(S.ativs.length, 0, "cancelar não grava");
+    assert.strictEqual(await page.locator('dialog button[value="cancelar"]:not([formnovalidate])').count(), 0);
     await caixa("#pj-btn-atividade", { tipo: "ligacao", texto: "Recebeu e vai avaliar", concluir_acao: true });
     await page.waitForFunction(() => /precisa de próxima ação/.test(document.getElementById("pj-form-erro").textContent));
     assert.strictEqual(await page.inputValue("#pj-form-campos-texto"), "Recebeu e vai avaliar", "o texto fica na caixa");
