@@ -227,6 +227,9 @@ O preço padrão/nota das peças no cadastro continua como está.
 - **Trava da proposta** (`travaDoPreco`, função projetos): preço com TPU em rascunho, com dado pendente ou de máquina que mudou não vai para a aprovação. Máquina sem preço não trava.
 - Tela: `abrirPreco`/`renderPreco`/`calcularPr` (botão "Preço" no cartão da máquina), `prNoProjeto` (resumo), `abrirTpu`/`tabelaTpu` (TPU). Teste `precos-tela.test.js` só com números inventados;
   a prova contra o Excel fica na pasta privada.
+- **Conta aberta** (v7.7.0; só o administrador de preços): `abrirMapa` → modo `mapa` → `mapaVisual` (caixas que abrem, ligadas pelo sinal) e `contaDetalhada` (itemizada). A árvore vem do banco e **é** a própria
+  conta: cada caixa sai das filhas, e o preço é a raiz. Aqui não há conta, só desenho. `editarNo` muda o índice no rascunho da TPU pela própria caixa e mostra o efeito em cada preço. Ponto discutível da
+  conta = chave na TPU ("Regras") com aviso na caixa, nunca correção silenciosa. Lista e fontes legais em `CRITICA.md`, na pasta privada.
 
 ## Códigos Liebherr (Código C, código 9) e CAD-Planer
 Conferido em 2026-12-21 na `estoque.machinecards` (44 desenhos com código 9 no .000 e no .111) e no cadastro `pecas`.

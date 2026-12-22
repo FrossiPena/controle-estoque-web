@@ -1,13 +1,13 @@
-<!-- index.html - v7.6.0 (Desenho da grua e gráfico de carga + Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.7.0 (Desenho da grua e gráfico de carga + Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.6.0" />
+  <meta name="app-version" content="v7.7.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.6.0" />
+  <link rel="stylesheet" href="style.css?v=7.7.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -974,6 +974,12 @@
         <h3>TPU: tabela de preços</h3>
         <div id="pr-tpu-corpo"></div>
       </div>
+      <div id="pj-mapa" hidden>
+        <button type="button" class="env-voltar" id="mp-voltar">← Voltar</button>
+        <h3>A conta do preço</h3>
+        <p id="mp-sub" class="secao-info"></p>
+        <div id="mp-corpo"></div>
+      </div>
       <dialog id="pj-dlg-acao" class="pj-dlg">
         <form method="dialog">
           <h3 id="pj-acao-titulo"></h3>
@@ -1057,7 +1063,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.6.0"></script>
+  <script src="app.js?v=7.7.0"></script>
 </body>
 </html>
 

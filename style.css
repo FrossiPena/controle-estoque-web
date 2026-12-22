@@ -1,4 +1,4 @@
-/* style_v7.6.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v7.7.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -929,3 +929,46 @@ summary.pj-tl-tit{ cursor: pointer; padding: 8px 0; }
 #pr-tpu-aba input[type="checkbox"]{ width: 20px; height: 20px; }
 .pr-msg{ flex-basis: 100%; margin: 4px 0 0; font-size: 13px; }
 .pr-nome{ min-width: 130px; }
+/* v7.7.0: conta aberta (mapa e itemizada) */
+.main.pr-largo{ max-width: 1700px; }
+.mp-legenda{ display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin: 10px 0; color: #4a5a75; }
+.mp-legenda span{ display: inline-flex; align-items: center; gap: 5px; }
+.mp-cor{ width: 14px; height: 14px; border-radius: 4px; border-width: 1.5px; border-style: solid; display: inline-block; }
+.mp-calc{ background: #fff; border-color: #9fb2d1; }
+.mp-tpu{ background: #e6f0ff; border-color: #6f9be0; }
+.mp-dig{ background: #e8f5ec; border-color: #62a97a; }
+.mp-maq{ background: #eef1f6; border-color: #8a97ab; }
+.mp-fix{ background: #fafafa; border-color: #c9ced8; }
+.mp-rola{ overflow-x: auto; padding: 6px 2px 14px; }
+.mp-no{ position: relative; margin: 6px 0; }
+.mp-caixa{ border-width: 1.5px; border-style: solid; border-radius: 10px; padding: 6px 10px; max-width: 420px; }
+.mp-caixa.mp-atencao{ box-shadow: inset 4px 0 0 #d97706; padding-left: 14px; }
+.mp-bt{ display: block; width: 100%; text-align: left; background: none; border: 0; padding: 2px 0; margin: 0; color: #0f2547; font-weight: 400; font-size: 13px; }
+button.mp-bt{ cursor: pointer; }
+button.mp-bt .mp-rot::before{ content: "+"; display: inline-block; width: 1.1em; font-weight: 700; color: #1e5eff; }
+button.mp-bt[aria-expanded="true"] .mp-rot::before{ content: "−"; }
+.mp-rot{ display: block; font-weight: 600; }
+.mp-bt strong{ font-size: 15px; font-variant-numeric: tabular-nums; }
+.mp-bt small{ display: block; font-size: 12px; color: #4a5a75; }
+.mp-barra{ display: block; height: 5px; background: #dfe7f4; border-radius: 3px; margin: 5px 0 2px; overflow: hidden; }
+.mp-barra i{ display: block; height: 100%; background: #0c447c; border-radius: 3px; }
+.mp-nota{ font-size: 12px; } .mp-nota summary{ cursor: pointer; font-weight: 700; color: #8a5a00; padding: 4px 0; } .mp-nota p{ margin: 2px 0 4px; }
+.mp-sinal{ display: inline-block; min-width: 26px; text-align: center; font-weight: 700; background: #0c447c; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 13px; margin: 0 0 3px; }
+.mp-filhos{ border-left: 2px solid #b5c6e2; margin-left: 14px; padding-left: 12px; }
+@media (min-width: 900px){
+  .mp-lado{ display: flex; align-items: flex-start; }
+  /* a área rola por dentro e as caixas-mãe ficam à vista enquanto se percorre a conta */
+  .mp-rola{ max-height: 80vh; overflow: auto; }
+  .mp-lado > .mp-caixa{ flex: none; width: 250px; position: sticky; top: 4px; }
+  .mp-lado > .mp-sinal{ flex: none; margin: 10px 6px 0 0; position: sticky; top: 14px; }
+  .mp-lado > .mp-filhos{ margin-left: 22px; padding-left: 14px; position: relative; }
+  .mp-lado > .mp-filhos::before{ content: ""; position: absolute; left: -22px; top: 24px; width: 20px; border-top: 2px solid #b5c6e2; }
+}
+.mp-itens td:nth-child(1){ white-space: nowrap; color: #4a5a75; }
+.pj-tabela.pr-tab.mp-itens td:nth-child(4), .pj-tabela.pr-tab.mp-itens th:nth-child(4), .pj-tabela.pr-tab.mp-itens td:nth-child(5), .pj-tabela.pr-tab.mp-itens th:nth-child(5){ text-align: right; white-space: nowrap; }
+.mp-item{ min-width: 220px; } .mp-sin{ font-weight: 700; color: #0c447c; }
+.mp-itens td:nth-child(3){ min-width: 200px; color: #4a5a75; }
+.mp-pai td{ background: #f6f8fc; font-weight: 600; }
+.mp-aviso{ margin: 2px 0 0; font-weight: 400; color: #8a5a00; font-size: 12px; }
+#mp-busca, #mp-raiz{ width: 100%; max-width: 560px; }
+#mp-so-atencao{ width: auto; margin: 0; }
