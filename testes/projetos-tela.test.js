@@ -29,6 +29,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const pecas = [
     { codigo: "C028047337111", codigo_exibicao: "C028.047-337.111", descricao: "TORRE BASE 256HC", snu: ["185HC", "21HC290", "256HC"], sno: ["256HC", "185HC"], heff_m: 12.41, torre_tipo: "256HC", torre_subclasse: "base" },
     { codigo: "C028047332111", codigo_exibicao: "C028.047-332.111", descricao: "TORRE 256HC 4,14", snu: ["256HC"], sno: ["256HC", "185HC"], heff_m: 4.14, torre_tipo: "256HC", torre_subclasse: "torre" },
+    { codigo: "C028092321111", codigo_exibicao: "C028.092-321.111", descricao: "GAIOLA TELESCOPAGEM 256HC", sno: ["185HC", "256HC"], snu: [], torre_subclasse: "gaiola" },
     { codigo: "C053060335000", codigo_exibicao: "C053.060-335.000", descricao: "ADAPTADOR 24HC1000/24HC630", snu: ["24HC630"], sno: ["24HC1000"], heff_m: 5.8, torre_subclasse: "adaptador" },
   ];
   const porCod = Object.fromEntries(pecas.map(p => [p.codigo, p]));
@@ -36,7 +37,12 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const snoB = ["185HC", "21HC290", "256HC"];
   const bases = [{ nome: "CARRO INFERIOR 256HC", rotulo: "Carro inferior 256HC 6 × 6 m", tipo: "carro_inferior", movel: null, heff_m: null, sno: snoB, variantes: [
     { variante: "estacionária", tipo: "carro_inferior", movel: false, heff_m: 4.3, sno: snoB },
-    { variante: "sobre trilho", tipo: "carro_inferior", movel: true, heff_m: 4.95, sno: snoB }] }];
+    { variante: "sobre trilho", tipo: "carro_inferior", movel: true, heff_m: 4.95, sno: snoB }] },
+    { nome: "CARRO INFERIOR 630", rotulo: "Carro inferior 630 EC-H 10 × 10 m", torre_base: "obrigatoria", tipo: "carro_inferior", movel: false, heff_m: 7.3, sno: ["630ECH"], variantes: [] }];
+  const DES = await import(sh("desenho.mjs")), GRAF = await import(sh("grafico_carga.mjs"));
+  const { svgDaPeca } = await import(pathToFileURL(path.join(RAIZ, "migracao", "desenhos_2d.mjs")).href);
+  const curva = { lk_index: 1, lm: 1, cabos: "2", lanca_m: 75, raio_max_m: 75, raio_min_m: 2.6, raio_carga_max_m: 20, carga_max_kg: 12000, carga_ponta_kg: 2500, pontos: [[0, 12000], [20, 12000], [40, 6000], [75, 2500]] };
+  const QUADROS = [{ id: 4, classe: "256HC", torres: ["256HC"], pecas: [{ nome: "Banda A", codigo_c: "C051.001-374.111", qtd: 2 }, { nome: "Banda B (fechamento)", codigo_c: "C051.001-374.121", qtd: 1 }, { nome: "Reforço de ancoragem", codigo_c: "C028.006-378.100", qtd: 4, opcional: true }] }];
   const baseDe = config => G.escolherVariante((bases.find(b => b.nome === config.base)?.variantes || []).map(v => ({ nome: config.base, rotulo: "Carro inferior 256HC 6 × 6 m", ...v })), config.base_variante);
   const relacaoItens = [{ codigo: "CLANCA", descricao: "LANÇA 1", grupo: "LANÇA", qtd: { "75m": 2 } }];
   const HOJE = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -49,14 +55,14 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const calcular = pedido => {
     const ev = baseDe(pedido);
     const mc = G.montarComLimite(pedido, { pecas: porCod, base: ev.base, baseFalta: ev.falta }, limites), { config, pilha, erros } = mc;
-    const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, ancorada: !!config.ancorada, semTorreBase: !!config.sem_torre_base });
-    v.erros.unshift(...erros);
+    const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, gaiola: config.gaiola ? porCod[config.gaiola] : null, ancorada: !!config.ancorada, semTorreBase: !!config.sem_torre_base });
+    v.erros.unshift(...erros); v.informe.push(...G.faltaQuadro(config));
     if (!config.modelo) v.informe.unshift("escolha o modelo da grua");
     if (config.lanca_m == null) v.informe.unshift("escolha a lança");
     v.valida = !v.erros.length && !v.informe.length;
     const resumo = G.resumoMaquina(config, v, ev.base, 2.07, mc.limite);
     const lista = G.listaPecas(config, { relacaoItens: config.modelo ? relacaoItens : [], regras: [], pecas: porCod, pilha });
-    return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: [...G.avisosLimite(mc), ...lista.avisos] };
+    return { pilha, validacao: v, resumo, pecas: lista.itens, avisos: [...G.avisosLimite(mc), ...G.lembretesAncoragem(config), ...lista.avisos] };
   };
   const obraDe = id => { const o = S.clientes.find(c => c.id === id); const c = S.clientes.find(x => x.id === o.pai_id); return { ...o, cliente: c?.nome }; };
   const notificar = (grupo, titulo, projeto_id) => S.notifs.unshift({ id: novoId(), grupo, tipo: "x", titulo, texto: "", projeto_id, criado_em: new Date().toISOString() });
@@ -138,9 +144,16 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
       Object.assign(S.projetos.find(x => x.id === p.projeto_id), { status: "em_engenharia", etapa: "aguardando_engenharia" });
       return { revisao: r };
     },
-    configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: [] }
+    configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: QUADROS, ancoragem: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", sapata: false }] }
       : { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }] },
     configurador_calcular: (p) => calcular(p.config),
+    maquina_desenho: (p) => {
+      const cfg = p.id ? S.maqs.find(m => m.id === p.id).config : p.config, r = calcular(cfg), op = [curva, { ...curva, lk_index: 2, lm: 2, carga_ponta_kg: 2800 }];
+      const c = op.find(k => k.lk_index === cfg.curva), svg = svgDaPeca("X", [[-1000, 0, 1000, 4000]], [], []);
+      const d = DES.montarDesenho(r.pilha.map(e => ({ ...e, svg: e.papel === "base" ? null : svg })), { gancho_m: r.resumo.gancho_m, topo_m: r.resumo.altura_m, lanca_m: cfg.lanca_m });
+      return { desenho: { ...d, falta: [], versoes: [], lancas: [] }, grafico: { ...(c ? { ...GRAF.graficoCarga(c), rotulo: GRAF.rotuloCurva(c) } : {}), falta: c ? [] : ["escolha a curva de carga"], lancas: [],
+        curvas: op.map(k => ({ id: k.lk_index, rotulo: GRAF.rotuloCurva(k) })) } };
+    },
     maquina_salvar: (p) => {
       const r = calcular(p.config);
       const m = { id: novoId(), cenario_id: p.cenario_id, numero: 1, nome: p.nome || "Grua 1", config: p.config, resumo: r.resumo, pecas: r.pecas, projeto_ref: p.projeto_ref };
@@ -275,7 +288,16 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.fill("#pj-tq-C028047332111", "10"); await page.press("#pj-tq-C028047332111", "Tab");
     await page.waitForFunction(() => /10 de 9 .*passou do limite, ancorada e telescopada, 1 quadro/.test(document.getElementById("pj-maq-dica").textContent));
     for (const i of ["#pj-ancorada", "#pj-telesc"]) assert.ok(await page.isChecked(i) && await page.isDisabled(i), i);
-    assert.match(await texto("#pj-resultado"), /elemento asa[\s\S]*a tabela pede 1, a configuração tem 0/);
+    assert.match(await texto("#pj-resultado"), /elemento asa/);
+    // Ancorou: gaiola da família e quadro completo entram sozinhos; reforço, viga e sapata são lembrados
+    assert.strictEqual(await page.inputValue("#pj-gaiola"), "C028092321111");
+    assert.strictEqual(await page.inputValue('#pj-etapas [aria-label="Quadros 256HC"]'), "1");
+    assert.match(await texto("#pj-etapas"), /Quadro completo 256HC\s*Cada quadro: 2 × Banda A C051\.001-374\.111 \+ 1 × Banda B/);
+    assert.match(await texto("#pj-resultado"), /confira se vai precisar de: reforços do quadro, vigas ou tirantes, sapatas/);
+    await page.check("#pj-reforco-4"); await page.selectOption("#pj-anc-viga", "TIR");
+    await page.waitForFunction(() => /confira se vai precisar de: sapatas\./.test(document.getElementById("pj-resultado").textContent));
+    await page.click('#pj-etapas .pj-opcionais .pj-link:text("Tirar")');
+    if (process.env.FOTO) { await page.$eval("#pj-ancorada", x => x.scrollIntoView({ block: "start" })); await page.screenshot({ path: process.env.FOTO.replace(".png", "-anc.png") }); }
     if (process.env.FOTO) { await page.$eval("#pj-maq-dica", x => x.scrollIntoView({ block: "start" })); await page.screenshot({ path: process.env.FOTO.replace(".png", "-limite.png") }); }
     await page.fill("#pj-tq-C028047332111", "1"); await page.press("#pj-tq-C028047332111", "Tab");
     await page.waitForFunction(() => /22,9 m/.test(document.getElementById("pj-maq-dica").textContent) && !document.getElementById("pj-telesc").checked);
@@ -285,6 +307,25 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     assert.match(res, /Estoque sem saldo lançado/);
     assert.deepStrictEqual(await page.$$eval("#pj-lista-pecas tr td:first-child", l => l.map(x => x.textContent)),
       ["CLANCA", "C028.047-337.111", "C028.047-332.111"]);
+    // Base que não encaixa: separada e sem poder escolher (torre base 256HC; e, sem torre base, o carro 630 exige uma)
+    const nao = () => page.$$eval('#pj-base optgroup[label="Não encaixam"] option', l => l.map(o => [o.textContent, o.disabled]));
+    assert.deepStrictEqual(await nao(), [["não encaixa: Carro inferior 630 EC-H 10 × 10 m (útil 7,3 m)", true]]);
+    await page.selectOption("#pj-torre-base", "sem");
+    assert.match((await nao())[0][0], /^exige torre base/);
+    await page.selectOption("#pj-torre-base", "C028047337111");
+    // Desenho e gráfico: abre sob demanda; a curva é escolha da Engenharia; passar o mouse lê a carga
+    assert.ok(!S.chamadas.includes("maquina_desenho"));
+    await page.click("#pj-desenho-det > summary");
+    await page.waitForSelector("#pj-desenho .pj-svg svg use");
+    assert.match(await texto("#pj-desenho"), /altura do gancho 22,9 m[\s\S]*Sem desenho no catálogo[\s\S]*Carro inferior 256HC[\s\S]*escolha a curva de carga/);
+    await page.selectOption("#pj-curva", "2");
+    await page.waitForSelector("#pj-desenho .pj-graf svg");
+    assert.match(await texto("#pj-desenho .pj-carga"), /20 m\s*12\.000 kg\s*40 m\s*6\.000 kg\s*75 m\s*2\.500 kg/);
+    await page.$eval("#pj-desenho .pj-graf", x => x.scrollIntoView({ block: "center" }));
+    const cx = await page.locator("#pj-desenho .pj-graf svg").boundingBox();
+    await page.mouse.move(cx.x + cx.width * 0.55, cx.y + 60);
+    assert.strictEqual(await texto(".pj-graf-leitura"), "40 m: 6.000 kg");
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-des.png"), fullPage: true });
     // Segunda torre base, em cima da primeira
     await page.selectOption("#pj-torre-base-2", "C028047337111");
     await page.waitForFunction(() => /33,26 m/.test(document.getElementById("pj-resultado").textContent));   // 4,30 + 2 × 12,41 + 4,14
@@ -329,8 +370,19 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     console.log("ok - torres em lista: − / +, quantidade digitada, dica de altura e adaptador no vão certo");
 
     // D) Projeto de engenharia (só texto), salvar e confirmar a revisão
-    await page.click("#pj-btn-ref");
-    await page.fill("#pj-ref-texto", "\\\\servidor\\projetos\\obra-sul\\grua1.pdf");
+    // O botão abre a janela de arquivo; o navegador dá só o nome, a pasta é colada uma vez e lembrada; o arquivo não é enviado
+    const escolhe = async () => { const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.click("#pj-btn-ref")]); await fc.setFiles({ name: "grua1.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }); };
+    await escolhe();
+    assert.strictEqual(await page.inputValue("#pj-ref-texto"), "grua1.pdf");
+    await page.click("#pj-ref-ok");
+    assert.ok(await page.isVisible("#pj-ref-erro"), "só o nome não basta");
+    await page.fill("#pj-ref-pasta", '"\\\\servidor\\projetos\\obra-sul\\"');
+    assert.strictEqual(await page.inputValue("#pj-ref-texto"), "\\\\servidor\\projetos\\obra-sul\\grua1.pdf");
+    await page.click("#pj-ref-ok");
+    await escolhe();
+    assert.strictEqual(await page.inputValue("#pj-ref-texto"), "\\\\servidor\\projetos\\obra-sul\\grua1.pdf", "pasta lembrada");
+    await page.fill("#pj-ref-texto", '"\\\\servidor\\projetos\\obra-sul\\grua1.pdf"');   // "Copiar como caminho" do Windows
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-ref.png") });
     await page.click("#pj-ref-ok");
     await page.waitForFunction(() => /grua1/.test(document.getElementById("pj-ref-atual").textContent));
     assert.match(await texto("#pj-ref-atual"), /servidor\\projetos\\obra-sul\\grua1\.pdf/);

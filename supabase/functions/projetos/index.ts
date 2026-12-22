@@ -1,3 +1,7 @@
+// projetos v1.6 - Desenho da grua montada e gráfico de carga (v7.5.0): modo maquina_desenho (_shared/desenho.mjs e grafico_carga.mjs, peças do
+//                 bucket privado desenhos/2D). Modelo sem lança na RELAÇÃO usa os comprimentos das curvas de carga.
+//                 Grua em que a gaiola acopla na mesa de giro (relacao_abas.asa_dispensada) telescopa sem torre asa.
+//                 Ancoragem: exige quadro e gaiola; reforço do quadro só quando pedido; lembra de vigas e sapatas.
 // projetos v1.5 - Limite de torres por modelo E base E torre base (v7.4.0): passou do máximo = ancorada e telescopada; asa da
 //                 configuração padrão (relacao_abas.asa_padrao, dá para tirar); base que só existe em base_tipos também aparece no configurador.
 //                 Revisão nova em branco ou copiando a última; revisão em rascunho pode ser apagada (revisao_excluir).
@@ -12,12 +16,14 @@
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
-import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo } from "../_shared/grua.mjs";
+import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
+import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
+import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.5";
+const VERSION = "projetos-v1.6";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -25,6 +31,20 @@ const chavePublica = (() => {
   try { return JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}").default; } catch { return ""; }
 })() || Deno.env.get("SUPABASE_ANON_KEY") || "";
 const auth = createClient(Deno.env.get("SUPABASE_URL")!, chavePublica, { auth: { persistSession: false } });
+const chaveServico = (() => {
+  try { return JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default; } catch { return ""; }
+})() || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+const storage = createClient(Deno.env.get("SUPABASE_URL")!, chaveServico, { auth: { persistSession: false } }).storage;
+// Desenho de uma peça (SVG) do bucket privado; fica na memória da função. Peça sem arquivo = null (vira caixa "sem desenho").
+const DESENHOS = new Map<number, string>();
+async function desenhoDaPeca(pid: unknown): Promise<string | null> {
+  const n = Number(pid);
+  if (!n) return null;
+  if (DESENHOS.has(n)) return DESENHOS.get(n)!;
+  const { data } = await storage.from("desenhos").download(`2D/v2/${n}.svg`);
+  if (!data) return null;
+  const s = await data.text(); DESENHOS.set(n, s); return s;
+}
 
 function cors(req: Request): Record<string, string> {
   const o = req.headers.get("Origin") || "";
@@ -152,7 +172,7 @@ async function dadosCrm(tx: Tx, pr: Record<string, unknown>, obra: Record<string
 
 // ---------- Dados do configurador ----------
 async function abaDoModelo(tx: Tx, modelo: string) {
-  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas, gancho_m, torre_preferida, asa_padrao from estoque.relacao_abas`;
+  const abas = await tx`select aba, lancas, lanca_max, torres_aceitas, gancho_m, torre_preferida, asa_padrao, asa_dispensada from estoque.relacao_abas`;
   return abas.find(a => normNome(a.aba) === normNome(modelo)) || null;
 }
 const COLS_PECA = ["codigo", "codigo_exibicao", "descricao", "peso_kg", "comp_m", "snu", "sno", "heff_m", "torre_tipo", "torre_subclasse", "cad_pid"];
@@ -169,7 +189,7 @@ async function pecasPorCodigo(tx: Tx, codigos: string[]) {
 async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const modelo = txt(pedido.modelo);
   const aba = modelo ? await abaDoModelo(tx, modelo) : null;
-  let config: Record<string, unknown> = { ...pedido, com_asa: !!aba?.asa_padrao };
+  let config: Record<string, unknown> = { ...pedido, com_asa: !!aba?.asa_padrao, sem_asa: !!aba?.asa_dispensada };
   const relacaoItens = aba ? (await tx`select codigo_lbr, descricao, grupo, linha_planilha, gt, qtd
                                        from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
     .map(r => ({ codigo: r.codigo_lbr, descricao: r.descricao, grupo: r.grupo, linha: r.linha_planilha, gt: r.gt, qtd: r.qtd })) : [];
@@ -193,6 +213,7 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
     const comps = await tx`select nome, codigo9, codigo_c, qtd from estoque.acessorio_componentes where conjunto_id = ${cj.id} order by ordem, id`;
     if (!comps.length) avisosQuadro.push(`informe as peças do quadro de ancoragem ${cj.classe} (Cadastros → Quadros de ancoragem)`);
     for (const k of comps) {
+      if (ehReforco(k.nome) && !q.reforco) continue;   // opcional: só quando pedido
       if (!txt(k.codigo_c)) { avisosQuadro.push(`informe o Código C de "${k.nome}" (quadro ${cj.classe}): ficou fora da lista`); continue; }
       if (k.qtd == null) { avisosQuadro.push(`informe a quantidade de "${k.nome}" por quadro ${cj.classe}: ficou fora da lista`); continue; }
       opc.push({ codigo: txt(k.codigo_c), qtd: Number(k.qtd) * n, descricao: txt(k.nome), grupo: `QUADRO ANCORAGEM ${cj.classe}` });
@@ -210,9 +231,10 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const gaiola = config.telescopagem && config.gaiola ? pecas[chaveCodigo(config.gaiola)] || { codigo: txt(config.gaiola), sno: [] } : null;
   const validacao = validarPilha(pilha, { torresAceitas: aba?.torres_aceitas || [], telescopagem: !!config.telescopagem, gaiola, semTorreBase: !!config.sem_torre_base,
                                           torreBase: linhasBase[0]?.torre_base || null,
-                                          ancorada: !!config.ancorada });
+                                          ancorada: !!config.ancorada, asaDispensada: !!aba?.asa_dispensada });
   validacao.erros.unshift(...erros);
-  const avisosLim = avisosLimite(mc);
+  validacao.informe.push(...faltaQuadro(config));
+  const avisosLim = [...avisosLimite(mc), ...lembretesAncoragem(config)];
   if (limite?.situacao === "abaixo") validacao.erros.push(textoAbaixo(limite));
   if (!modelo) validacao.informe.unshift("escolha o modelo da grua");
   else if (!aba) validacao.erros.unshift(`modelo ${modelo} sem aba da RELAÇÃO no Supabase`);
@@ -221,6 +243,52 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m), limite);
   const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha });
   return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosLim, ...(base?.aviso_lista ? [txt(base.aviso_lista)] : []), ...avisosQuadro, ...lista.avisos] };
+}
+
+// Comprimentos de lança de modelo sem lança na RELAÇÃO: os da curva de carga (raio máximo com o maior número de cabos)
+async function lancasDasCurvas(tx: Tx) {
+  const rows = await tx`select modelo, cabos, coalesce(raio_max_m, lanca_m) l from estoque.curvas_carga where lk_index < 1000 and curva not ilike '%sonderausleger%'`;
+  const g = new Map<string, { cabos: number; ls: Set<number> }>();
+  for (const r of rows) {
+    const k = normNome(r.modelo), c = Number(r.cabos || 0), x = g.get(k);
+    if (!x || c > x.cabos) g.set(k, { cabos: c, ls: new Set([Number(r.l)]) }); else if (c === x.cabos) x.ls.add(Number(r.l));
+  }
+  return (modelo: unknown) => [...(g.get(normNome(modelo))?.ls || [])].sort((a, b) => b - a).map(l => `${String(l).replace(".", ",")}m`);
+}
+
+async function desenhar(tx: Tx, config: Record<string, unknown>) {
+  const { pilha, resumo } = await calcular(tx, config);
+  const lanca = numOuNulo(config.lanca_m), modelo = txt(config.modelo);
+  const num = (r: Record<string, unknown>) => ({ ...r, lanca_m: Number(r.lanca_m), raio_max_m: numOuNulo(r.raio_max_m) });
+  const linhasC = (await tx`select lk_index, lm, cabos, lanca_m, raio_max_m, raio_min_m, raio_carga_max_m, carga_max_kg, carga_ponta_kg, pontos
+                            from estoque.curvas_carga where lower(modelo) = lower(${modelo}) and lk_index < 1000`).map(num);
+  const cl = lanca == null ? { curvas: [], exata: false, lancas: [] } : curvasDaLanca(linhasC, lanca, numOuNulo(config.curva_lanca));
+  const curva = cl.curvas.length === 1 ? cl.curvas[0] : cl.curvas.find((k: { lk_index: number }) => Number(k.lk_index) === Number(config.curva)) || null;
+  const faltaG = !modelo || lanca == null ? ["escolha o modelo e a lança"] : !linhasC.length ? ["sem curva de carga deste modelo"]
+    : !cl.curvas.length ? ["escolha o comprimento da curva: não há uma com o comprimento exato desta lança"] : !curva ? ["escolha a curva de carga"] : [];
+
+  const pecas = (await tx`select papel, versao, lanca_m, cad_pid, heff_m from estoque.desenhos_grua where lower(modelo) = lower(${modelo})`).map(num);
+  const gir = pecas.find((x: Record<string, unknown>) => x.papel === "giratoria") as Record<string, unknown> | undefined;
+  const el = escolherLanca(pecas.filter((x: Record<string, unknown>) => x.papel === "lanca"),
+    { versao: txt(config.desenho_versao), lanca_m: lanca, lanca_curva: cl.curvas[0]?.lanca_m ?? null, escolhida: numOuNulo(config.desenho_lanca) });
+  const faltaD: string[] = [...el.falta];
+  if (!modelo || lanca == null) faltaD.unshift("escolha o modelo e a lança");
+  if (!pilha.length || resumo.altura_m == null) faltaD.unshift("complete a torre e a base: falta a altura útil de alguma peça");
+  let desenho: { svg: string | null; sem: string[] } = { svg: null, sem: [] };
+  if (!faltaD.length) {
+    const camadas = [...pilha.map(e => ({ rotulo: e.rotulo, heff_m: e.heff_m, qtd: e.qtd, cad_pid: e.cad_pid })),
+      { rotulo: "parte giratória", heff_m: gir ? Number(gir.heff_m) : 0, qtd: 1, cad_pid: gir?.cad_pid },
+      { rotulo: "lança", heff_m: null, qtd: 1, cad_pid: el.linha?.cad_pid }];
+    const svgs = await Promise.all(camadas.map(k => desenhoDaPeca(k.cad_pid)));
+    desenho = montarDesenho(camadas.map((k, i) => ({ ...k, svg: svgs[i] })), { gancho_m: resumo.gancho_m, topo_m: resumo.altura_m, lanca_m: lanca },
+      { titulo: `${modelo}, lança de ${String(lanca).replace(".", ",")} m` });
+  }
+  return {
+    desenho: { ...desenho, falta: faltaD, versoes: el.versoes.length > 1 ? el.versoes : [], lancas: el.precisaLanca ? el.lancas : [] },
+    grafico: { ...(curva ? { ...graficoCarga(curva, modelo), rotulo: rotuloCurva(curva) } : {}), falta: faltaG,
+               curvas: cl.curvas.length > 1 ? cl.curvas.map((k: { lk_index: number }) => ({ id: Number(k.lk_index), rotulo: rotuloCurva(k) })) : [],
+               lancas: cl.exata ? [] : cl.lancas },
+  };
 }
 
 async function revisaoEditavel(tx: Tx, revisaoId: number) {
@@ -625,8 +693,10 @@ const MODOS: Record<string, Modo> = {
   // Opções do configurador: modelos; com modelo, bases, lastros, peças de torre (com encaixe) e quadros de ancoragem
   async configurador_opcoes(tx, p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
-    const modelos = (await tx`select aba, lancas, lanca_max, torres_aceitas, torre_preferida, asa_padrao from estoque.relacao_abas order by aba`)
+    const modelos = (await tx`select aba, lancas, lanca_max, torres_aceitas, torre_preferida, asa_padrao, asa_dispensada from estoque.relacao_abas order by aba`)
       .map(a => ({ ...a, lanca_max: numOuNulo(a.lanca_max), torres_aceitas: a.torres_aceitas || [] }));
+    const daCurva = await lancasDasCurvas(tx);
+    for (const m of modelos as Record<string, unknown>[]) if (!(m.lancas as string[] | null)?.length) { m.lancas = daCurva(m.aba); m.lancas_da_curva = true; }
     if (!txt(p.modelo)) return { modelos };
     const modelo = txt(p.modelo);
     const todasB = await tx`select modelo, base, rotulo from estoque.bases order by base`;
@@ -648,7 +718,11 @@ const MODOS: Record<string, Modo> = {
     const pecas = (await tx`select ${tx(COLS_PECA)} from estoque.pecas
                             where torre_subclasse is not null or snu is not null or sno is not null order by codigo_exibicao`).map(peca);
     const quadros = await tx`select id, classe, codigo_c, torres from estoque.acessorio_conjuntos where tipo = 'quadro_ancoragem' order by classe`;
-    return { modelos, bases, lastros, pecas, quadros: quadros.map(q => ({ ...q, id: Number(q.id), torres: q.torres || [] })) };
+    const comps = await tx`select k.conjunto_id, k.nome, k.codigo_c, k.qtd from estoque.acessorio_componentes k order by k.ordem, k.id`;
+    const ancoragem = await tx`select codigo, codigo_exibicao, descricao, (descricao ilike '%sapata%') sapata from estoque.pecas
+                               where descricao ~* '(sapata|tirante|barra) de a(rc|nc)oragem' order by descricao`;
+    return { modelos, bases, lastros, pecas, ancoragem, quadros: quadros.map(q => ({ ...q, id: Number(q.id), torres: q.torres || [],
+      pecas: comps.filter(k => Number(k.conjunto_id) === Number(q.id)).map(k => ({ nome: k.nome, codigo_c: k.codigo_c, qtd: numOuNulo(k.qtd), opcional: ehReforco(k.nome) })) })) };
   },
 
   // Busca de peça para os opcionais (rádio, trilhos, vigas…)
@@ -666,6 +740,18 @@ const MODOS: Record<string, Modo> = {
   async configurador_calcular(tx, p, c) {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
     return await calcular(tx, (p.config || {}) as Record<string, unknown>);
+  },
+
+  // Desenho e gráfico da máquina: pela configuração aberta ou, no cartão, pela máquina salva
+  async maquina_desenho(tx, p, c) {
+    if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
+    let config = (p.config || {}) as Record<string, unknown>;
+    if (p.id) {
+      const [m] = await tx`select config from estoque.projeto_maquinas where id = ${int(p.id)}`;
+      if (!m) throw new Recusa("máquina não existe");
+      config = m.config as Record<string, unknown>;
+    }
+    return await desenhar(tx, config);
   },
 
   async maquina_salvar(tx, p, c) {

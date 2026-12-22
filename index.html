@@ -1,13 +1,13 @@
-<!-- index.html - v7.4.0 (Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
+<!-- index.html - v7.5.0 (Desenho da grua e gráfico de carga + Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
 <!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.4.0" />
+  <meta name="app-version" content="v7.5.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.4.0" />
+  <link rel="stylesheet" href="style.css?v=7.5.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -954,6 +954,7 @@
         </div>
         <div id="pj-etapas"></div>
         <div id="pj-resultado" class="pj-resultado"></div>
+        <details id="pj-desenho-det" class="pj-desenho-det"><summary>Desenho e gráfico de carga</summary><div id="pj-desenho" class="pj-desenho"></div></details>
         <div class="env-acoes pj-acoes">
           <button type="button" id="pj-btn-ref">Projeto de engenharia…</button>
           <button type="button" id="pj-btn-salvar-maq">Salvar máquina</button>
@@ -994,8 +995,14 @@
       <dialog id="pj-dlg-ref" class="pj-dlg">
         <form method="dialog">
           <h3>Projeto de engenharia</h3>
-          <p class="secao-info">Cole o caminho de rede (\\servidor\pasta\projeto.pdf) ou o link do Drive do desenho feito para esta configuração. Só o texto fica gravado: o arquivo continua onde está.</p>
+          <p class="secao-info">Só o endereço fica gravado: o arquivo continua onde está e não é enviado.</p>
+          <input type="file" id="pj-ref-arquivo" hidden />
+          <button type="button" id="pj-ref-escolher">Escolher o arquivo…</button>
+          <label class="campo-label" for="pj-ref-pasta">Pasta do arquivo (o navegador só informa o nome; fica lembrada)</label>
+          <input id="pj-ref-pasta" placeholder="\\servidor\projetos\obra" />
+          <label class="campo-label" for="pj-ref-texto">Endereço completo (ou cole aqui o caminho ou o link do Drive)</label>
           <input id="pj-ref-texto" placeholder="\\servidor\projetos\obra\grua1.pdf ou https://…" />
+          <p id="pj-ref-erro" class="env-aviso" role="alert" hidden></p>
           <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button value="ok" id="pj-ref-ok">Usar</button></div>
         </form>
       </dialog>
@@ -1036,7 +1043,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.4.0"></script>
+  <script src="app.js?v=7.5.0"></script>
 </body>
 </html>
 

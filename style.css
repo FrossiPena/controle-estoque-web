@@ -1,4 +1,4 @@
-/* style_v7.4.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v7.5.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -887,3 +887,14 @@ summary.pj-tl-tit{ cursor: pointer; padding: 8px 0; }
 .pj-tabela.pj-ind th:not(:first-child), .pj-tabela.pj-ind td:not(:first-child){ text-align: right; }
 #pj-aviso-dias{ width: 90px; margin-right: 8px; }
 .pj-apagar{ background: #fff; color: #b42318; border: 1px solid #b42318; }
+/* v7.5.0: desenho da grua e gráfico de carga */
+.pj-desenho-det{ margin: 10px 0; border: 1px solid #d5deee; border-radius: 10px; padding: 8px 12px; }
+.pj-desenho-det > summary{ cursor: pointer; font-weight: 700; padding: 6px 0; }
+.pj-svg{ background: #fff; overflow: auto; max-height: 75vh; }
+.pj-svg svg{ display: block; width: 100%; height: auto; }
+.pj-svg.ampliado svg{ width: 1600px; max-width: none; }
+.pj-graf{ background: #fff; max-width: 720px; touch-action: pan-y; }
+.pj-graf svg{ display: block; width: 100%; height: auto; }
+.pj-graf-leitura{ font-weight: 700; margin: 6px 0; min-height: 1.3em; }
+.pj-carga{ max-width: 320px; font-variant-numeric: tabular-nums; }
+.pj-carga td + td, .pj-carga th + th{ text-align: right; }

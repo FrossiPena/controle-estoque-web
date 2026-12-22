@@ -127,7 +127,21 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   <números>` lê LINE/ARC/TEXT do CAD-Planer e grava `migracao/saida/2d/<cad_pid>.svg` (fora do Git); sobem para o bucket
   **privado** `desenhos`, pasta `2D/` (`npx --yes supabase storage cp -r migracao/saida/2d ss:///desenhos/2D
   --remote=xmrkwychewovxqsvqxxk --content-type image/svg+xml --experimental --yes`). 26 desenhos (62 kB) em 2026-12-21.
-  Sem tela ainda (a função precisará gerar link assinado: bucket privado, desenho da Liebherr só para uso interno).
+  Desenho da Liebherr: bucket privado, uso interno (exceto como imagem na proposta).
+- **Desenho da grua e gráfico de carga** (v7.5.0, migration `20261228120000_desenhos_grua.sql`, projetos v1.6): tabela `desenhos_grua` (modelo → PID da
+  giratória e de cada lança, com `versao`: com/sem cabine, mecanismo do carrinho). Modo `maquina_desenho` (config ou id): `desenhar` → `_shared/desenho.mjs`
+  (`montarDesenho` empilha pela altura útil, com cotas; peça sem SVG = caixa tracejada) e `_shared/grafico_carga.mjs` (`curvasDaLanca`, tabela só com pontos da curva).
+  O SVG vem pronto do servidor (bucket privado); a tela o importa por `svgSeguro`. Escolhas da Engenharia em `config`: `desenho_versao`, `desenho_lanca`, `curva` (lk_index),
+  `curva_lanca`; comprimento que não bate se escolhe na lista, nunca se deduz. 254 SVG (19 MB) em `migracao/saida/2d`, no bucket em `desenhos/2D/v2/` (o `storage cp` não sobrescreve: os 26 antigos, sem origem, ficaram em `2D/`); `data-ox`/`data-oy` = origem da peça. Sem
+  desenho: carro 1000 EC-H sobre trilho (escala desconhecida). Modelo sem lança na RELAÇÃO (1000, 130, 132, 160, 200, 202) usa os comprimentos das curvas.
+  O gancho desenhado na lança serve de pista para `gancho_m` (fica de 0,05 m acima a 0,44 m abaixo do cadastrado): na 160 diverge (−1,44 × −2,20) e na 1000 dá −2,46. **A confirmar com o usuário.**
+- **Ancoragem no configurador** (v7.5.0, decisão do usuário): ancorada = quadro completo + gaiola, obrigatórios (o app puxa os dois pela família da torre e a quantidade pelo limite);
+  reforço do quadro (`quadros[].reforco`, nome começa com "Reforço"), vigas/tirantes e sapatas são opcionais e lembrados (`lembretesAncoragem`). Composição dos quadros em
+  `acessorio_componentes` (migration `20261229120000_ancoragem.sql`): 185/256HC = 2 metades + 1 viga (reforço 4), 120HC = 1 + 1 (4), 500HC = 2 metades C053.501-374.111 + 1 (4),
+  24HC1000 = 2 (4; fechamento sem código). `C053.501-374.111` é **uma metade**, não o conjunto; reforço é individual. A 500HC tem também quadros mais antigos (C032.001/C032.004-374.111).
+- Projeto de engenharia (`pj-dlg-ref`): o botão abre a janela de arquivo; o navegador só informa o nome, então endereço = pasta lembrada (`localStorage.ce_pasta_projeto`) + nome.
+  O arquivo não é lido nem enviado.
+- Configurador: base que não encaixa (ou que exige torre base, com "Sem torre base") aparece em "Não encaixam" e não pode ser escolhida.
 - Curvas de carga (migration `20261221120000_curvas_carga.sql`): `estoque.curvas_carga`, uma linha por modelo (aba da RELAÇÃO)
   + curva (LM1, LM2, telescopagem KE…, 2/4 cabos; `lk_index` 1 = principal, 1001… = telescopagem) + lança, pontos raio × carga
   em `pontos` jsonb. Carga: `node migracao/curvas_carga.mjs` lê o `lkdb.script` do CAD-Planer e gera o SQL (upsert) em
@@ -231,7 +245,9 @@ máximo de torres: **modelo E base E torre base** (versão da base opcional; nul
 Regras puras em `_shared/grua.mjs`: `acharLimite`, `conferirLimite` (ok/excede/abaixo/sem_maximo/sem_tabela/transicao/incompleta),
 `montarComLimite` (excede → a configuração volta ancorada e telescopada), `avisosLimite`. **A asa não conta** no máximo (só torres normais; decisão
 do usuário). Sem limite cadastrado só avisa e a Engenharia marca à mão. Tela: `aplicarLimitePj` marca e trava "Ancorada" e "telescopável" e,
-ao voltar ao limite, desmarca só o que o app marcou (`config.auto`). `relacao_abas.torre_preferida` (1ª na lista) e `asa_padrao` (130, 132, 160, 200).
+ao voltar ao limite, desmarca só o que o app marcou (`config.auto`). `relacao_abas.torre_preferida` (1ª na lista) e `asa_padrao` (130, 160).
+**Sem torre asa** (`relacao_abas.asa_dispensada`, usuário): 132, 200, 280, 550 e 630 EC-H, em que a gaiola acopla na saia da mesa de giro: telescopam só com a gaiola. A 1000 EC-H
+tem torre asa (a peça ainda não está marcada no cadastro).
 Cada grua tem uma **configuração padrão de catálogo**, com:
 1. **Asa na configuração padrão?** Em algumas gruas ela vai mesmo sem telescopar (130 EC-B…). É padrão, **não trava**: dá para tirar, por
    exemplo com elemento de transição (sem asa só avisa; telescopada sem transição pede a asa). O catálogo já soma a asa na altura com zero
@@ -273,7 +289,7 @@ serve de máximo (na 110 EC-B vai a 16 torres no carro, uma acima do catálogo).
   torres e nº de torres acima do último quadro de ancoragem. Não traz o mínimo de torres nem a 1000 EC-H.
 - Conta da aba `INSERIR_EQUIPAMENTO`: n = Σ (comprimento ÷ múltiplo) de todos os tramos (torre de 5 m na 120HC = 2; a fórmula soma também a asa, mas o limite não a conta);
   altura = h0 + Σ comprimentos (+ acréscimo se móvel); quadros = arredonda para cima ((n − limite) ÷ torres acima do quadro); ancorada → gaiola obrigatória.
-- Configuração padrão por grua está na macro `btnCraneSTD_Click`: asa em 130 EC-B, 132 EC-H, 160 EC-B e 200 EC-H; sem asa em 71, 85, 110,
+- Configuração padrão por grua está na macro `btnCraneSTD_Click`: asa em 130 EC-B, 132 EC-H, 160 EC-B e 200 EC-H (**errado para 132 e 200**, corrigido pelo usuário); sem asa em 71, 85, 110,
   202, 280, 550 e 630. Torre base padrão: 110 = 120HC 10 m; 130 e 160 = 140HC 10 m; 132 = 120HC 6,85 m; 200 e 202 = 185HC 8,85 m; 280 = 256HC 12,4 m; 550 e 630 = sem.
 - Conferência com a pilha do app (h0 − base − torre base = `gancho_m`): 110 −0,88 · 130 −1,10 · 132 +1,65 a +1,78 · 200 +2,20 a +2,34 ·
   202 −1,90 a −1,95 · 280-16 igual à 280-12 · 160 −2,20 (11,80 = estacionário; 12,31 é o estudo com o carro sobre trilho).
@@ -390,5 +406,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `kanban.test.js` e `projetos-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js` e `projetos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

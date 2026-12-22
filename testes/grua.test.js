@@ -239,6 +239,18 @@ const assert = require("assert");
   assert.ok(v.valida, JSON.stringify(v));
   assert.ok(g.avisosLimite(mx).some(a => /sem elemento asa/.test(a)));
   assert.ok(g.validarPilha(monta(estac, "C041003336111", [{ codigo: T25, qtd: 2 }], { telescopagem: true }).pilha, op).informe.some(t => /elemento asa/.test(t)));
+  // Gaiola na mesa de giro (550, 280…): telescopa sem asa, mas a gaiola continua obrigatória
+  const semAsaP = monta(estac, "C041003336111", [{ codigo: T25, qtd: 2 }], { telescopagem: true, sem_asa: true }).pilha;
+  assert.ok(g.validarPilha(semAsaP, { ...op, asaDispensada: true }).valida);
+  assert.deepStrictEqual(g.validarPilha(semAsaP, { ...op, gaiola: null, asaDispensada: true }).informe, ["escolha a gaiola de telescopagem"]);
+  // Ancorada: gaiola junto, quadro obrigatório, reforço opcional e lembretes
+  mx = monta(estac, "C041003336111", [{ codigo: T25, qtd: 2 }], { ancorada: true });
+  assert.ok(mx.config.telescopagem && g.faltaQuadro(mx.config).length === 1);
+  assert.deepStrictEqual(g.faltaQuadro({ ancorada: true, quadros: [{ qtd: 1 }] }), []);
+  assert.deepStrictEqual(g.faltaQuadro({}), []);
+  assert.ok(g.ehReforco("Reforço de ancoragem") && !g.ehReforco("Banda A"));
+  assert.deepStrictEqual(g.lembretesAncoragem({ ancorada: true }), ["Ancoragem, confira se vai precisar de: reforços do quadro, vigas ou tirantes, sapatas."]);
+  assert.deepStrictEqual(g.lembretesAncoragem({ ancorada: true, quadros: [{ reforco: true }], opcionais: [{ descricao: "Tirante de arcoragem" }, { descricao: "Sapata laje" }] }), []);
   // Transição: não classifica, mesmo com torres de sobra; sem tabela, sem máximo e abaixo do mínimo
   mx = monta(estac, "C041003336111", [{ codigo: "CADAPT", qtd: 1 }, { codigo: T25, qtd: 30 }]);
   assert.deepStrictEqual([mx.limite.situacao, !!mx.config.ancorada], ["transicao", false]);

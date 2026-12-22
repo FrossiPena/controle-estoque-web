@@ -1,3 +1,4 @@
+// v7.5.0 - Projetos: desenho da grua montada (vista de frente, com cotas) e gráfico de carga da máquina; base que não encaixa não pode mais ser escolhida; projeto de engenharia abre a janela de arquivo; 132, 200, 280, 550 e 630 EC-H telescopam sem torre asa; ancoragem puxa quadro completo e gaiola e lembra reforços, vigas e sapatas; lança dos modelos sem lança na RELAÇÃO sai das curvas; projetos v1.6.
 // v7.4.0 - Configurador: máximo de torres por grua E base E torre base, contado em equivalentes (10 × 2,5 m = 5 × 5,0 m); passou = ancorada e telescopada; asa da configuração padrão, segunda torre base, carro 140HC, torre preferida, altura do gancho de mais 7 modelos; Cancelar das janelas não exige mais os campos obrigatórios; nova revisão em branco ou copiando a última, e apagar revisão em rascunho; projetos v1.5.
 // v7.3.0 - CRM no Kanban: contatos (A/C), responsável, próxima ação com data, atividades, validade, valor, espera, aceite, motivo da perda em lista, empreendimento e indicadores; revisão "sem mudança técnica"; projetos v1.4.
 // v7.2.0 - Projetos: anotações por cenário e por máquina (interna × ao cliente); altura do gancho; torres em lista com − / +; carros inferiores com a bitola no nome e regra da torre base; pendências por extenso; projetos v1.3, romaneio v2.6.
@@ -108,7 +109,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.4.0";
+const APP_VERSION = "v7.5.0";
 
 const ENDPOINT_CONSULTA =
   "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
@@ -5525,6 +5526,15 @@ function cartaoMaquina(m, edita) {
   }
   card.appendChild(refProjeto(m.projeto_ref));
   card.appendChild(blocoNotas("maquina", m, m.nome || `Grua ${m.numero}`));
+  const ds = eqEl("details", "pj-desenho-det"), corpo = eqEl("div", "pj-desenho");
+  ds.append(eqEl("summary", "", "Desenho e gráfico de carga"), corpo);
+  ds.addEventListener("toggle", async () => {
+    if (!ds.open || corpo.childElementCount) return;
+    corpo.replaceChildren(eqEl("p", "secao-info", "Carregando o desenho…"));
+    const j = await projPost("maquina_desenho", { id: m.id });
+    if (j.ok) renderDesenho(corpo, j, null); else { corpo.replaceChildren(); ds.open = false; pjStatus("Desenho não carregado: " + j.error); }
+  });
+  card.appendChild(ds);
   const b = eqEl("button", "", edita ? "Abrir e editar" : "Ver configuração"); b.type = "button";
   b.addEventListener("click", () => abrirMaquina(m, null, edita));
   card.appendChild(b);
@@ -5610,6 +5620,7 @@ async function abrirMaquina(m, cen, edita) {
   c.torres = c.torres || []; c.opcionais = c.opcionais || []; c.quadros = c.quadros || [];
   c.inicio = c.inicio || "cima";
   PJ.mod = null; PJ.calc = null; PJ.excede = false; PJ.aberto = {};
+  pjEl("pj-desenho").replaceChildren(); pjEl("pj-desenho-det").open = false;
   pjEl("pj-resultado").replaceChildren(); pjEl("pj-etapas").replaceChildren();   // não mostrar as escolhas da máquina anterior enquanto carrega
   pjEl("pj-maq-titulo").textContent = m ? (m.nome || `Grua ${m.numero}`) : "Nova máquina";
   pjEl("pj-maq-sub").textContent = edita ? "Cada escolha confere o encaixe e recalcula a lista." : "Somente leitura.";
@@ -5802,6 +5813,7 @@ function renderEtapas() {
   const mod = document.createElement("select"); mod.id = "pj-modelo"; mod.disabled = !ed;
   envOpcao(mod, "", "Escolha o modelo"); PJ.opc.modelos.forEach(m => envOpcao(mod, m.aba, m.aba)); mod.value = c.modelo || "";
   mod.addEventListener("change", async () => {
+    ["desenho_versao", "desenho_lanca", "curva", "curva_lanca"].forEach(k => { delete c[k]; });
     c.modelo = mod.value; c.lanca_m = null; c.base = ""; c.base_variante = ""; c.lastro_t = null;
     if (c.modelo) await carregarModeloPj(c.modelo); else PJ.mod = null;
     // Grua que leva a asa: já entra a da torre preferida, se houver uma só
@@ -5815,19 +5827,20 @@ function renderEtapas() {
   (modelo.lancas || []).map(numLancaTxt).filter(x => x != null).sort((a, b) => a - b)
     .forEach(l => envOpcao(lan, l, `${String(l).replace(".", ",")} m`));
   lan.value = c.lanca_m ?? "";
-  lan.addEventListener("change", () => { c.lanca_m = lan.value === "" ? null : Number(lan.value); pjMudou(); });
+  lan.addEventListener("change", () => { c.lanca_m = lan.value === "" ? null : Number(lan.value); ["desenho_lanca", "curva", "curva_lanca"].forEach(k => { delete c[k]; }); pjMudou(); });
   const grua = etapa("Grua", pjLbl("Modelo", mod), pjLbl("Lança", lan),
     c.modelo ? eqEl("p", "secao-info", aceitas.length ? `Aceita torres: ${aceitas.join("; ")}` : "Famílias de torre da grua: informe") : null);
 
   // Telescopagem: asa (encaixa sob a grua) e gaiola (abraça a família das torres)
-  const telLb = pjCheck("pj-telesc", "Grua telescopável (asa e gaiola)", c.telescopagem, v => {
+  const telLb = pjCheck("pj-telesc", modelo.asa_dispensada ? "Grua telescopável (gaiola)" : "Grua telescopável (asa e gaiola)", c.telescopagem, v => {
     c.telescopagem = v; if (!v) { if (!modelo.asa_padrao) c.asa = ""; c.gaiola = ""; } pjMudou();
   });
-  if (excede) telLb.querySelector("input").disabled = true;
+  if (excede || c.ancorada) telLb.querySelector("input").disabled = true;
   let asaSel = null, gaiSel = null;
-  if (c.telescopagem || modelo.asa_padrao) {
+  const comAdaptador = c.torres.some(t => pjPeca(t.codigo)?.torre_subclasse === "adaptador");
+  if ((c.telescopagem || modelo.asa_padrao) && (!modelo.asa_dispensada || c.asa || comAdaptador)) {
     asaSel = selectPecas("pj-asa", pecas.filter(p => p.torre_subclasse === "telescopagem"), c.asa, aceitas, "abaixo");
-    if (!c.telescopagem || c.torres.some(t => pjPeca(t.codigo)?.torre_subclasse === "adaptador")) asaSel.options[0].text = "Sem asa";
+    if (!c.telescopagem || modelo.asa_dispensada || comAdaptador) asaSel.options[0].text = "Sem asa";
     asaSel.addEventListener("change", () => { c.asa = asaSel.value; pjMudou(); });
   }
   if (c.telescopagem) {
@@ -5836,8 +5849,9 @@ function renderEtapas() {
     gaiSel.addEventListener("change", () => { c.gaiola = gaiSel.value; pjMudou(); });
   }
   const telesc = etapa("Telescopagem", telLb, asaSel && pjLbl("Elemento asa", asaSel), gaiSel && pjLbl("Gaiola de telescopagem", gaiSel),
-    modelo.asa_padrao ? eqEl("p", "secao-info", "A configuração padrão desta grua leva a asa. Dá para tirar.") : null,
-    excede ? eqEl("p", "secao-info", "Passou do máximo de torres: telescopada.") : null);
+    modelo.asa_padrao ? eqEl("p", "secao-info", "A configuração padrão desta grua leva a asa. Dá para tirar.")
+      : modelo.asa_dispensada && c.telescopagem ? eqEl("p", "secao-info", "Esta grua não usa torre asa: a gaiola acopla na mesa de giro.") : null,
+    excede ? eqEl("p", "secao-info", "Passou do máximo de torres: telescopada.") : c.ancorada ? eqEl("p", "secao-info", "Ancorada: a gaiola é obrigatória.") : null);
 
   // Torres e adaptadores: nos dados de baixo para cima; na tela, na ordem de montagem escolhida
   const tramos = pecas.filter(p => ["torre", "adaptador"].includes(p.torre_subclasse));
@@ -5868,8 +5882,20 @@ function renderEtapas() {
   // Base: carro inferior, chumbador ou cruciforme (Base de Dados Grua + dados de encaixe)
   const bs = document.createElement("select"); bs.id = "pj-base"; bs.disabled = !ed || !c.modelo;
   envOpcao(bs, "", c.modelo ? "Escolha a base" : "Escolha o modelo antes");
-  (PJ.mod?.bases || []).forEach(b => envOpcao(bs, b.nome, (b.rotulo || b.nome) + ((b.variantes || []).length > 1 ? ` (${b.variantes.map(v => v.variante).join(" ou ")})`
-    : b.heff_m != null ? ` (útil ${fmtM(b.heff_m)})` : " (informe os dados)")));
+  // Encaixe com o que está em cima dela: a primeira torre base ou, sem torre base, a primeira torre. A que não encaixa não se escolhe
+  const acima = tb1 || (c.sem_torre_base && c.torres.length ? pjPeca(c.torres[0].codigo) : null);
+  const cabeBase = b => {
+    if (!tb1 && c.sem_torre_base && b.torre_base === "obrigatoria") return "exige torre base";
+    return acima && pjEncaixa(b.sno, acima.snu) === false ? "não encaixa" : "";
+  };
+  const gruposB = ["Encaixam", "Não encaixam"].map(t => { const g = document.createElement("optgroup"); g.label = acima || c.sem_torre_base ? t : "Bases"; return g; });
+  (PJ.mod?.bases || []).forEach(b => {
+    const nao = cabeBase(b), g = gruposB[nao ? 1 : 0];
+    envOpcao(g, b.nome, (nao ? `${nao}: ` : "") + (b.rotulo || b.nome) + ((b.variantes || []).length > 1 ? ` (${b.variantes.map(v => v.variante).join(" ou ")})`
+    : b.heff_m != null ? ` (útil ${fmtM(b.heff_m)})` : " (informe os dados)"));
+    if (nao && b.nome !== c.base) g.lastElementChild.disabled = true;   // a já escolhida continua visível, com a pendência
+  });
+  gruposB.forEach(g => g.childElementCount && bs.appendChild(g));
   bs.value = c.base || "";
   bs.addEventListener("change", () => { c.base = bs.value; c.base_variante = ""; c.lastro_t = null; pjMudou(); });
   let versaoSel = null;
@@ -5890,6 +5916,7 @@ function renderEtapas() {
     lastroSel.addEventListener("change", () => { c.lastro_t = lastroSel.value === "" ? null : Number(lastroSel.value); pjMudou(); });
   }
   const baseEt = etapa("Carro inferior ou chumbador", bs, versaoSel && pjLbl("Versão", versaoSel), lastroSel && pjLbl("Lastro", lastroSel),
+    base && cabeBase(base) ? eqEl("p", "env-aviso", `Esta base ${cabeBase(base)}${cabeBase(base) === "não encaixa" ? " na peça de cima" : ""}: troque a base ou a torre base.`) : null,
     base ? eqEl("p", "secao-info", variantes.length > 1 && !varEsc ? "Escolha a versão: estacionária ou sobre trilho (a altura útil muda)"
       : base.movel == null ? "Móvel ou estacionária: informe" : base.movel ? "Móvel (sobre trilho)" : "Estacionária") : null);
 
@@ -5899,17 +5926,31 @@ function renderEtapas() {
   const fams = pjFamilias(c, tb);
   const quadrosBox = eqEl("div", "pj-opcionais");
   if (c.ancorada) {
-    const qs = (PJ.mod?.quadros || []).filter(q => !fams.length || (q.torres || []).some(t => fams.includes(String(t).toUpperCase())));
+    const qs = quadrosPj(fams);
     if (!qs.length) quadrosBox.appendChild(eqEl("p", "secao-info", fams.length ? `Nenhum quadro de ancoragem cadastrado para ${fams.join("; ")}.` : "Escolha as torres para ver os quadros."));
     qs.forEach(q => {
       const it = c.quadros.find(x => x.id === q.id);
       const l = eqEl("div", "pj-torre");
-      l.append(eqEl("span", "", `Quadro ${q.classe}${q.torres?.length ? " (" + q.torres.join("; ") + ")" : ""}`),
-        pjQtd(it?.qtd || 0, 0, `Quadros ${q.classe}`, v => {
-          c.quadros = c.quadros.filter(x => x.id !== q.id); if (v) c.quadros.push({ id: q.id, classe: q.classe, qtd: v }); recalcularPj();
-        }));
+      const txt = eqEl("div", "pj-tl-txt"), base = q.pecas.filter(k => !k.opcional), ref = q.pecas.filter(k => k.opcional), n = it?.qtd || 0;
+      const lista = ks => ks.map(k => `${k.qtd ?? "?"} × ${k.nome}${k.codigo_c ? ` ${k.codigo_c}` : " (informe o código)"}`).join(" + ");
+      txt.append(eqEl("strong", "", `Quadro completo ${q.classe}`), eqEl("span", "", base.length ? `Cada quadro: ${lista(base)}` : "Informe as peças em Cadastros → Quadros de ancoragem"));
+      const muda = v => { c.quadros = c.quadros.filter(x => x.id !== q.id); if (v) c.quadros.push({ id: q.id, classe: q.classe, qtd: v, ...(it?.reforco ? { reforco: true } : {}) }); pjMudou(); };
+      l.append(txt, pjQtd(n, 0, `Quadros ${q.classe}`, muda));
+      if (n && ref.length) txt.appendChild(pjCheck(`pj-reforco-${q.id}`, `Com reforços (opcional): ${lista(ref)} por quadro`, it.reforco, v => { it.reforco = v; pjMudou(); }));
       quadrosBox.appendChild(l);
     });
+  }
+  if (c.ancorada && ed) {   // lembrete: vigas/tirantes e sapatas não são obrigatórios, mas costumam faltar
+    const add = (id, rotulo, ls) => {
+      const s = document.createElement("select"); s.id = id; envOpcao(s, "", ls.length ? "Acrescentar…" : "Nenhuma no cadastro: use a busca abaixo"); ls.forEach(p => envOpcao(s, p.codigo, p.descricao)); s.disabled = !ls.length;
+      s.addEventListener("change", () => {
+        const p = ls.find(x => x.codigo === s.value), ja = c.opcionais.find(o => o.codigo === s.value); if (!p) return;
+        if (ja) ja.qtd++; else c.opcionais.push({ codigo: p.codigo, codigoExib: p.codigo_exibicao, descricao: p.descricao, qtd: 1 }); pjMudou();
+      });
+      return pjLbl(rotulo, s);
+    };
+    const an = PJ.mod?.ancoragem || [];
+    quadrosBox.append(add("pj-anc-viga", "Vigas ou tirantes (opcional)", an.filter(p => !p.sapata)), add("pj-anc-sapata", "Sapatas (opcional)", an.filter(p => p.sapata)));
   }
   const opcBox = eqEl("div", "pj-opcionais");
   c.opcionais.forEach((o, i) => {
@@ -5954,25 +5995,49 @@ function configLimpa() {
 // Passou do máximo de torres: marca ancorada e telescopada. Voltou ao limite: desmarca só o que o app marcou (c.auto) e
 // a telescopagem só se nada foi escolhido nela. Devolve true quando precisa calcular de novo.
 function aplicarLimitePj(j) {
-  const c = PJ.maq.config, ex = j.resumo.torres?.situacao === "excede", era = PJ.excede, a = { ...(c.auto || {}) };
+  const c = PJ.maq.config, ex = j.resumo.torres?.situacao === "excede", era = PJ.excede, a = { ...(c.auto || {}) }, antes = JSON.stringify(c);
   PJ.excede = ex;
   if (!PJ.maq.edita) return false;
-  const regra = PJ.opc.modelos.find(m => m.aba === c.modelo)?.asa_padrao;
-  let mexeu = false, refaz = false;
-  if (ex) {
-    ["ancorada", "telescopagem"].forEach(k => { if (!c[k]) { c[k] = true; a[k] = true; mexeu = true; } });
-  } else {
-    if (a.ancorada) { c.ancorada = false; c.quadros = []; refaz = true; }
-    if (a.telescopagem && !c.gaiola && (!c.asa || regra)) { c.telescopagem = false; refaz = true; }
-    delete a.ancorada; delete a.telescopagem;
+  const modelo = PJ.opc.modelos.find(m => m.aba === c.modelo) || {};
+  if (ex && !c.ancorada) { c.ancorada = true; a.ancorada = true; }
+  if (!ex && a.ancorada) { c.ancorada = false; c.quadros = []; delete a.ancorada; }
+  // Ancorada leva gaiola: telescopável junto; deixou de ser, desmarca se foi o app que marcou e nada foi escolhido à mão
+  if (c.ancorada && !c.telescopagem) { c.telescopagem = true; a.telescopagem = true; }
+  else if (!c.ancorada && a.telescopagem) {
+    if ((!c.gaiola || c.gaiola === a.gaiola) && (!c.asa || modelo.asa_padrao || c.asa === a.asa)) { c.telescopagem = false; c.gaiola = ""; if (!modelo.asa_padrao) c.asa = ""; }
+    delete a.telescopagem;
+  }
+  if (!c.telescopagem) { delete a.gaiola; delete a.asa; }
+  const fams = pjFamilias(c, pjPeca(c.torre_base)), pecas = PJ.mod?.pecas || [], serve = p => (p.sno || []).some(f => fams.includes(String(f).toUpperCase()));
+  if (c.telescopagem && fams.length) {
+    // Gaiola: a que abraça a família das torres; mais de uma (63LC e 85LC), a que tem a família no nome
+    let g = pecas.filter(p => p.torre_subclasse === "gaiola" && serve(p));
+    if (g.length > 1) { const n = g.filter(p => fams.some(f => String(p.descricao).toUpperCase().includes(f))); if (n.length) g = n; }
+    if (!c.gaiola && g.length === 1) { c.gaiola = g[0].codigo; a.gaiola = c.gaiola; }
+    const asas = pecas.filter(p => p.torre_subclasse === "telescopagem" && fams.includes(String(p.torre_tipo || "").toUpperCase()));
+    if (!c.asa && !modelo.asa_dispensada && asas.length === 1 && !c.torres.some(t => pjPeca(t.codigo)?.torre_subclasse === "adaptador")) { c.asa = asas[0].codigo; a.asa = c.asa; }
+  }
+  if (c.ancorada) {
+    const precisa = j.resumo.torres?.quadros || 1, auto = c.quadros.find(q => q.auto);
+    if (auto) auto.qtd = precisa;
+    else if (!c.quadros.some(q => q.qtd > 0)) {
+      const q = quadrosPj(fams)[0];
+      if (q && fams.length) c.quadros = [{ id: q.id, classe: q.classe, qtd: precisa, auto: true }];
+    }
   }
   if (Object.keys(a).length) c.auto = a; else delete c.auto;
-  if (mexeu || refaz || ex !== era) {
+  const mudou = JSON.stringify(c) !== antes;
+  if (mudou || ex !== era) {
     const foco = document.activeElement?.id;
     renderEtapas();
     if (foco) pjEl(foco)?.focus({ preventScroll: true });
   }
-  return refaz;
+  return mudou;
+}
+// Quadros que servem às famílias das torres; o da própria torre (não o da torre base) primeiro
+function quadrosPj(fams) {
+  const topo = String(pjPeca(PJ.maq.config.torres.at(-1)?.codigo)?.torre_tipo || "").toUpperCase(), tem = (q, f) => (q.torres || []).some(t => String(t).toUpperCase() === f);
+  return (PJ.mod?.quadros || []).filter(q => !fams.length || fams.some(f => tem(q, f))).sort((a, b) => tem(b, topo) - tem(a, topo));
 }
 
 function recalcularPj(agora) {
@@ -5991,6 +6056,7 @@ function recalcularPj(agora) {
     if (j.pecas.length) { const e = await romPost("estoque_codigos", { codigos: j.pecas.map(p => p.codigo) }); if (e.ok) est = e; }
     if (seq !== PJ.seq) return;
     renderResultadoPj(j, est);
+    carregarDesenhoPj();
   }, agora ? 0 : 400);
 }
 
@@ -6035,6 +6101,69 @@ function renderResultadoPj(j, est) {
     tab.appendChild(tr);
   });
   const wrap = eqEl("div", "pj-tabela-wrap"); wrap.appendChild(tab); box.appendChild(wrap);
+}
+
+// ---------- Desenho da grua e gráfico de carga (maquina_desenho; o SVG vem pronto do servidor) ----------
+// Entra como imagem de documento SVG lido à parte: só <svg>, sem script nem manipulador de evento
+function svgSeguro(texto) {
+  const d = new DOMParser().parseFromString(texto, "image/svg+xml"), s = d.documentElement;
+  if (s.nodeName !== "svg" || d.querySelector("script, foreignObject, parsererror")) return null;
+  [s, ...s.querySelectorAll("*")].forEach(e => [...e.attributes].forEach(a => { if (/^on/i.test(a.name) || (/href$/i.test(a.name) && !a.value.startsWith("#"))) e.removeAttribute(a.name); }));
+  return document.importNode(s, true);
+}
+// c = configuração em edição (com as escolhas); null = só leitura (cartão da máquina)
+function renderDesenho(box, j, c) {
+  box.replaceChildren();
+  const escolha = (id, rotulo, opcoes, valor, campo, num) => {
+    const s = document.createElement("select"); s.id = id; envOpcao(s, "", "Escolha"); opcoes.forEach(o => envOpcao(s, o.v, o.t)); s.value = valor ?? "";
+    s.addEventListener("change", () => { c[campo] = s.value === "" ? null : num ? Number(s.value) : s.value; carregarDesenhoPj(); });
+    box.appendChild(pjLbl(rotulo, s));
+  };
+  const m = v => `${String(v).replace(".", ",")} m`, falta = l => l.length && box.appendChild(eqEl("p", "env-aviso", (c ? "" : "Pela Engenharia: ") + l.join("; ") + "."));
+  const { desenho: d, grafico: g } = j;
+  box.appendChild(eqEl("h4", "", "Desenho"));
+  if (c && d.versoes.length) escolha("pj-des-versao", "Versão da grua no desenho", d.versoes.map(v => ({ v, t: v })), c.desenho_versao, "desenho_versao");
+  if (c && d.lancas.length) escolha("pj-des-lanca", "Lança do desenho", d.lancas.map(v => ({ v, t: m(v) })), c.desenho_lanca, "desenho_lanca", true);
+  falta(d.falta);
+  if (d.svg) {
+    const s = svgSeguro(d.svg), q = eqEl("div", "pj-svg"); if (s) q.appendChild(s); box.appendChild(q);
+    const ab = eqEl("button", "pj-link", "Ampliar o desenho"); ab.type = "button";
+    ab.addEventListener("click", () => { ab.textContent = q.classList.toggle("ampliado") ? "Reduzir o desenho" : "Ampliar o desenho"; }); box.appendChild(ab);
+    if (d.sem.length) box.appendChild(eqEl("p", "secao-info", `Sem desenho no catálogo (caixa tracejada, na altura certa): ${d.sem.join("; ")}.`));
+  }
+  box.appendChild(eqEl("h4", "", "Gráfico de carga"));
+  if (c && g.lancas.length) escolha("pj-curva-lanca", "Comprimento da curva", g.lancas.map(v => ({ v, t: m(v) })), c.curva_lanca, "curva_lanca", true);
+  if (c && g.curvas.length) escolha("pj-curva", "Curva de carga", g.curvas.map(k => ({ v: k.id, t: k.rotulo })), c.curva, "curva", true);
+  falta(g.falta);
+  if (g.svg) {
+    const s = svgSeguro(g.svg), q = eqEl("div", "pj-graf"), leitura = eqEl("p", "pj-graf-leitura", g.rotulo);
+    box.append(leitura, q); if (!s) return; q.appendChild(s);
+    // Passar o dedo ou o mouse: carga no raio, só nos pontos que existem na curva
+    const { e, larg, rx, W } = g.escala, NS = "http://www.w3.org/2000/svg", mira = document.createElementNS(NS, "line");
+    mira.setAttribute("stroke", "#7b8aa5"); mira.setAttribute("stroke-dasharray", "4 3"); mira.setAttribute("y1", "34"); mira.setAttribute("y2", "296"); mira.style.display = "none"; s.appendChild(mira);
+    const fmtKg = v => v.toLocaleString("pt-BR");
+    s.addEventListener("pointermove", ev => {
+      const r = s.getBoundingClientRect(), raio = ((ev.clientX - r.left) * W / r.width - e) / larg * rx;
+      const p = g.pontos.reduce((a, b) => Math.abs(b[0] - raio) < Math.abs(a[0] - raio) ? b : a);
+      mira.setAttribute("x1", e + larg * p[0] / rx); mira.setAttribute("x2", e + larg * p[0] / rx); mira.style.display = "";
+      leitura.textContent = `${m(p[0])}: ${fmtKg(p[1])} kg`;
+    });
+    s.addEventListener("pointerleave", () => { mira.style.display = "none"; leitura.textContent = g.rotulo; });
+    const t = eqEl("table", "pj-tabela pj-carga"), l1 = eqEl("tr"); ["Raio", "Carga"].forEach(x => l1.appendChild(eqEl("th", "", x))); t.appendChild(l1);
+    g.tabela.forEach(x => { const tr = eqEl("tr"); tr.append(eqEl("td", "", m(x.raio_m)), eqEl("td", "", `${fmtKg(x.carga_kg)} kg`)); t.appendChild(tr); });
+    box.append(t, eqEl("p", "secao-info", "Curva do fabricante para a configuração padrão. Não substitui a verificação da Engenharia para a obra."));
+  }
+}
+async function carregarDesenhoPj() {
+  const box = pjEl("pj-desenho"), det = pjEl("pj-desenho-det"); if (!box || !det.open || !PJ.maq) return;
+  const seq = PJ.seqDes = (PJ.seqDes || 0) + 1;
+  if (!box.childElementCount) box.appendChild(eqEl("p", "secao-info", "Carregando o desenho…"));
+  const j = await projPost("maquina_desenho", { config: configLimpa() });
+  if (seq !== PJ.seqDes) return;
+  if (!j.ok) { box.replaceChildren(eqEl("p", "eq-aviso", "Desenho não carregado: " + j.error)); return; }
+  const foco = document.activeElement?.id;
+  renderDesenho(box, j, PJ.maq.edita ? PJ.maq.config : null);
+  if (foco && /^pj-(des|curva)/.test(foco)) pjEl(foco)?.focus({ preventScroll: true });
 }
 
 async function salvarMaquinaPj() {
@@ -6093,7 +6222,33 @@ window.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('input[name="pj-inicio"]').forEach(r => r.addEventListener("change", () => {
     if (r.checked && PJ.maq) { PJ.maq.config.inicio = r.value; renderEtapas(); }
   }));
-  pjEl("pj-btn-ref")?.addEventListener("click", () => { pjEl("pj-ref-texto").value = PJ.maq.projeto_ref || ""; pjEl("pj-dlg-ref").showModal(); });
+  pjEl("pj-desenho-det")?.addEventListener("toggle", carregarDesenhoPj);
+  // Projeto de engenharia: abre a janela de arquivo do computador. O navegador só entrega o nome (nunca a pasta), então o
+  // endereço = pasta lembrada + nome. "Copiar como caminho" do Windows traz aspas: são tiradas.
+  const semAspas = v => v.trim().replace(/^"(.*)"$/, "$1").trim(), refArq = pjEl("pj-ref-arquivo");
+  const juntarRef = () => {
+    const nome = refArq.files[0]?.name; if (!nome) return;
+    const p = semAspas(pjEl("pj-ref-pasta").value).replace(/[\\/]+$/, "");
+    pjEl("pj-ref-texto").value = p ? p + (p.includes("\\") || !p.includes("/") ? "\\" : "/") + nome : nome;
+    pjEl("pj-ref-erro").hidden = true;
+    if (!p) pjEl("pj-ref-pasta").focus();
+  };
+  refArq?.addEventListener("change", juntarRef);
+  pjEl("pj-ref-pasta")?.addEventListener("input", juntarRef);
+  pjEl("pj-ref-escolher")?.addEventListener("click", () => refArq.click());
+  pjEl("pj-btn-ref")?.addEventListener("click", () => {
+    refArq.value = ""; pjEl("pj-ref-erro").hidden = true;
+    pjEl("pj-ref-pasta").value = localStorage.getItem("ce_pasta_projeto") || "";
+    pjEl("pj-ref-texto").value = PJ.maq.projeto_ref || ""; pjEl("pj-dlg-ref").returnValue = ""; pjEl("pj-dlg-ref").showModal();
+    refArq.click();
+  });
+  pjEl("pj-ref-ok")?.addEventListener("click", e => {
+    const v = semAspas(pjEl("pj-ref-texto").value); pjEl("pj-ref-texto").value = v;
+    if (v && !/[\\/]/.test(v)) {   // só o nome não leva a lugar nenhum
+      e.preventDefault(); const er = pjEl("pj-ref-erro"); er.textContent = "Falta a pasta: cole o caminho dela acima."; er.hidden = false; pjEl("pj-ref-pasta").focus(); return;
+    }
+    if (v && !/^https?:/i.test(v)) localStorage.setItem("ce_pasta_projeto", v.replace(/[\\/][^\\/]*$/, ""));
+  });
   pjEl("pj-dlg-ref")?.addEventListener("close", () => {
     if (pjEl("pj-dlg-ref").returnValue !== "ok") return;
     PJ.maq.projeto_ref = pjEl("pj-ref-texto").value.trim(); mostrarRefAtual();

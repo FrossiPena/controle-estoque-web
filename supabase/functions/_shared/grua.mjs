@@ -24,7 +24,7 @@ export function encaixa(snoDeBaixo, snuDeCima) {
 const elemento = (p, papel, qtd = 1) => ({
   papel, codigo: p ? p.codigo : null, rotulo: p ? `${p.codigo_exibicao || p.codigo} · ${p.descricao || ""}`.trim() : "",
   snu: lista(p?.snu), sno: lista(p?.sno), heff_m: p?.heff_m == null ? null : Number(p.heff_m), qtd: Number(qtd) || 0,
-  torre_tipo: fam(p?.torre_tipo), subclasse: p?.torre_subclasse || null,
+  torre_tipo: fam(p?.torre_tipo), subclasse: p?.torre_subclasse || null, cad_pid: p?.cad_pid ?? null,
 });
 
 // Base com mais de uma versão (estacionária / sobre trilho): linhas de base_tipos do mesmo modelo + nome.
@@ -47,7 +47,7 @@ export function montarPilha(config, dados) {
     const b = dados.base;
     if (!b) erros.push(dados.baseFalta || `informe os dados da base "${config.base}" (altura útil e encaixe)`);
     pilha.push({ papel: "base", codigo: null, rotulo: (b?.rotulo || config.base) + (b?.variante ? ` (${b.variante})` : ""), snu: [], sno: lista(b?.sno),
-                 heff_m: b?.heff_m == null ? null : Number(b.heff_m), qtd: 1, torre_tipo: "", subclasse: null });
+                 heff_m: b?.heff_m == null ? null : Number(b.heff_m), qtd: 1, torre_tipo: "", subclasse: null, cad_pid: b?.cad_pid ?? null });
   }
   const add = (codigo, papel, qtd = 1) => {
     if (!codigo) return;
@@ -97,6 +97,7 @@ export function conferirLimite(pilha, limite) {
 export function montarComLimite(config, dados, linhas, regraTorreBase = null) {
   const decidido = !!config.base && (!!config.torre_base || !!config.sem_torre_base || regraTorreBase === "dispensada");
   const linha = decidido ? acharLimite(linhas, { base: config.base, variante: config.base_variante, torre_base: config.torre_base, torre_base_2: config.torre_base_2 }) : null;
+  if (config.ancorada && !config.telescopagem) config = { ...config, telescopagem: true };   // ancorou, precisa da gaiola
   let r = montarPilha(config, dados), limite = decidido ? conferirLimite(r.pilha, linha) : null;
   if (limite?.situacao === "excede" && !(config.telescopagem && config.ancorada)) {
     config = { ...config, ancorada: true, telescopagem: true };
@@ -104,19 +105,32 @@ export function montarComLimite(config, dados, linhas, regraTorreBase = null) {
   }
   return { config, ...r, limite, linha };
 }
+// Peça do quadro que só entra quando pedida (decisão do usuário: certo na ancoragem = o quadro e a gaiola)
+export const ehReforco = nome => /^REFOR[CÇ]O/.test(semAcento(nome));
+const totalQuadros = config => (config.quadros || []).reduce((t, q) => t + (Number(q.qtd) || 0), 0);
+export const faltaQuadro = config => (config.ancorada && !totalQuadros(config) ? ["escolha o quadro de ancoragem"] : []);
+// Opcionais da ancoragem que o usuário quer lembrar
+export function lembretesAncoragem(config) {
+  if (!config.ancorada) return [];
+  const o = (config.opcionais || []).map(x => semAcento(x.descricao)), a = [];
+  if (!(config.quadros || []).some(q => q.reforco) && !o.some(t => /REFORCO/.test(t))) a.push("reforços do quadro");
+  if (!o.some(t => /TIRANTE|BARRA DE AN|VIGA/.test(t))) a.push("vigas ou tirantes");
+  if (!o.some(t => /SAPATA/.test(t))) a.push("sapatas");
+  return a.length ? [`Ancoragem, confira se vai precisar de: ${a.join(", ")}.`] : [];
+}
 const br = v => String(v).replace(".", ",");
 export const textoAbaixo = l => `torres abaixo do mínimo da tabela: ${br(l.n)} de ${br(l.min)} (em torres de ${br(l.multiplo_m)} m)`;
 // Falta de dado aqui só avisa: a Engenharia marca à mão se é ancorada, como antes da tabela.
 export function avisosLimite({ config, pilha, limite, linha }) {
   if (!limite || !pilha.some(e => e.papel === "torre")) return [];
   const s = limite.situacao, a = [], semAsa = !pilha.some(e => e.papel === "asa");
-  if (s === "transicao") return [...(config.telescopagem && semAsa ? ["Telescopada sem elemento asa: a Engenharia confirma."] : []), "Com transição, o limite de torres da tabela não vale: a Engenharia define se é ancorada."];
+  if (s === "transicao") return [...(config.telescopagem && semAsa && !config.sem_asa ? ["Telescopada sem elemento asa: a Engenharia confirma."] : []), "Com transição, o limite de torres da tabela não vale: a Engenharia define se é ancorada."];
   if (config.com_asa && semAsa && !config.telescopagem) a.push("Sem elemento asa: a configuração padrão desta grua leva a asa.");
   if (s === "sem_tabela") return [...a, "Sem limite de torres cadastrado para esta grua, base e torre base: marque à mão se é ancorada."];
   if (s === "sem_maximo") a.push("Informe o máximo de torres desta combinação; até lá, marque à mão se é ancorada.");
   if (linha?.obs) a.push(`Limite de torres: ${linha.obs}.`);
   if (s === "excede") {
-    const tem = (config.quadros || []).reduce((t, q) => t + (Number(q.qtd) || 0), 0);
+    const tem = totalQuadros(config);
     if (limite.quadros == null) a.push("Informe quantas torres podem ficar acima do quadro de ancoragem: a quantidade de quadros não foi calculada.");
     else if (tem < limite.quadros) a.push(`Quadros de ancoragem: a tabela pede ${limite.quadros}, a configuração tem ${tem}.`);
   }
@@ -126,7 +140,7 @@ export function avisosLimite({ config, pilha, limite, linha }) {
 const nome = e => e.rotulo || e.papel;
 
 // Confere a pilha (de baixo para cima) e o topo contra o modelo; soma a altura útil.
-export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, gaiola = null, ancorada = false, semTorreBase = false, torreBase = null } = {}) {
+export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, gaiola = null, ancorada = false, semTorreBase = false, torreBase = null, asaDispensada = false } = {}) {
   const erros = [], informe = [];
   if (!pilha.length) erros.push("monte a pilha: base e torres");
   if (!pilha.some(e => e.papel === "base")) informe.push("escolha a base (carro inferior, chumbador ou cruciforme)");
@@ -158,7 +172,8 @@ export function validarPilha(pilha, { torresAceitas = [], telescopagem = false, 
   // Telescopagem: asa e gaiola que abrace a família de alguma torre da pilha
   if (telescopagem) {
     // Com transição a asa pode sair (configuração especial): só avisa, em avisosLimite
-    if (!pilha.some(e => e.papel === "asa" || e.subclasse === "adaptador")) informe.push("escolha o elemento asa da telescopagem");
+    // asaDispensada = a gaiola acopla na mesa de giro (relacao_abas.asa_dispensada)
+    if (!asaDispensada && !pilha.some(e => e.papel === "asa" || e.subclasse === "adaptador")) informe.push("escolha o elemento asa da telescopagem");
     if (!gaiola) informe.push("escolha a gaiola de telescopagem");
     else {
       const familias = [...new Set(pilha.filter(e => e.papel === "torre" || e.papel === "torre_base").map(e => e.torre_tipo).filter(Boolean))];
