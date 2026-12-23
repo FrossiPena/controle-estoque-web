@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v7.13.0";
+const PROJETOS_VERSION = "v7.13.1";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
@@ -1606,7 +1606,8 @@ function entradaPr(c, dig, id) {
 }
 function campoPr(c, mid) {
   const l = eqEl("label", "pj-campo"); l.htmlFor = "pr-c-" + c.id; l.appendChild(eqEl("span", "", c.rotulo + (c.un ? ` (${c.un})` : "") + (c.obrig && !c.auto ? " *" : "")));
-  l.appendChild(entradaPr(c, c.nivel === "contrato" ? PR.ct : PR.ms[mid])); if (c.dica) l.appendChild(eqEl("small", "", c.dica)); return l;
+  l.appendChild(entradaPr(c, c.nivel === "contrato" ? PR.ct : PR.ms[mid])); if (c.dica) l.appendChild(eqEl("small", "", c.dica));
+  const ref = eqEl("small", "pr-ref", PR.res?.dicas?.[c.id] || ""); ref.id = "pr-ref-" + c.id; l.appendChild(ref); return l;   // referência calculada pelo banco, só para comparar
 }
 // Real ou Cliente: uma linha por item. Da Real abre o valor (ou diz o que entra); do cliente sai do preço
 function quemPr(quem, cs, mid) {
@@ -1654,6 +1655,7 @@ function renderEspelho() {
     const d = eqEl("div", "pr-esp"); d.appendChild(eqEl("strong", "", `${m.nome}, ${prMaq(m.id)?.maquina.modelo || ""}`));
     m.espelho.forEach(l => { const x = eqEl("div", "pr-esp-l"), t = eqEl("span", "", l.t); t.appendChild(eqEl("small", "", l.s)); x.append(t, eqEl("span", "", l.valor == null ? "falta dado" : fmtBRL(l.valor))); d.appendChild(x); }); box.appendChild(d);
   });
+  if (r.nota) { const d = eqEl("div", "pr-esp"); d.appendChild(eqEl("p", "", r.nota)); box.appendChild(d); }
   [["Por conta da Real", r.da_real], ["Por conta do cliente", r.do_cliente]].forEach(([t, l]) => { const d = eqEl("div", "pr-esp"); d.append(eqEl("strong", "", t), eqEl("p", "", l.length ? l.join("; ") + "." : "Nada marcado.")); box.appendChild(d); });
   int.append(eqEl("h4", "", "Só para vocês"), eqEl("p", "", r.interno), eqEl("p", "pr-tot", `Mensal: ${r.mensal == null || !r.completo ? "falta dado" : fmtBRL(r.mensal)} · Eventos: ${r.eventos == null || !r.completo ? "falta dado" : fmtBRL(r.eventos)}`));
   const vistos = new Set(), itens = r.maquinas.flatMap(m => (m.resultado.faltam || []).map(f => { const c = PR.d.campos.find(k => f.startsWith(`${k.grupo}: ${k.rotulo}`)); return { f, c, id: c?.nivel === "maquina" ? String(m.id) : "c", nome: c?.nivel === "maquina" ? m.nome : "" }; })).filter(x => { const k = x.id + x.f; if (vistos.has(k)) return false; vistos.add(k); return true; });
@@ -1733,7 +1735,7 @@ async function simularPr(agora) {
     const { e, maquinas, erro } = lerPreco(), seq = PR.seq = (PR.seq || 0) + 1; if (erro) { prMsg(erro.texto); pjEl("pr-c-" + erro.id)?.classList.add("pr-falta"); return; }
     const j = await prPost("cenario_simular", { cenario_id: PR.d.cenario.id, contrato: e, maquinas }, true); if (seq !== PR.seq || PJ.view !== "preco" || !PR.d) return;
     if (!j.ok) { prMsg("Não calculado: " + j.error); return; }
-    PR.res = j; if (/^(Não calculado|.*número inválido)/.test(pjEl("pr-msg")?.textContent || "")) prMsg(""); renderEspelho(); desenhaResultadoPr();
+    PR.res = j; if (/^(Não calculado|.*número inválido)/.test(pjEl("pr-msg")?.textContent || "")) prMsg(""); renderEspelho(); desenhaResultadoPr(); document.querySelectorAll("#pr-form .pr-ref").forEach(x => { x.textContent = j.dicas?.[x.id.slice(7)] || ""; });
     document.querySelectorAll("#pr-maq-lista .pc-item").forEach((b, i) => { const id = i ? PR.d.maquinas[i - 1].id : "c", al = PR.d.campos.filter(c => c.nivel === (i ? "maquina" : "contrato")).map(c => `${c.grupo}: ${c.rotulo}`); b.classList.toggle("pc-falta", j.maquinas.some(m => (!i || m.id === id) && (m.resultado.faltam || []).some(f => al.some(a => f.startsWith(a))))); });
   }, agora ? 0 : 600);
 }

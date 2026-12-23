@@ -284,7 +284,9 @@ O preço padrão/nota das peças no cadastro continua como está.
   `node migracao/dicionario.mjs` (gera `migracao/DICIONARIO.md`). Prova com a função verdadeira: `alicerce.mjs`, na pasta privada de testes.
 - **Preço em duas partes (v7.13.0):** modos `cenario`, `cenario_simular` e `cenario_salvar` da função `precos` (todas as gruas do cenário, salva tudo ou nada). Campos têm `nivel` (contrato/maquina), `tipo` `quem`
   (Real ou Cliente; do cliente = fora do preço), `se`, `de` e `heranca`; tudo vem do banco, a tela só desenha (`renderPreco`, `quemPr`, `porGrua`, `renderEspelho`, conta refeita sozinha por `simularPr`). Conta nova = método
-  novo numa versão nova da TPU, em rascunho até o usuário publicar; preço anterior continua refazendo idêntico pela versão dele. "Impostos pelo cliente" trava a proposta até a conta do valor líquido ser aprovada.
+  novo numa versão nova da TPU, em rascunho até o usuário publicar; preço anterior continua refazendo idêntico pela versão dele. Verba digitada diz como entra (preço final, somar impostos,
+  somar BDI e impostos); chumbador e guindaste têm também faturamento direto: linha própria, fora do total e sem taxa (decisão do usuário, 2026-12-23; v7.13.1). "Impostos pelo cliente": a proposta mostra só o valor sem
+  impostos, com a fórmula no texto (`nota` no espelho); trava até a contabilidade confirmar a conta. `dicas` = referência ao lado de um campo, calculada no banco.
 - **Condições da proposta (v7.13.0, migration `20270105120000_condicoes.sql`, projetos v2.1):** perguntas do escopo que não mexem no preço. `ficha_linhas` = catálogo (carregado por SQL da pasta privada, `condicoes.py`; o id
   nunca muda) e `projeto_ficha` = respostas por revisão (copiadas na revisão nova, mesmo em branco, e no fork). Regras puras em `_shared/ficha.mjs`: padrão conta como respondido; pergunta condicional (`movel`, `ancorada`,
   `servico`) some quando não vale. Só Comercial e admin veem. Falta resposta = não vai para a aprovação; ao ir, o padrão aceito vira resposta gravada. Muda só até a Elaboração. Quem aprova vê o que fugiu do padrão.

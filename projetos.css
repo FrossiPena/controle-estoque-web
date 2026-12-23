@@ -1,4 +1,4 @@
-/* projetos_v7.13.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
+/* projetos_v7.13.1.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
 .pj-abas{ display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pj-aba{ background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; padding: 6px 12px; border-radius: 999px; }
 .pj-aba.ativa{ background: #0c447c; color: #fff; }
@@ -297,3 +297,4 @@ body.pc-modo .sidebar:not(.open){ box-shadow: none; }
 .cd-tab select, .cd-tab input{ width: 100%; max-width: 340px; } .cd-tab input + input, .cd-tab select + input{ margin-top: 6px; } .cd-tab [hidden]{ display: none; }
 .cd-sit{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 13px; background: #e3f1e6; color: #0d3d1c; } .cd-falta{ background: #ffd27a; color: #2b1c00; } .cd-fora{ background: #dfe8ff; color: #0b2f8a; } .cd-opcional{ background: #eef1f6; color: #37445c; }
 #cd-lado .pc-aviso-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; }
+.pj-campo small.pr-ref{ color: #1a4fd6; } .pj-campo small.pr-ref:empty{ display: none; }
