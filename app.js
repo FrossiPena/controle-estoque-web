@@ -1,3 +1,4 @@
+// v7.13.2 - Preço: aviso no alto do bloco quando a conta não bate com a de antes, também ao ver um preço salvo.
 // v7.13.1 - Preço: referência ao lado do campo, verbas com a forma de entrar no preço, faturamento direto fora do total e nota de impostos no espelho.
 // v7.13.0 - Preço em duas partes (contrato e máquina), com Real ou Cliente e o espelho do que o cliente lê; aba Condições (perguntas do escopo que não mexem no preço);
 //          metros de trilho no configurador. Funções romaneio v3.1, projetos v2.1 e precos v1.2.
@@ -127,7 +128,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.13.1";
+const APP_VERSION = "v7.13.2";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.

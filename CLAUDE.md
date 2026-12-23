@@ -287,6 +287,8 @@ O preço padrão/nota das peças no cadastro continua como está.
   novo numa versão nova da TPU, em rascunho até o usuário publicar; preço anterior continua refazendo idêntico pela versão dele. Verba digitada diz como entra (preço final, somar impostos,
   somar BDI e impostos); chumbador e guindaste têm também faturamento direto: linha própria, fora do total e sem taxa (decisão do usuário, 2026-12-23; v7.13.1). "Impostos pelo cliente": a proposta mostra só o valor sem
   impostos, com a fórmula no texto (`nota` no espelho); trava até a contabilidade confirmar a conta. `dicas` = referência ao lado de um campo, calculada no banco.
+- **POSSÍVEL DIVERGÊNCIA, lembrar o usuário (pedido dele, 2026-12-23):** o preço da operação e da hora extra na TPU com contrato **não bate, de propósito**, com a planilha original nem com preços da versão 1. Antes de procurar
+  defeito, abrir `Documents\Precificacao\LEIA-ME.md`, seção "QUANDO AS CONTAS NÃO BATEREM" (motivo, números e como provar). A tela Preço mostra o aviso no alto do bloco (`alertas`, texto do banco) e ao abrir preço antigo (`obs`).
 - **Condições da proposta (v7.13.0, migration `20270105120000_condicoes.sql`, projetos v2.1):** perguntas do escopo que não mexem no preço. `ficha_linhas` = catálogo (carregado por SQL da pasta privada, `condicoes.py`; o id
   nunca muda) e `projeto_ficha` = respostas por revisão (copiadas na revisão nova, mesmo em branco, e no fork). Regras puras em `_shared/ficha.mjs`: padrão conta como respondido; pergunta condicional (`movel`, `ancorada`,
   `servico`) some quando não vale. Só Comercial e admin veem. Falta resposta = não vai para a aprovação; ao ir, o padrão aceito vira resposta gravada. Muda só até a Elaboração. Quem aprova vê o que fugiu do padrão.

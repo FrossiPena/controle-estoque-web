@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v7.13.1";
+const PROJETOS_VERSION = "v7.13.2";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
@@ -1567,6 +1567,8 @@ function renderPreco() {
   grupos.forEach(g => {
     const cs = doNivel.filter(c => c.grupo === g && (c.no_contrato ? prVisivelTodos(c) : prVisivel(c, mid))); if (!cs.length) return;
     const fs = eqEl("fieldset", "pj-etapa"); fs.appendChild(eqEl("legend", "", g)); fs.dataset.grupo = g;
+    // Aviso do banco sobre um campo (ponto em que a conta não bate com a de antes): sempre à vista, no alto do bloco
+    cs.filter(c => d.alertas?.[c.id]).forEach(c => { const p = eqEl("p", "env-aviso pr-alerta", PR.res?.alertas?.[c.id] || d.alertas[c.id]); p.id = "pr-alerta-" + c.id; fs.appendChild(p); });
     cs.filter(c => c.no_contrato).forEach(c => fs.appendChild(porGrua(c)));
     const quem = cs.filter(c => c.tipo === "quem"), outros = cs.filter(c => c.tipo !== "quem" && !c.no_contrato && !c.de);
     if (outros.length) { const gr = eqEl("div", "pr-grade"); outros.forEach(c => gr.appendChild(campoPr(c, mid))); fs.appendChild(gr); }
@@ -1735,7 +1737,7 @@ async function simularPr(agora) {
     const { e, maquinas, erro } = lerPreco(), seq = PR.seq = (PR.seq || 0) + 1; if (erro) { prMsg(erro.texto); pjEl("pr-c-" + erro.id)?.classList.add("pr-falta"); return; }
     const j = await prPost("cenario_simular", { cenario_id: PR.d.cenario.id, contrato: e, maquinas }, true); if (seq !== PR.seq || PJ.view !== "preco" || !PR.d) return;
     if (!j.ok) { prMsg("Não calculado: " + j.error); return; }
-    PR.res = j; if (/^(Não calculado|.*número inválido)/.test(pjEl("pr-msg")?.textContent || "")) prMsg(""); renderEspelho(); desenhaResultadoPr(); document.querySelectorAll("#pr-form .pr-ref").forEach(x => { x.textContent = j.dicas?.[x.id.slice(7)] || ""; });
+    PR.res = j; if (/^(Não calculado|.*número inválido)/.test(pjEl("pr-msg")?.textContent || "")) prMsg(""); renderEspelho(); desenhaResultadoPr(); document.querySelectorAll("#pr-form .pr-ref").forEach(x => { x.textContent = j.dicas?.[x.id.slice(7)] || ""; }); document.querySelectorAll("#pr-form .pr-alerta").forEach(x => { x.textContent = j.alertas?.[x.id.slice(10)] || x.textContent; });
     document.querySelectorAll("#pr-maq-lista .pc-item").forEach((b, i) => { const id = i ? PR.d.maquinas[i - 1].id : "c", al = PR.d.campos.filter(c => c.nivel === (i ? "maquina" : "contrato")).map(c => `${c.grupo}: ${c.rotulo}`); b.classList.toggle("pc-falta", j.maquinas.some(m => (!i || m.id === id) && (m.resultado.faltam || []).some(f => al.some(a => f.startsWith(a))))); });
   }, agora ? 0 : 600);
 }
@@ -1764,6 +1766,7 @@ function mostrarResultadoPr(r, calc, rolar) {
   }
   box.appendChild(eqEl("h4", "", calc ? `Preço salvo por ${calc.criado_por} em ${fmtDataHora(calc.criado_em)}` : "Resultado (ainda não salvo)"));
   if (calc) box.appendChild(eqEl("p", "secao-info", `TPU: ${prVersao(calc.versao)}`));
+  if (calc?.obs) box.appendChild(eqEl("p", "env-aviso", calc.obs));
   [...(r.pendentes || []), ...(r.avisos || [])].forEach(t => box.appendChild(eqEl("p", "env-aviso", t)));
   r.blocos.forEach(b => {
     box.appendChild(eqEl("p", "pj-sub", b.titulo));
