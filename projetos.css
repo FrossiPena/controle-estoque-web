@@ -1,4 +1,4 @@
-/* projetos_v7.13.2.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
+/* projetos_v8.0.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
 .pj-abas{ display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pj-aba{ background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; padding: 6px 12px; border-radius: 999px; }
 .pj-aba.ativa{ background: #0c447c; color: #fff; }
@@ -298,3 +298,6 @@ body.pc-modo .sidebar:not(.open){ box-shadow: none; }
 .cd-sit{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 13px; background: #e3f1e6; color: #0d3d1c; } .cd-falta{ background: #ffd27a; color: #2b1c00; } .cd-fora{ background: #dfe8ff; color: #0b2f8a; } .cd-opcional{ background: #eef1f6; color: #37445c; }
 #cd-lado .pc-aviso-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; }
 .pj-campo small.pr-ref{ color: #1a4fd6; } .pj-campo small.pr-ref:empty{ display: none; }
+/* ===== v8.0.0: proposta em PDF ===== */
+.pp-cab{ display: flex; justify-content: space-between; align-items: center; gap: 12px; } .pp-folha iframe{ width: 100%; height: calc(100vh - 240px); min-height: 560px; border: 1px solid #c3cede; border-radius: 6px; background: #eef1f6; }
+#pp-lat .pp-cen input{ width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; } .pp-cen{ display: flex; gap: 8px; align-items: center; margin: 4px 0; } #pp-lat .pj-link{ display: block; text-align: left; } #pp-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; } #pp-lado .pc-primario{ width: 100%; }

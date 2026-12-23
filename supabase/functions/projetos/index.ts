@@ -1,3 +1,5 @@
+// projetos v3.0 - Proposta em PDF (v8.0.0): proposta_previa (rascunho), proposta_emitir (oficial, só depois da aprovação: número por ano, documento guardado e imutável),
+//                 proposta_pdf e proposta_pdf_subiu. Regras em _shared/proposta.mjs; textos e linhas de preço vêm do banco. Exige a permissão de preços.
 // projetos v2.1 - Condições da proposta (v7.13.0): ficha_abrir e ficha_salvar (só Comercial; regras em _shared/ficha.mjs); pergunta sem resposta segura a
 //                 aprovação. Base sobre trilho pede os metros de trilho.
 // projetos v1.9 - Informa ao banco quem está mudando (app.usuario), para a trilha única de auditoria (v7.11.0).
@@ -28,10 +30,11 @@ import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_car
 import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, faltaGt, faltaTrilho, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
 import { EDITAVEL, montarFicha, lerResposta } from "../_shared/ficha.mjs";
+import { clausulas as clausulasDe, troca, pessoas, agrupar, comExtenso, numeroGt, dataPorExtenso, nomeArquivo } from "../_shared/proposta.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v2.1";
+const VERSION = "projetos-v3.0";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -311,7 +314,7 @@ async function lancasDasCurvas(tx: Tx) {
   return (modelo: unknown) => [...(g.get(normNome(modelo))?.ls || [])].sort((a, b) => b - a).map(l => `${String(l).replace(".", ",")}m`);
 }
 
-async function desenhar(tx: Tx, config: Record<string, unknown>) {
+async function desenhar(tx: Tx, config: Record<string, unknown>, tudo = false) {
   const { pilha, resumo } = await calcular(tx, config);
   const lanca = numOuNulo(config.lanca_m), modelo = txt(config.modelo);
   const num = (r: Record<string, unknown>) => ({ ...r, lanca_m: Number(r.lanca_m), raio_max_m: numOuNulo(r.raio_max_m) });
@@ -344,8 +347,85 @@ async function desenhar(tx: Tx, config: Record<string, unknown>) {
     grafico: { ...(curva ? { ...graficoCarga(curva, modelo), rotulo: rotuloCurva(curva) } : {}), falta: faltaG,
                curvas: cl.curvas.length > 1 ? cl.curvas.map((k: { lk_index: number }) => ({ id: Number(k.lk_index), rotulo: rotuloCurva(k) })) : [],
                lancas: cl.exata ? [] : cl.lancas },
+    ...(tudo ? { pilha, curva } : {}),
   };
 }
+
+// ---------- Proposta em PDF ----------
+const EMITE = ["envio", "followup", "preparar_as", "emitir_as"];   // oficial só depois da aprovação do admin
+const BUCKET_PROPOSTAS = "propostas";
+async function exigirPreco(tx: Tx, c: Ctx) {
+  exigir(c, "comercial");
+  const [{ f }] = await tx`select to_regprocedure('preco.proposta(bigint,bigint[])') is not null f`;
+  if (!f) throw new Recusa("a proposta em PDF ainda não foi instalada no banco");
+  if (!(await tx`select (preco.permissao(${c.usuario})->>'pode')::boolean p`)[0].p) throw new Recusa("a proposta mostra preços: peça a permissão ao administrador de preços", { semPermissao: true });
+}
+const br = (n: unknown, casas?: number) => Number(n).toLocaleString("pt-BR", casas == null ? {} : { minimumFractionDigits: casas, maximumFractionDigits: casas });
+const dois = (n: unknown) => String(n).padStart(2, "0");
+type Falta = { t: string; onde: string };
+// Documento pronto para diagramar: respostas do preço, das condições e da Engenharia + textos do banco. Campo sem resposta sai como [falta: …] e impede a emissão
+async function montarProposta(tx: Tx, pr: Record<string, unknown>, rev: Record<string, unknown>, cens: number[], numero: string, assinante: Record<string, unknown> | null) {
+  const falta: Falta[] = [], f = (t: string, onde: string) => { if (!falta.some(x => x.t === t)) falta.push({ t, onde }); };
+  const T = Object.fromEntries((await tx`select chave, texto from estoque.proposta_textos`).map(r => [r.chave, r.texto])) as Record<string, string>;
+  const doPreco = (await tx`select preco.proposta(${rev.id as number}, ${cens}::bigint[]) p`)[0].p as Record<string, any>[];
+  const ficha = (await fichaDaRevisao(tx, rev))!, cond = Object.fromEntries(ficha.itens.map((i: Record<string, unknown>) => [i.id, i.valor])) as Record<string, any>;
+  ficha.faltam.forEach((i: Record<string, unknown>) => f(`Condições: ${i.rotulo}`, "condicoes"));
+  const maqs = await tx`select m.*, s.numero cen_n, s.nome cen_nome from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id where s.revisao_id = ${rev.id as number} and s.id = any(${cens}::bigint[]) order by s.numero, m.numero, m.id`;
+  if (!maqs.length) f("nenhuma grua nos cenários escolhidos", "maquina");
+  const ordemCen = [...new Set(maqs.map(m => Number(m.cenario_id)))], energia = await tx`select modelo, kva, kva_trilho from estoque.energia_grua`, semCapa = (T.sem_capa || "").split("|").map(normNome);
+  const gruas: Record<string, any>[] = [], contextos: { rotulo: string; opcao: string; x: Record<string, unknown> }[] = [];
+  const reidi = { "Desconto já dado no preço": "descontado", "Possível, sem desconto no preço": "possivel" }[String(cond.reidi)] || "";
+  const locPadrao = ["cobranca_loc_ini", "cobranca_loc_fim"].every(k => ficha.itens.find((i: Record<string, unknown>) => i.id === k)?.situacao === "padrao");
+  for (const m of maqs) {
+    const p = doPreco.find(x => Number(x.maquina_id) === Number(m.id))!, r = (m.resumo || {}) as Record<string, any>, cfg = (m.config || {}) as Record<string, any>, modelo = txt(r.modelo || cfg.modelo), px = p.x || {};
+    const base = `Grua ${dois(m.numero)}`, extra = txt(m.nome).replace(/^grua\s*\d*\s*[-–:,]?\s*/i, "").trim(), rotulo = extra ? `${base}, ${extra}` : base, opcao = ordemCen.length > 1 ? `Opção ${ordemCen.indexOf(Number(m.cenario_id)) + 1}` : "", nome = (opcao ? `${opcao}${m.cen_nome ? ` (${m.cen_nome})` : ""}, ` : "") + rotulo;
+    (p.falta as string[]).forEach(k => f(`${rotulo}: ${k}`, "preco"));
+    if (!r.valida) f(`${rotulo}: configuração com pendência`, "maquina");
+    const d = await desenhar(tx, cfg, true) as Record<string, any>, lm = numOuNulo(d.curva?.lm);
+    if (!r.automontavel) { d.desenho.falta.forEach((k: string) => f(`${rotulo}: desenho, ${k}`, "maquina")); d.grafico.falta.forEach((k: string) => f(`${rotulo}: ${k}`, "maquina")); }
+    if (r.gancho_m == null) f(`${rotulo}: altura do gancho`, "maquina");
+    const en = energia.find(e => normNome(e.modelo) === normNome(modelo)), kva = numOuNulo(r.movel ? en?.kva_trilho : en?.kva);
+    if (kva == null) f(`kVA da ${modelo}${r.movel ? " sobre trilho" : ""}`, "energia:" + modelo);
+    for (const [k, n] of [["meses", "prazo"], ["inicio", "início previsto"], ["horarios", "horários, dias da semana e escala"]]) if (p.tem && !p.falta.some((z: string) => /salvo de novo/.test(z)) && !px[k]) f(`${rotulo}: ${n} (tela Preço)`, "preco");
+    const torres = (d.pilha as Record<string, any>[]).filter(e => ["torre_base", "torre", "asa"].includes(e.papel)).map(e => (e.papel === "torre_base" ? "torre base" : e.papel === "asa" ? "torre de telescopagem" : `${e.qtd} ${Number(e.qtd) === 1 ? "torre" : "torres"} de ${br(e.heff_m)} m`));
+    const anc = Number(px.ancoragens) || 0, tel = Number(px.telescopagens) || 0, chumb = r.tipo_base === "chumbador", carro = r.tipo_base === "carro_inferior", ant = String(px.antecedencia ?? ""), mud = parseInt(String(cond.mudanca_horario ?? ""));
+    contextos.push({ rotulo, opcao, x: { ...cond, ...px, ...pessoas({ ...px, int_op: px.servico === false ? null : cond.int_op, int_eq: cond.int_eq }, [["ref_obra", "ref_obra_op", "ref_obra_eq"], ["ref_ext", "ref_ext_op", "ref_ext_eq"], ["hosp", "hosp_op", "hosp_eq"], ["desl", "desl_op", "desl_eq"], ["int", "int_op", "int_eq"]]),
+      movel: !!r.movel, carro, chumbador: chumb, ancorada: !!r.ancorada, varias: maqs.filter(k => k.cenario_id === m.cenario_id).length > 1, trilho_pares: r.trilho_m ? dois(Math.ceil(Number(r.trilho_m) / 6)) : "", chumbador_modelo: chumb ? txt(r.base_rotulo) : "", loc_padrao: locPadrao, reidi,
+      antecedencia: /^\d+$/.test(ant) ? comExtenso(Number(ant), "dias") : ant, mudanca_horario: mud > 0 ? comExtenso(mud, "dias") : cond.mudanca_horario, validade: comExtenso(Number(T.validade_dias), "dias") } });
+    const ficha3: [string, string][] = [["Tipo de apoio", r.automontavel ? "Base própria da grua" : `${txt(r.base_rotulo)}${carro ? (r.movel ? ", sobre trilhos" : ", estacionário") : ""}`], ["Altura livre do gancho", r.gancho_m == null ? "[falta: altura do gancho]" : `~ ${br(r.gancho_m, 1)} metros`],
+      ["Ancoragem / telescopagem", anc ? `Previsão de ${dois(anc)} ${anc === 1 ? "ancoragem" : "ancoragens"}${tel ? ` e ${dois(tel)} ${tel === 1 ? "telescopagem" : "telescopagens"}` : ""}` : tel ? `Previsão de ${dois(tel)} ${tel === 1 ? "telescopagem" : "telescopagens"}` : "Não prevista"], ...(r.movel ? [["Trilhos", r.trilho_m ? `${br(r.trilho_m)} metros (módulos de 6 metros)` : "[falta: metros de trilho]"] as [string, string]] : []),
+      ["Comprimento da lança", `${br(r.lanca_m)} metros${lm ? `, LM${lm}¹` : ""}`], ...(torres.length ? [["Torres", torres.join(" e ")] as [string, string]] : []), ["Energia elétrica", kva == null ? "[falta: kVA]" : `440 V, ${br(kva)} kVA (gerador automático de ${br(kva * 2)} kVA)`]];
+    const tab = (d.grafico.tabela || []) as { raio_m: number; carga_kg: number }[];
+    gruas.push({ nome: nome.toUpperCase(), modelo: `GRUA LIEBHERR ${modelo.toUpperCase()}`, ficha: ficha3, desenho: d.desenho.svg || null, carga: tab.length ? { rotulo: `${lm ? `LM${lm}, ` : ""}${d.curva?.cabos ? `${d.curva.cabos} cabos, ` : ""}lança de ${br(r.lanca_m)} m`, pontos: tab.map(k => [br(k.raio_m), br(k.carga_kg)]) } : null, nota: lm ? T.nota_gancho : "", precos: p.quadro });
+  }
+  const [obra] = await tx`select o.*, c.nome c_nome, c.razao_social c_razao, c.nome_fantasia c_fantasia, c.cnpj c_cnpj from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id where o.id = ${pr.obra_id as number}`;
+  const spe = !!txt(obra?.cnpj), cli = { nome: txt(spe ? obra?.razao_social || obra?.nome : obra?.c_razao || obra?.c_nome), cnpj: txt(spe ? obra?.cnpj : obra?.c_cnpj), curto: txt(obra?.c_fantasia || obra?.c_nome || obra?.nome) };
+  if (!cli.cnpj) f("CNPJ do cliente", "cliente"); if (!txt(obra?.endereco_envio)) f("endereço da obra", "cliente"); if (!txt(obra?.cidade) || !txt(obra?.uf)) f("cidade e UF da obra", "cliente");
+  const [ct] = pr.contato_id ? await tx`select nome, telefone, email from estoque.cliente_contatos where id = ${pr.contato_id as number}` : []; if (!ct) f("contato da proposta (A/C)", "detalhe");
+  if (!assinante) f("quem assina a proposta", "assinante"); else if (!txt(assinante.telefone)) f(`telefone de ${assinante.nome}`, "assinante:" + assinante.id);
+  const cnpj = cli.cnpj.replace(/\D/g, "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") || "[falta: CNPJ]";
+  // Campo de cláusula sem resposta: [nome que a pessoa entende, onde se preenche]. O que já está na lista das condições não repete
+  const NOMES: Record<string, [string, string]> = { mob_extra: ["mobilização extraordinária da equipe, em reais (tela Preço)", "preco"], antecedencia: ["antecedência para mobilizar e montar (tela Preço)", "preco"], trilho_pares: ["metros de trilho", "maquina"], chumbador_modelo: ["modelo do chumbador", "maquina"] };
+  const campos = new Set<string>(), lista = await tx`select id, item, sub, ordem, nivel, condicao, texto from estoque.proposta_clausulas where ativo`;
+  const secoes = contextos.length ? clausulasDe(lista, contextos, campos, Object.fromEntries(Object.entries(NOMES).map(([k, v]) => [k, v[0]]))) : [];
+  const semPreco = doPreco.some(p => !p.x); campos.forEach(k => { if (ficha.faltam.some((i: Record<string, unknown>) => i.id === k)) return; const [nome, onde] = NOMES[k] || [k, "condicoes"]; if (!(onde === "preco" && semPreco)) f(nome, onde); });
+  // Período: igual para todas sai uma vez; senão, uma linha por grua
+  const X = contextos.map(g => ({ nome: (g.opcao ? g.opcao + ", " : "") + g.rotulo, x: g.x as Record<string, any> })), porGrua = (v: (x: Record<string, any>) => string) => X.map((g, i) => ({ nivel: 2, t: `${g.nome}: ${v(g.x)}${i < X.length - 1 ? ";" : "."}` }));
+  const hor = [...new Set(X.map(g => txt(g.x.horarios)))], linhasH = (h: string) => (h || "[falta: horários]").split(/\s*[;\n]\s*/).filter(Boolean);
+  const periodo = [{ nivel: 1, t: T.per_horario }, ...(hor.length <= 1 ? linhasH(hor[0]).map(h => ({ nivel: 2, t: h.replace(/[.;]*$/, ";") })) : X.map(g => ({ nivel: 2, t: `${g.nome}: ${linhasH(txt(g.x.horarios)).join("; ")};` }))), { nivel: 1, t: T.per_periodo }, ...porGrua(x => (x.meses ? comExtenso(Number(x.meses), Number(x.meses) === 1 ? "mês" : "meses") : "[falta: prazo]")), { nivel: 1, t: T.per_inicio }, ...porGrua(x => txt(x.inicio) || "[falta: início]")];
+  const x0 = { ...(contextos[0]?.x || {}), numero, guindastes: maqs.length === 1 ? "guindaste" : "guindastes", obra: obra?.nome, cliente: obra?.c_nome || obra?.nome, endereco: txt(obra?.endereco_envio), municipio: [txt(obra?.cidade), txt(obra?.uf)].filter(Boolean).join(" - ") }, tr = (k: string) => troca(T[k] || "", x0, null, {});
+  const capa = maqs.some(m => !semCapa.includes(normNome(txt((m.config as Record<string, unknown>)?.modelo)))) ? [{ titulo: T.capa_1, textos: [T.capa_1a, T.capa_1b, T.capa_1c] }, { titulo: T.capa_2, textos: [T.capa_2a], figura: true }] : [];
+  const doc = { formato: 1, form: T.form, numero, cidade: T.cidade, data: dataPorExtenso(hojeBR()), cliente: { ...cli, cnpj, contato: [["A/C", txt(ct?.nome) || "[falta: contato]"], ["Tel.", txt(ct?.telefone) || "-"], ["E-mail", txt(ct?.email) || "-"]] }, abertura: tr("abertura"), capa, objetivo: tr("objetivo"), periodo,
+    titulos: Object.fromEntries(Object.entries(T).filter(([k]) => /^titulo_\d+$/.test(k)).map(([k, v]) => [k.slice(7), v])), notas_periodo: [tr("nota_mobilizacao"), tr("nota_horario"), T.nota_solicitacoes], gruas: agrupar(gruas), notas_preco: [...(X.some(g => g.x.jornada && g.x.jornada !== "ADMINISTRATIVO") ? [T.nota_comercial] : []), T.nota_integral],
+    clausulas: secoes.map((k: Record<string, any>) => ({ n: k.n, sub: k.sub ? T[`sub_${k.n}${k.sub}`] : "", itens: k.itens })), aceite: tr("aceite"), assina: { nome: txt(assinante?.nome) || "[falta: quem assina]", linhas: [txt(assinante?.email), `Direto: ${txt(assinante?.telefone) || "[falta]"} – Geral: ${T.telefone_geral}`].filter(Boolean) }, rodape: [T.rodape_1, T.rodape_2, T.rodape_3], imagens: { logo: T.img_logo, figura: T.img_figura } };
+  return { doc, falta, arquivo: nomeArquivo(numero, cli.curto, obra?.c_nome ? obra.nome : "", txt(obra?.cidade), txt(obra?.uf)) };
+}
+const sha256 = async (b: Uint8Array | string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", typeof b === "string" ? new TextEncoder().encode(b) : b))].map(k => k.toString(16).padStart(2, "0")).join("");
+async function propostaDaRevisao(tx: Tx, revisaoId: number) {
+  const [rev] = await tx`select r.*, p.etapa, p.obra_id, p.contato_id, p.gt_seq, p.gt_ano from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id where r.id = ${revisaoId}`;
+  if (!rev) throw new Recusa("revisão não existe"); return rev;
+}
+const subirPdf = async (caminho: string) => { const { data, error } = await storage.from(BUCKET_PROPOSTAS).createSignedUploadUrl(caminho, { upsert: true }); if (error || !data) throw new Recusa("não foi possível preparar o envio do PDF"); return data.signedUrl; };
 
 async function revisaoEditavel(tx: Tx, revisaoId: number) {
   const [r] = await tx`select r.*, p.status projeto_status, p.etapa from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id
@@ -603,6 +683,79 @@ const MODOS: Record<string, Modo> = {
     }
     const f = (await fichaDaRevisao(tx, rev))!;
     return { itens: f.itens, faltam: f.faltam, fora: f.fora };
+  },
+
+  // Proposta em PDF: prévia (rascunho) com o que falta, as opções da tela e as já emitidas
+  async proposta_previa(tx, p, c) {
+    await exigirPreco(tx, c);
+    const rev = await propostaDaRevisao(tx, int(p.revisao_id)), cenarios = await tx`select s.id, s.numero, s.nome, s.na_proposta, (select count(*)::int from estoque.projeto_maquinas m where m.cenario_id = s.id) gruas from estoque.projeto_cenarios s where s.revisao_id = ${rev.id} order by s.numero`;
+    const emitidas = await tx`select id, numero, rev_doc, arquivo, revisao_id, pdf_sha256 is not null tem_pdf, emitido_por, emitido_em from estoque.propostas_emitidas where projeto_id = ${rev.projeto_id} order by rev_doc desc`, assinantes = await tx`select id, nome, telefone, email from estoque.assinantes where ativo order by nome`;
+    const ult = await ultimaRevisao(tx, Number(rev.projeto_id)), escolhidos = cenarios.filter(s => s.na_proposta && s.gruas > 0).map(s => Number(s.id)), assina = assinantes.find(a => Number(a.id) === Number(p.assinante_id)) || null;
+    const numero = rev.gt_seq ? numeroGt(rev.gt_seq, rev.gt_ano, emitidas.length) : "GT (número na emissão)";
+    const { doc, falta, arquivo } = await montarProposta(tx, rev, rev, escolhidos, numero, assina), ja = emitidas.find(e => Number(e.revisao_id) === Number(rev.id));
+    const [num] = ehAdmin(c.papeis) ? await tx`select ultimo from estoque.numeracao where tipo = 'proposta' and ano = ${Number(hojeBR().slice(0, 4))}` : [];
+    return { doc: { ...doc, marca_dagua: "RASCUNHO" }, falta, arquivo: "RASCUNHO " + arquivo, cenarios: cenarios.map(s => ({ ...s, id: Number(s.id) })), assinantes: assinantes.map(a => ({ ...a, id: Number(a.id) })), energia: await tx`select m.nome modelo, e.kva, e.kva_trilho, e.fonte from estoque.modelos m left join estoque.energia_grua e on e.modelo = m.nome where m.ativo order by m.nome`, emitidas: emitidas.map(e => ({ ...e, id: Number(e.id), revisao_id: Number(e.revisao_id) })),
+      numeracao: ehAdmin(c.papeis) ? { ano: Number(hojeBR().slice(0, 4)), ultimo: num?.ultimo ?? 0 } : null, emitir: ja ? `Esta revisão já saiu como ${ja.numero}: para mudar, peça uma revisão nova.` : Number(ult?.id) !== Number(rev.id) ? "Há uma revisão mais nova." : !EMITE.includes(String(rev.etapa)) ? "O PDF oficial sai depois da aprovação." : falta.length ? "Complete o que falta para emitir." : "" };
+  },
+  async proposta_emitir(tx, p, c) {
+    await exigirPreco(tx, c);
+    const [trava] = await tx`select id from estoque.projetos where id = (select projeto_id from estoque.projeto_revisoes where id = ${int(p.revisao_id)}) for update`; if (!trava) throw new Recusa("revisão não existe");
+    const rev = await propostaDaRevisao(tx, int(p.revisao_id)), ult = await ultimaRevisao(tx, Number(rev.projeto_id));
+    if (!EMITE.includes(String(rev.etapa))) throw new Recusa(`a proposta está em ${rotuloEtapa(String(rev.etapa))}: o PDF oficial só sai depois da aprovação`);
+    if (Number(ult!.id) !== Number(rev.id) || rev.status !== "confirmada") throw new Recusa("só a última revisão, confirmada, vira proposta oficial");
+    const [ja] = await tx`select numero from estoque.propostas_emitidas where revisao_id = ${rev.id}`; if (ja) throw new Recusa(`esta revisão já saiu como ${ja.numero}: para mudar, peça uma revisão nova`);
+    const cens = (await tx`select s.id from estoque.projeto_cenarios s where s.revisao_id = ${rev.id} and s.na_proposta and exists (select 1 from estoque.projeto_maquinas m where m.cenario_id = s.id) order by s.numero`).map(s => Number(s.id));
+    const [assina] = await tx`select id, nome, telefone, email from estoque.assinantes where ativo and id = ${Number(p.assinante_id) || 0}`;
+    const previa = await montarProposta(tx, rev, rev, cens, "GT", assina || null); if (previa.falta.length) throw new Recusa(`falta para emitir: ${previa.falta.slice(0, 5).map(k => k.t).join("; ")}${previa.falta.length > 5 ? "…" : ""}`, { falta: previa.falta });
+    let seq = Number(rev.gt_seq) || 0, ano = Number(rev.gt_ano) || Number(hojeBR().slice(0, 4));   // o número nasce na primeira emissão e acompanha a proposta; se algo falhar, a transação devolve
+    if (!seq) { seq = Number((await tx`select estoque.proximo_numero('proposta', ${ano}) n`)[0].n); await tx`update estoque.projetos set gt_seq = ${seq}, gt_ano = ${ano} where id = ${rev.projeto_id}`; }
+    const n = Number((await tx`select count(*)::int n from estoque.propostas_emitidas where projeto_id = ${rev.projeto_id}`)[0].n), numero = numeroGt(seq, ano, n), { doc, arquivo } = await montarProposta(tx, rev, rev, cens, numero, assina), caminho = `${ano}/${numero.replace(/\s+/g, "_")}.pdf`;
+    const [e] = await tx`insert into estoque.propostas_emitidas (projeto_id, revisao_id, numero, rev_doc, documento, documento_hash, arquivo, caminho, emitido_por) select ${rev.projeto_id}, ${rev.id}, ${numero}, ${n}, d, encode(sha256(convert_to(d::text, 'UTF8')), 'hex'), ${arquivo}, ${caminho}, ${c.usuario} from (select ${tx.json(doc as unknown as postgres.JSONValue)}::jsonb d) x returning id, documento`;
+    await log(tx, c, Number(rev.projeto_id), "proposta_emitida", { numero, revisao: rev.numero });
+    return { id: Number(e.id), numero, arquivo, doc: e.documento, url: await subirPdf(caminho) };
+  },
+  // PDF guardado; se o envio falhou, devolve o mesmo documento para gerar de novo
+  async proposta_pdf(tx, p, c) {
+    await exigirPreco(tx, c);
+    const [e] = await tx`select * from estoque.propostas_emitidas where id = ${int(p.id)}`; if (!e) throw new Recusa("proposta não existe");
+    if (!e.pdf_sha256) return { doc: e.documento, arquivo: e.arquivo, id: Number(e.id), url: await subirPdf(e.caminho) };
+    const { data } = await storage.from(BUCKET_PROPOSTAS).createSignedUrl(e.caminho, 300, { download: e.arquivo }); if (!data) throw new Recusa("PDF não encontrado");
+    return { link: data.signedUrl, arquivo: e.arquivo };
+  },
+  async proposta_pdf_subiu(tx, p, c) {
+    await exigirPreco(tx, c);
+    const [e] = await tx`select id, caminho, pdf_sha256 from estoque.propostas_emitidas where id = ${int(p.id)} for update`; if (!e) throw new Recusa("proposta não existe"); if (e.pdf_sha256) return { id: Number(e.id) };
+    const { data } = await storage.from(BUCKET_PROPOSTAS).download(e.caminho); if (!data) throw new Recusa("o PDF não chegou: tente de novo");
+    const b = new Uint8Array(await data.arrayBuffer()); if (b.length < 1000 || String.fromCharCode(...b.slice(0, 5)) !== "%PDF-") throw new Recusa("o arquivo recebido não é um PDF");
+    await tx`update estoque.propostas_emitidas set pdf_sha256 = ${await sha256(b)}, pdf_bytes = ${b.length} where id = ${e.id}`; return { id: Number(e.id) };
+  },
+  async proposta_cenario(tx, p, c) {
+    await exigirPreco(tx, c);
+    const [s] = await tx`select s.id, s.revisao_id from estoque.projeto_cenarios s where s.id = ${int(p.id)}`; if (!s) throw new Recusa("cenário não existe");
+    if ((await tx`select 1 from estoque.propostas_emitidas where revisao_id = ${s.revisao_id}`).length) throw new Recusa("esta revisão já foi emitida");
+    await tx`update estoque.projeto_cenarios set na_proposta = ${p.na_proposta === true} where id = ${s.id}`; return { id: Number(s.id) };
+  },
+  async proposta_assinante(tx, p, c) {
+    await exigirPreco(tx, c); const nome = txt(p.nome), tel = txt(p.telefone), email = txt(p.email); if (!nome || !tel) throw new Recusa("informe o nome e o telefone");
+    const [a] = p.id ? await tx`update estoque.assinantes set nome = ${nome}, telefone = ${tel}, email = ${email || null}, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${int(p.id)} returning id`
+      : await tx`insert into estoque.assinantes (nome, telefone, email, atualizado_por) values (${nome}, ${tel}, ${email || null}, ${c.usuario}) returning id`;
+    if (!a) throw new Recusa("assinante não existe"); return { id: Number(a.id) };
+  },
+  async proposta_energia(tx, p, c) {
+    if (!pode(c, "comercial", "engenharia")) throw new Recusa("sem permissão", { semPermissao: true });
+    const num = (v: unknown) => { const t = txt(v).replace(",", "."); if (!t) return null; const n = Number(t); if (!(n > 0)) throw new Recusa("kVA inválido"); return n; }, kva = num(p.kva), trilho = num(p.kva_trilho), fonte = txt(p.fonte);
+    if ((kva == null && trilho == null) || !fonte) throw new Recusa("informe o kVA e de onde veio o número");
+    const [m] = (await tx`select nome from estoque.modelos where ativo`).filter(k => normNome(k.nome) === normNome(txt(p.modelo))); if (!m) throw new Recusa("modelo não existe");
+    await tx`insert into estoque.energia_grua (modelo, kva, kva_trilho, fonte, atualizado_por) values (${m.nome}, ${kva}, ${trilho}, ${fonte}, ${c.usuario})
+             on conflict (modelo) do update set kva = excluded.kva, kva_trilho = excluded.kva_trilho, fonte = excluded.fonte, atualizado_por = excluded.atualizado_por, atualizado_em = now()`; return { modelo: m.nome };
+  },
+  // Último número já usado no ano (o que saiu fora do app): só o admin, e nunca para trás de um número já emitido
+  async proposta_numeracao(tx, p, c) {
+    exigir(c); const ano = int(p.ano), ultimo = Number(txt(p.ultimo)); if (!(ano >= 2020 && ano <= 2100) || !Number.isInteger(ultimo) || ultimo < 0 || ultimo > 9999) throw new Recusa("informe o ano e o último número usado (0 a 9999)");
+    const [{ m }] = await tx`select coalesce(max(gt_seq), 0)::int m from estoque.projetos where gt_ano = ${ano}`; if (ultimo < m) throw new Recusa(`o app já emitiu o número ${dois(m).padStart(4, "0")} em ${ano}`);
+    const [antes] = await tx`select ultimo from estoque.numeracao where tipo = 'proposta' and ano = ${ano} for update`;
+    await tx`insert into estoque.numeracao (tipo, ano, ultimo) values ('proposta', ${ano}, ${ultimo}) on conflict (tipo, ano) do update set ultimo = excluded.ultimo`;
+    await tx`insert into estoque.auditoria (usuario, origem, tabela, chave, acao, antes, depois) values (${c.usuario}, 'projetos:proposta_numeracao', 'numeracao', ${"proposta|" + ano}, 'mudou', ${tx.json({ ultimo: antes?.ultimo ?? 0 })}, ${tx.json({ ultimo })})`; return { ano, ultimo };
   },
 
   // Acompanhamento da proposta (Comercial). Só muda o que vier no pedido.

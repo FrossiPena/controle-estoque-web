@@ -292,8 +292,16 @@ O preço padrão/nota das peças no cadastro continua como está.
 - **Condições da proposta (v7.13.0, migration `20270105120000_condicoes.sql`, projetos v2.1):** perguntas do escopo que não mexem no preço. `ficha_linhas` = catálogo (carregado por SQL da pasta privada, `condicoes.py`; o id
   nunca muda) e `projeto_ficha` = respostas por revisão (copiadas na revisão nova, mesmo em branco, e no fork). Regras puras em `_shared/ficha.mjs`: padrão conta como respondido; pergunta condicional (`movel`, `ancorada`,
   `servico`) some quando não vale. Só Comercial e admin veem. Falta resposta = não vai para a aprovação; ao ir, o padrão aceito vira resposta gravada. Muda só até a Elaboração. Quem aprova vê o que fugiu do padrão.
+- **Proposta em PDF (v8.0.0, modelo e regras aprovados pelo usuário em 2026-12-23; migration `20270106120000_proposta.sql`, projetos v3.0):** aba "Proposta", espelho das outras (ninguém digita nela).
+  1. **Rascunho** a qualquer momento, com marca d'água e sem número; o que falta aparece no PDF e na lista ao lado, com o caminho para resolver. 2. **Oficial** só depois da aprovação do admin, sem nada faltando: ganha
+  número, fica em `propostas_emitidas` (documento + PDF no bucket privado `propostas`, com sha256) e o banco recusa mudar ou apagar. 3. Número `GT` + sequência de 4 dígitos + ano + revisão; o número nasce na primeira emissão, a revisão nova
+  o mantém e sobe o final; o admin acerta o último número usado no ano. 4. Mais de um cenário sai como "Opção", o Comercial marca quais (`projeto_cenarios.na_proposta`). 5. REIDI é pergunta das Condições.
+  - **O texto das cláusulas e a conta das linhas de preço não ficam aqui:** vêm do banco (`proposta_clausulas`, `proposta_textos`, `preco.proposta`), carregados pela pasta privada (`proposta/clausulas.mjs` → `carga.mjs`). Cláusula nova ou
+    frase diferente se muda lá. Aqui só a regra: `_shared/proposta.mjs` (condição, texto por grua ou opção, extenso, número) e a diagramação genérica em `proposta-pdf.js` (pdfmake e fonte Carlito em `vendor/`, carregados sob demanda).
+  - O servidor resolve o documento inteiro (`montarProposta`) e o navegador só desenha. PDF que não chegou ao bucket: baixar de novo gera do documento guardado, idêntico.
+  - Energia por modelo em `energia_grua` (estacionária e sobre trilho, com a fonte; gerador = o dobro, recomendação das fichas da Liebherr). Sem dado, a emissão pede o kVA; nunca analogia.
 - **Metros de trilho** (`config.trilho_m`) são da Engenharia, obrigatórios com base sobre trilho (`faltaTrilho`); o preço, a proposta e a AS leem dali. Máquina sem preço continua não travando a aprovação.
-- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 preço em duas partes e condições (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0); 6 AS (v8.1.0).
+- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 preço em duas partes e condições (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0, feita); 6 AS (v8.1.0).
 
 ## ISS por município (v7.8.0, migration `20261230120000_iss_municipios.sql`): regra aprovada pelo usuário em 2026-12-22
 - **Com operador é serviço: nota única (máquina + pessoa), ISS sobre tudo, inclusive a locação. RENTAL é sem serviço: sem ISS.** O ISS é do município da obra (LC 218/2025).
@@ -497,6 +505,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   - Máquinas: `abrirMaquina` → `renderEtapas` monta todos os passos e `renderPassos` mostra um por vez (`PJ.passo`, resumo em `subPasso`); conferência com `renderNumeros`, `renderResultadoPj` e as
     vistas Desenho / Carga / Peças / Resumo (`renderVistas`, `carregarDesenhoPj`). `listaTorres` = torres com − / + (`pjMelhorVao`/`pjCabe` acham a posição). Passo **GT da obra**:
     `config.gt_obra` ("AS" = a operação define) e `gt_motivo`, obrigatórios (`faltaGt` em `_shared/grua.mjs`; a lista vem de `estoque.gruas`, sem vendida nem sucata). A GT não muda o preço.
+  - Proposta: `abrirProposta` → `renderProposta` (estado `PP`, `ppModulo` importa `proposta-pdf.js`); emitir = `ppEmitir` → `ppGuardar`. O `<iframe>` mostra o PDF pelo visor do navegador.
   - Preço: `abrirPreco` (`PR.ct`, `PR.ms`, `PR.aba`; ver "Preço em duas partes"). Condições: `abrirCondicoes` → `renderCondicoes`, cada resposta salva na hora (`cdSalvar`; estado `CD`).
   - Clientes e obras: `abrirClientesPc` **empresta o formulário de Cadastros** (`#cad-form`, mesmas regras) e `devolverCadastro` o devolve ao abrir Cadastros; `CAD.aoCarregar` redesenha a lista.
     Contatos por `contatos_cliente`/`contato_salvar` com `cliente_id`.
@@ -519,5 +528,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Google simulado por `google-simulado.js`) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `consulta.test.js`, `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `ficha.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `ficha.test.js`, `projetos-tela.test.js`, `precos-tela.test.js` e `proposta.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

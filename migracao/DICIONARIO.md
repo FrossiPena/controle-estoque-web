@@ -63,6 +63,16 @@ Empresas do grupo que faturam
 - `atualizado_por` texto
 - `atualizado_em` data e hora, obrigatório
 
+### energia_grua
+potência contínua por modelo de grua, em kVA, com a fonte do dado. Gerador = o dobro (recomendação das fichas da Liebherr)
+
+- `modelo` texto, **chave** → `modelos.nome`
+- `kva` número
+- `kva_trilho` número
+- `fonte` texto, obrigatório
+- `atualizado_por` texto
+- `atualizado_em` data e hora, obrigatório
+
 ### gruas
 Cada grua da frota (GT): modelo, série, ano, situação, empresa e código no Sapiens
 
@@ -123,6 +133,17 @@ Quem usa o app: pessoa, login genérico ou rotina de carga
 - `criado_em` data e hora, obrigatório
 
 ## Comercial
+
+### assinantes
+quem assina a proposta pela empresa, com o telefone
+
+- `id` inteiro, **chave**
+- `nome` texto, obrigatório
+- `telefone` texto
+- `email` texto
+- `ativo` sim/não, obrigatório
+- `atualizado_por` texto
+- `atualizado_em` data e hora, obrigatório
 
 ### crm_config
 Ajustes do acompanhamento comercial
@@ -208,6 +229,7 @@ Opções dentro da revisão
 - `obs` texto
 - `nota_interna` texto
 - `nota_cliente` texto
+- `na_proposta` sim/não, obrigatório
 
 ### projeto_etapas
 Tempo em cada etapa do Kanban
@@ -301,6 +323,43 @@ Proposta de uma obra: etapa, situação e dados de acompanhamento
 - `so_comercial` sim/não, obrigatório
 - `avisado_acao_em` date
 - `avisado_validade_em` date
+- `gt_seq` inteiro
+- `gt_ano` inteiro
+
+### proposta_clausulas
+cláusulas da proposta e quando cada uma aparece (condição sobre as respostas)
+
+- `id` texto, **chave**
+- `item` inteiro, obrigatório
+- `sub` texto, obrigatório
+- `ordem` inteiro, obrigatório
+- `nivel` inteiro, obrigatório
+- `condicao` texto, obrigatório
+- `texto` texto, obrigatório
+- `ativo` sim/não, obrigatório
+
+### proposta_textos
+textos fixos da proposta (capa, títulos, rodapé, aceite) e a revisão do formulário
+
+- `chave` texto, **chave**
+- `texto` texto, obrigatório
+
+### propostas_emitidas
+propostas oficiais como saíram (documento completo e PDF). Não se altera nem se apaga
+
+- `id` inteiro, **chave**
+- `projeto_id` inteiro, obrigatório → `projetos.id`
+- `revisao_id` inteiro, obrigatório → `projeto_revisoes.id`
+- `numero` texto, obrigatório
+- `rev_doc` inteiro, obrigatório
+- `documento` jsonb, obrigatório
+- `documento_hash` texto, obrigatório
+- `arquivo` texto, obrigatório
+- `caminho` texto, obrigatório
+- `pdf_sha256` texto
+- `pdf_bytes` inteiro
+- `emitido_por` texto, obrigatório
+- `emitido_em` data e hora, obrigatório
 
 ## Engenharia
 

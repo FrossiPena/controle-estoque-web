@@ -38,6 +38,7 @@ module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis
     const manda = o => r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(o) });
     if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
     if (u.pathname === "/auth/v1/token") return manda(TOKEN());
+    if (u.pathname.startsWith("/storage/")) { S.subiu = (req.postDataBuffer() || Buffer.alloc(0)).length; return r.fulfill({ headers: cab, body: "{}" }); }
     const f = u.pathname.split("/").pop(), p = JSON.parse(req.postData() || "{}"); S.chamadas.push(`${f}.${p.modo}`);
     let o; if (f === "precos") o = await precos(p.modo, p, S.usuario); else o = f === "projetos" ? PRJ[p.modo]?.(p) : p.modo === "me" ? me() : null;
     manda(!o ? { ok: false, error: "modo " + p.modo } : o.ok === false ? o : { ok: true, ...o });

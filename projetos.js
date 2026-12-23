@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v7.13.2";
+const PROJETOS_VERSION = "v8.0.0";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
@@ -14,10 +14,10 @@ const fmtM = v => (v == null ? "—" : `${String(Math.round(Number(v) * 1000) / 
 const pjEl = id => document.getElementById(id);
 function pjStatus(m) { const e = pjEl("pj-status"); if (e) e.textContent = m || ""; }
 // ---------- Moldura (v7.12.0): barra do Comercial/Engenharia, topo da proposta com abas e as telas ----------
-const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa", condicoes: "pj-condicoes" };
-const NA_PROPOSTA = ["detalhe", "maquina", "preco", "condicoes"];
+const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa", condicoes: "pj-condicoes", proposta: "pj-proposta" };
+const NA_PROPOSTA = ["detalhe", "maquina", "preco", "condicoes", "proposta"];
 function pjView(v) {
-  PJ.view = v; if (v !== "preco" && v !== "mapa") { PR.mudou = false; clearTimeout(PR.timer); }
+  PJ.view = v; if (v !== "proposta") ppSolta(); if (v !== "preco" && v !== "mapa") { PR.mudou = false; clearTimeout(PR.timer); }
   Object.entries(PJ_PAINEIS).forEach(([k, id]) => { pjEl(id).hidden = k !== v; });
   pjEl("pj-topo").hidden = !NA_PROPOSTA.includes(v);
   const marca = (b, on) => { b.classList.toggle("ativa", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); };
@@ -50,6 +50,7 @@ function pjTab(t) {
   if (t === PJ.view || !podeSair()) return;
   if (t === "detalhe") { abrirProjeto(PJ.dados.projeto.id, PJ.revId); return; }
   if (t === "condicoes") { abrirCondicoes(); return; }
+  if (t === "proposta") { abrirProposta(); return; }
   const { cen, edita } = pjCenario(), m = cen?.maquinas.find(x => x.id === PJ.ultimaMaq) || cen?.maquinas[0];
   if (t === "preco") { if (m) abrirPreco(m); else pjStatus("Nenhuma máquina neste cenário para precificar."); return; }
   if (m) abrirMaquina(m, null, edita); else if (cen && edita) abrirMaquina(null, cen, true);
@@ -78,7 +79,7 @@ async function carregarProjetos() {
 function pcBarra() {
   const ver = (d, sim) => { const b = document.querySelector(`.pc-bar [data-ir="${d}"]`); if (b) b.hidden = !sim; };
   ver("indicadores", PJ.lista?.podePedir); ver("clientes", ACESSO.cadastros?.clientes);
-  prAcesso().then(a => { ver("tpu", a.admin); ver("iss", a.pode); document.querySelector('#pj-tabs [data-tab="preco"]').hidden = !a.pode; });
+  prAcesso().then(a => { ver("tpu", a.admin); ver("iss", a.pode); document.querySelector('#pj-tabs [data-tab="preco"]').hidden = !a.pode; document.querySelector('#pj-tabs [data-tab="proposta"]').hidden = !a.pode || !PJ.dados?.condicoes; });
   document.querySelector('#pj-tabs [data-tab="condicoes"]').hidden = !PJ.dados?.condicoes;   // termos comerciais: só o Comercial recebe
 }
 
@@ -1390,7 +1391,7 @@ function renderClientesPc() {
 const PR = { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, aba: "parametros", proposta: null };
 const prPost = (modo, dados, semSinal) => funcPost("precos", modo, dados, semSinal);
 function limparPrecos() { Object.assign(PR, { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, proposta: null, ct: null, ms: null, mudou: false }); clearTimeout(PR.timer); ["pr-espelho", "pr-interno", "pr-maq-lista"].forEach(k => pjEl(k)?.replaceChildren()); Object.assign(MP, { pedido: null, d: null, defs: null, antes: null });
-  ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra"].forEach(i => pjEl(i)?.replaceChildren()); }
+  ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra", "pp-lat", "pp-lado"].forEach(i => pjEl(i)?.replaceChildren()); ppSolta(); PP.d = null; }
 // Só pergunta a quem pode ter a permissão (Comercial e admin); a decisão é do banco
 async function prAcesso() {
   if (PR.acesso) return PR.acesso;
@@ -1494,6 +1495,70 @@ function renderCondicoes(foco) {
   else lado.appendChild(eqEl("p", "pj-ok", "Tudo respondido."));
   if (d.fora.length) par(`Fora do padrão (${d.fora.length})`, d.fora.map(f => `${f.rotulo}: ${f.valor}`).join("; ") + ".");
   const e = foco && pjEl(foco); if (e) { (e.matches("input,select,button") ? e : e.querySelector("button"))?.focus({ preventScroll: true }); e.scrollIntoView({ block: "nearest" }); }
+}
+
+// ---------- Proposta em PDF (v8.0.0) ----------
+// O documento vem pronto do servidor; proposta-pdf.js só diagrama. Rascunho a qualquer momento; oficial depois da aprovação, com número, guardado e sem mudança. O PDF vive só na memória.
+const PP = { d: null, assina: null, url: null, blob: null, seq: 0 };
+function ppSolta() { if (PP.url) URL.revokeObjectURL(PP.url); PP.url = PP.blob = null; const q = pjEl("pp-quadro"); if (q) q.removeAttribute("src"); }
+const ppModulo = () => import(new URL(`proposta-pdf.js?v=${PROJETOS_VERSION.slice(1)}`, document.baseURI).href);
+function ppBaixar(blob, nome) { const a = document.createElement("a"), u = URL.createObjectURL(blob); a.href = u; a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
+async function abrirProposta() {
+  const rev = PJ.revId, seq = ++PP.seq; if (!rev) { pjStatus("A proposta abre quando a Engenharia começar a primeira revisão."); return; }
+  pjStatus("Montando a proposta…"); const j = await projPost("proposta_previa", { revisao_id: rev, assinante_id: PP.assina }); if (seq !== PP.seq) return;
+  if (!j.ok) { pjStatus("Proposta não montada: " + j.error); return; }
+  PP.d = j; ppSolta(); renderProposta(); if (PJ.view !== "proposta") pjView("proposta");
+  try { const m = await ppModulo(), b = await m.gerarPdf(j.doc); if (seq !== PP.seq || PJ.view !== "proposta") return; PP.blob = b; PP.url = URL.createObjectURL(b); pjEl("pp-quadro").src = PP.url + "#toolbar=0&navpanes=0&view=FitH"; pjEl("pp-baixar").disabled = false; pjStatus(""); }
+  catch (e) { if (seq === PP.seq) pjStatus("PDF não gerado: " + (e.message || e)); }
+}
+// Guarda o PDF oficial; se a rede falhar, "Baixar" na lista gera o mesmo documento e tenta de novo
+async function ppGuardar(j) {
+  const b = await (await ppModulo()).gerarPdf(j.doc); ppBaixar(b, j.arquivo);
+  const { resp } = await netFetch(j.url, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: b }, 60000); if (!resp.ok) throw new Error(`envio HTTP ${resp.status}`);
+  const k = await projPost("proposta_pdf_subiu", { id: j.id }); if (!k.ok) throw new Error(k.error);
+}
+async function ppEmitir() {
+  const d = PP.d; if (!confirm("Emitir a proposta oficial? Ela recebe o número e não muda mais: para corrigir depois, só com uma revisão nova.")) return;
+  pjEl("pp-emitir").disabled = true; pjStatus("Emitindo…"); const j = await projPost("proposta_emitir", { revisao_id: PJ.revId, assinante_id: PP.assina });
+  if (!j.ok) { pjStatus("Não emitida: " + j.error); if (PP.d === d) pjEl("pp-emitir").disabled = false; return; }
+  let falha = ""; try { await ppGuardar(j); } catch (e) { falha = ` O PDF ainda não foi guardado (${e.message || e}): toque em "Baixar" na lista das emitidas.`; }
+  await abrirProposta(); pjStatus(`${j.numero} emitida.${falha}`);
+}
+async function ppBaixarEmitida(e) {
+  pjStatus("Buscando o PDF…"); const j = await projPost("proposta_pdf", { id: e.id }); if (!j.ok) { pjStatus("Erro: " + j.error); return; }
+  if (j.link) { const a = document.createElement("a"); a.href = j.link; a.rel = "noopener"; a.click(); pjStatus(""); return; }
+  try { await ppGuardar(j); await abrirProposta(); pjStatus("PDF guardado."); } catch (x) { pjStatus("PDF não guardado: " + (x.message || x)); }
+}
+function ppAssinante(a) {
+  abrirForm({ titulo: a ? "Quem assina" : "Novo assinante", sub: "Sai no fim da proposta.", defs: [{ id: "nome", tipo: "texto", rotulo: "Nome", obrigatorio: true }, { id: "telefone", tipo: "texto", rotulo: "Telefone direto", obrigatorio: true, exemplo: "(31) 0000-0000" }, { id: "email", tipo: "texto", rotulo: "E-mail" }], valores: a || {},
+    salvar: v => projPost("proposta_assinante", { ...v, id: a?.id }), feito: "Assinante salvo.", depois: async j => { PP.assina = j.id; await abrirProposta(); } });
+}
+function ppEnergia(modelo) {
+  const e = PP.d.energia.find(x => x.modelo.toLowerCase() === modelo.toLowerCase()) || { modelo };
+  abrirForm({ titulo: `Energia elétrica: ${e.modelo}`, sub: "Potência contínua da ficha da grua, em kVA. O gerador sai com o dobro.", defs: [{ id: "kva", tipo: "texto", rotulo: "Estacionária ou chumbador (kVA)" }, { id: "kva_trilho", tipo: "texto", rotulo: "Sobre trilho (kVA)" }, { id: "fonte", tipo: "texto", rotulo: "De onde veio o número", obrigatorio: true }], valores: { ...e, kva: e.kva == null ? "" : String(Number(e.kva)), kva_trilho: e.kva_trilho == null ? "" : String(Number(e.kva_trilho)) },
+    salvar: v => projPost("proposta_energia", { ...v, modelo: e.modelo }), feito: "Energia salva.", depois: () => abrirProposta() });
+}
+function ppNumeracao() {
+  const n = PP.d.numeracao;
+  abrirForm({ titulo: "Numeração das propostas", sub: `Último número GT já usado em ${n.ano}, contando as propostas feitas fora do app. A próxima oficial sai com o seguinte.`, defs: [{ id: "ultimo", tipo: "texto", rotulo: "Último número usado", obrigatorio: true }], valores: { ultimo: String(n.ultimo) },
+    salvar: v => projPost("proposta_numeracao", { ano: n.ano, ultimo: v.ultimo }), feito: "Numeração salva.", depois: () => abrirProposta() });
+}
+function ppVai(onde) {
+  if (onde === "assinante") { pjEl("pp-assina").focus(); return; } const [o, x] = onde.split(/:(.*)/);
+  if (o === "assinante") ppAssinante(PP.d.assinantes.find(a => String(a.id) === x)); else if (o === "energia") ppEnergia(x); else if (o === "cliente") pjIr("clientes"); else pjTab(o);
+}
+function renderProposta() {
+  const d = PP.d, lat = pjEl("pp-lat"), lado = pjEl("pp-lado"); lat.replaceChildren(); lado.replaceChildren(); pjEl("pp-baixar").disabled = true;
+  const ja = d.emitidas.some(e => e.revisao_id === PJ.revId); lat.appendChild(eqEl("span", "pc-rot", d.cenarios.length > 1 ? "O que entra (cada um sai como opção)" : "O que entra"));
+  d.cenarios.forEach(s => {
+    const l = eqEl("label", "cad-check pp-cen"), i = document.createElement("input"); i.type = "checkbox"; i.id = "pp-cen-" + s.id; i.checked = s.na_proposta && s.gruas > 0; i.disabled = ja || !s.gruas || d.cenarios.length === 1; l.append(i, document.createTextNode(`${s.nome || `Cenário ${s.numero}`} (${s.gruas} ${s.gruas === 1 ? "grua" : "gruas"})`));
+    i.addEventListener("change", async () => { i.disabled = true; const j = await projPost("proposta_cenario", { id: s.id, na_proposta: i.checked }); if (!j.ok) pjStatus("Não salvo: " + j.error); await abrirProposta(); }); lat.appendChild(l); });
+  const rot = eqEl("label", "pj-campo"), sel = document.createElement("select"); rot.htmlFor = sel.id = "pp-assina"; envOpcao(sel, "", "Escolha"); d.assinantes.forEach(a => envOpcao(sel, a.id, a.nome)); sel.value = PP.assina ?? ""; sel.addEventListener("change", () => { PP.assina = Number(sel.value) || null; abrirProposta(); });
+  rot.append(eqEl("span", "", "Quem assina"), sel); lat.append(rot, prBotao("Novo assinante", () => ppAssinante(null), "pj-link")); const at = d.assinantes.find(a => a.id === PP.assina); if (at) lat.appendChild(prBotao("Editar telefone e e-mail", () => ppAssinante(at), "pj-link"));
+  if (d.numeracao) lat.appendChild(prBotao(`Numeração: último ${String(d.numeracao.ultimo).padStart(4, "0")}/${d.numeracao.ano}`, ppNumeracao, "pj-link", "pp-num"));
+  lado.appendChild(eqEl("h4", "", "PDF oficial")); const b = prBotao("Emitir proposta oficial", ppEmitir, "pc-primario", "pp-emitir"); b.disabled = !!d.emitir; lado.append(b, eqEl("p", "secao-info", d.emitir || "Recebe o número, fica guardada e não muda mais."));
+  if (d.falta.length) { const cx = eqEl("div", "pc-aviso-falta"); cx.id = "pp-falta"; cx.appendChild(eqEl("strong", "", `Falta para emitir (${d.falta.length})`)); d.falta.forEach(f => cx.appendChild(prBotao(f.t, () => ppVai(f.onde), "pj-link"))); lado.appendChild(cx); }
+  if (d.emitidas.length) { lado.appendChild(eqEl("h4", "", "Emitidas")); d.emitidas.forEach(e => { const l = eqEl("div", "pr-hist"); l.append(eqEl("div", "", `${e.numero} · ${fmtDataHora(e.emitido_em)} · ${e.emitido_por}${e.tem_pdf ? "" : " · PDF não guardado"}`), prBotao("Baixar", () => ppBaixarEmitida(e), "pj-link")); lado.appendChild(l); }); }
 }
 
 // ---------- Tela de preço de uma máquina ----------
@@ -2018,6 +2083,7 @@ window.addEventListener("DOMContentLoaded", () => {
   [["pj-dlg-acao", "pj-acao-ok"], ["pj-dlg-form", "pj-form-ok"]].forEach(([d, ok]) => pjEl(d)?.addEventListener("keydown", e => {
     if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); pjEl(ok).click(); }
   }));
+  pjEl("pp-baixar")?.addEventListener("click", () => { if (PP.blob) ppBaixar(PP.blob, PP.d.arquivo); });
   pjEl("mp-voltar")?.addEventListener("click", () => { if (MP.volta === "tpu") abrirTpu(MP.d?.versao.id); else if (PR.maq) { if (MP.antes) abrirPreco(PR.maq); else pjView("preco"); } else carregarProjetos(); });
   pjEl("pj-btn-salvar-maq")?.addEventListener("click", salvarMaquinaPj);
   document.querySelectorAll('input[name="pj-inicio"]').forEach(r => r.addEventListener("change", () => {

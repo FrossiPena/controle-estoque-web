@@ -4,11 +4,11 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.13.2" />
+  <meta name="app-version" content="v8.0.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.13.2" />
-  <link rel="stylesheet" href="projetos.css?v=7.13.2" />
+  <link rel="stylesheet" href="style.css?v=8.0.0" />
+  <link rel="stylesheet" href="projetos.css?v=8.0.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -933,6 +933,7 @@
           <button type="button" data-tab="maquina">Máquinas</button>
           <button type="button" data-tab="preco" hidden>Preço</button>
           <button type="button" data-tab="condicoes" hidden>Condições</button>
+          <button type="button" data-tab="proposta" hidden>Proposta</button>
         </nav>
       </header>
       <p id="pj-status" class="secao-info" role="status"></p>
@@ -1014,6 +1015,14 @@
         <nav class="pc-lat" aria-label="Blocos"><div id="cd-blocos" class="pc-lista"></div></nav>
         <div class="pc-meio"><section id="cd-corpo" class="pc-painel"></section></div>
         <aside class="pc-lado" aria-label="Conferência"><section id="cd-lado" class="pc-painel"></section></aside>
+      </div>
+      <div id="pj-proposta" class="pc-3" hidden>
+        <nav class="pc-lat" aria-label="Opções da proposta"><div id="pp-lat" class="pc-painel"></div></nav>
+        <div class="pc-meio"><section class="pc-painel pp-folha">
+          <div class="pp-cab"><h3>Rascunho da proposta</h3><button type="button" id="pp-baixar" disabled>Baixar rascunho</button></div>
+          <iframe id="pp-quadro" title="Rascunho da proposta em PDF"></iframe>
+        </section></div>
+        <aside class="pc-lado" aria-label="Emissão"><section id="pp-lado" class="pc-painel"></section></aside>
       </div>
       <div id="pj-clientes" class="pc-3" hidden>
         <nav class="pc-lat pc-lat-larga" aria-label="Clientes">
@@ -1133,8 +1142,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.13.2"></script>
-  <script src="projetos.js?v=7.13.2"></script>
+  <script src="app.js?v=8.0.0"></script>
+  <script src="projetos.js?v=8.0.0"></script>
 </body>
 </html>
 
