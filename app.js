@@ -1,3 +1,5 @@
+// v7.10.0 - Consultar ítem lê tudo do Supabase num pedido só (de até 12 s para menos de 1 s), com a data da cópia das planilhas à vista; se ele falhar, lê do
+//          Google como antes. Descrição em português pela aba do modelo onde a peça está. Função romaneio v2.9 (consulta_item).
 // v7.9.0 - Login único: o app entra só pelo Supabase e guarda a sessão, nunca a senha. As planilhas e as fotos do Google passam pelo intermediário
 //          (função "google"), que confere o login e o grupo e grava com o nome de quem está logado. Scripts v5.11-inv e v4.14 (chave MESTRE).
 // v7.8.0 - ISS por município: o CNO da obra (sim / não / não sei, guardado na obra) decide o código de serviço e a alíquota da cidade; não sei = a maior, "ISS a confirmar"
@@ -118,7 +120,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.9.0";
+const APP_VERSION = "v7.10.0";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.
@@ -1057,36 +1059,111 @@ function mostrarResultadoConsulta() {
   }
 }
 
-function consultarDados() {
+// Consultar ítem (v7.10.0): um pedido só ao Supabase (modo consulta_item, cópia das planilhas com a data à vista). Se ele falhar, vai ao
+// Google como antes (consultarNoGoogle). CONS.seq descarta a resposta de uma peça anterior.
+const CONS = { seq: 0 };
+const CONSULTA_TIMEOUT_MS = 12000;   // a função responde em ~0,5 s (até ~4 s depois de parada); passou disso, tenta o Google
+const CAMPOS_CONS = ["resultado-google", "gruas-aplicaveis", "correspondencia-exata", "descricao-pt"];
+const consCampo = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+const consTodos = v => CAMPOS_CONS.forEach(id => consCampo(id, v));
+const consFonte = msg => { const e = document.getElementById("cons-fonte"); if (e) e.textContent = msg || ""; };
+
+async function consultarDados() {
   mostrarResultadoConsulta();
+  const seq = ++CONS.seq;
   const parte0 = (document.getElementById("campo1")?.value || "").trim();
   let parte1 = (document.getElementById("campo2")?.value || "").trim();
   const codigoC = (document.getElementById("codigo-c-input")?.value || "").trim();
 
-  const elI = document.getElementById("resultado-google");
-  const elGruas = document.getElementById("gruas-aplicaveis");
-  const elExata = document.getElementById("correspondencia-exata");
-  const elDescPT = document.getElementById("descricao-pt");
-
-  if (elI) elI.value = "";
-  if (elGruas) elGruas.value = "";
-  if (elExata) elExata.value = "";
-  if (elDescPT) elDescPT.value = "";
-
+  consTodos("");
+  consFonte("");
   limparUltimoInventario("");
   limparListaInventario();
+  const mov = document.getElementById("mov-corpo");
+  if (mov) mov.replaceChildren();
 
+  if (!parte0 && !codigoC) {
+    consTodos("Não encontrado");
+    limparUltimoInventario("Informe Código 9 + Código individual ou o Código C.");
+    logDebug("ConsultarUI: campo1 e Codigo C vazios. Nada a fazer.");
+    return;
+  }
+
+  // Último inventário exige Código 9 AND Código individual (antes de normalizar vazio -> "0")
+  const individualInformado = parte1 !== "";
+  if (parte0) {
+    parte1 = parte1.replace(/^0+/, "") || "0";
+    consCampo("campo2", parte1);
+    setCampo1CorPorTamanho(parte0);
+  }
+
+  consFonte("Consultando…");
+  const pedido = parte0 ? { codigo9: parte0, id_individual: individualInformado ? parte1 : "" }
+    : { codigo_c: codigoC, id_individual: individualInformado ? parte1.replace(/^0+/, "") || "0" : "" };
+  logDebug("Consulta (Supabase): " + JSON.stringify(pedido));
+  const j = await funcPost("romaneio", "consulta_item", pedido, false, CONSULTA_TIMEOUT_MS);
+  if (seq !== CONS.seq) return;   // outra peça já foi consultada
+  if (!j.ok) {
+    logDebug("Consulta: o Supabase falhou, lendo do Google.");
+    consFonte("O Supabase não respondeu: lido direto das planilhas do Google.");
+    consultarNoGoogle(parte0, parte1, individualInformado, codigoC);
+    return;
+  }
+  logDebug("Resposta consulta_item: " + JSON.stringify(Object.assign({}, j, { historico: j.historico ? "(…)" : j.historico })));
+  mostrarConsulta(j, individualInformado);
+}
+
+const dataBr = d => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d.split("-").reverse().join("/") : "";
+
+// j = resposta de consulta_item
+function mostrarConsulta(j, individualInformado) {
+  if (!j.codigo9) {   // Código C que não está na MachineCards
+    consTodos("Não encontrado");
+    limparUltimoInventario("Código C não encontrado.");
+  } else {
+    if (!(document.getElementById("campo1")?.value || "").trim()) { consCampo("campo1", j.codigo9); setCampo1CorPorTamanho(j.codigo9); }   // veio pelo Código C
+    consCampo("resultado-google", j.resultado || "Não encontrado");
+    consCampo("correspondencia-exata", j.exata || "Não encontrado");
+    consCampo("descricao-pt", j.descricao || "Não encontrado");
+    mostrarGruasConsulta(j);
+    if (individualInformado) mostrarUltimoInventario(j.ultimo);
+    else limparUltimoInventario("Informe o Código individual para ver o último inventário.");
+    const mov = document.getElementById("mov-corpo");
+    if (mov && !individualInformado) mov.replaceChildren(eqEl("p", "secao-info", "Informe o Código individual para ver onde a peça está."));
+    else if (mov && j.historico) renderHistoricoCodigo(mov, Object.assign({ ok: true }, j.historico));
+  }
+  if (!j.copia) { consFonte(""); return; }
+  const mc = dataBr(j.copia.machinecards), rel = dataBr(j.copia.relacao);
+  consFonte(mc && mc === rel ? `Planilhas de ${mc}.` : mc || rel ? `MachineCards de ${mc || "data não informada"}, RELAÇÃO de ${rel || "data não informada"}.` : "Data das planilhas não informada.");
+}
+
+function mostrarGruasConsulta(j) {
+  const el = document.getElementById("gruas-aplicaveis");
+  if (!el) return;
+  const listaC = Array.isArray(j.gruasC) ? j.gruasC : [];
+  const listaM = Array.isArray(j.gruasM) ? j.gruasM : [];
+  const linhas = [];
+  if (listaC.length) linhas.push(`Modelos (C): ${listaC.join(", ")}`);
+  if (listaM.length) linhas.push(`Aplicações (M): ${listaM.join(", ")}`);
+  // Compatíveis: uma linha por código compatível, com os GTs que o usam
+  const porCodigo = {};
+  (Array.isArray(j.compat) ? j.compat : []).forEach(x => {
+    (porCodigo[x.codigoC] = porCodigo[x.codigoC] || []).push(x.gt + (x.ajuste ? " (ajuste)" : ""));
+  });
+  Object.keys(porCodigo).forEach(c => linhas.push(`Compatíveis: ${porCodigo[c].join(", ")} → ${c}`));
+  const ajustes = Array.isArray(j.ajustes) ? j.ajustes : [];
+  if (ajustes.length) {
+    linhas.push(`Por ajuste: ${ajustes.map(a => `${a.gt} (${a.inclusao ? "inclusão" : "substituição"})`).join(", ")}`);
+  }
+  el.value = linhas.length ? linhas.join("\n") : "Não encontrado";
+  el.style.height = "auto";                       // cresce com as linhas (e quebras no celular)
+  el.style.height = (el.scrollHeight + 2) + "px";
+}
+
+// Reserva: as cinco leituras do Google, como até a v7.9.0
+function consultarNoGoogle(parte0, parte1, individualInformado, codigoC) {
+  const elI = document.getElementById("resultado-google"), seq = CONS.seq;   // resposta atrasada de outra peça é descartada
   if (!parte0) {
-    if (!codigoC) {
-      if (elI) elI.value = "Não encontrado";
-      if (elGruas) elGruas.value = "Não encontrado";
-      if (elExata) elExata.value = "Não encontrado";
-      if (elDescPT) elDescPT.value = "Não encontrado";
-      limparUltimoInventario("Informe Código 9 + Código individual ou o Código C.");
-      logDebug("ConsultarUI: campo1 e Codigo C vazios. Nada a fazer.");
-      return;
-    }
-
     const chaveL = formatarCodigoC(codigoC);
     logDebug(`ConsultarUI: campo1 vazio -> buscando H por L usando chave "${chaveL}".`);
 
@@ -1094,6 +1171,7 @@ function consultarDados() {
     logDebug("GET Buscar H por L (L->H): " + urlHporL);
 
     apiGet(urlHporL).then(raw=>{
+      if (seq !== CONS.seq) return;
       logDebug("Resposta (L->H) raw: " + raw);
       let j=null; try{ j=JSON.parse(raw); }catch{}
 
@@ -1101,13 +1179,10 @@ function consultarDados() {
         const h = String(j.h).trim();
         document.getElementById("campo1").value = h;
         setCampo1CorPorTamanho(h);
-        consultarDados();
+        consultarNoGoogle(h, individualInformado ? parte1 : "0", individualInformado, "");
       } else {
         logDebug("ConsultarUI: não encontrou ocorrência em L.");
-        if (elI) elI.value = "Não encontrado";
-        if (elGruas) elGruas.value = "Não encontrado";
-        if (elExata) elExata.value = "Não encontrado";
-        if (elDescPT) elDescPT.value = "Não encontrado";
+        consTodos("Não encontrado");
         limparUltimoInventario("Código C não encontrado.");
       }
     });
@@ -1115,18 +1190,10 @@ function consultarDados() {
     return;
   }
 
-  // Último inventário exige Código 9 AND Código individual (antes de normalizar vazio -> "0")
-  const individualInformado = parte1 !== "";
-
-  parte1 = parte1.replace(/^0+/, "");
-  if (parte1 === "") parte1 = "0";
-  if (document.getElementById("campo2")) document.getElementById("campo2").value = parte1;
-
-  setCampo1CorPorTamanho(parte0);
-
   const urlI = `${ENDPOINT_CONSULTA}?mode=i_por_h&codigo=${encodeURIComponent(parte0)}`;
   logDebug("GET Resultado da consulta (H->I): " + urlI);
   apiGet(urlI).then(raw=>{
+    if (seq !== CONS.seq) return;
     logDebug("Resposta (H->I) raw: " + raw);
     let j=null; try{ j=JSON.parse(raw); }catch{}
     if (j && j.ok) { const v=(j.resultado||"").trim(); if (elI) elI.value = v || "Não encontrado"; }
@@ -1136,28 +1203,11 @@ function consultarDados() {
   const urlGruas = `${ENDPOINT_CONSULTA}?mode=gruas&h=${encodeURIComponent(parte0)}`;
   logDebug("GET Gruas aplicáveis (H->C[] & M[]): " + urlGruas);
   apiGet(urlGruas).then(raw=>{
+    if (seq !== CONS.seq) return;
     logDebug("Resposta Gruas raw: " + raw);
     let j=null; try{ j=JSON.parse(raw); }catch{}
     if (j && j.ok) {
-      const listaC = Array.isArray(j.gruasC) ? j.gruasC : [];
-      const listaM = Array.isArray(j.gruasM) ? j.gruasM : [];
-      const linhas = [];
-      if (listaC.length) linhas.push(`Modelos (C): ${listaC.join(", ")}`);
-      if (listaM.length) linhas.push(`Aplicações (M): ${listaM.join(", ")}`);
-      // Compatíveis: uma linha por código compatível, com os GTs que o usam
-      const porCodigo = {};
-      (Array.isArray(j.compat) ? j.compat : []).forEach(x => {
-        (porCodigo[x.codigoC] = porCodigo[x.codigoC] || []).push(x.gt + (x.ajuste ? " (ajuste)" : ""));
-      });
-      Object.keys(porCodigo).forEach(c => linhas.push(`Compatíveis: ${porCodigo[c].join(", ")} → ${c}`));
-      const ajustes = Array.isArray(j.ajustes) ? j.ajustes : [];
-      if (ajustes.length) {
-        linhas.push(`Por ajuste: ${ajustes.map(a => `${a.gt} (${a.inclusao ? "inclusão" : "substituição"})`).join(", ")}`);
-      }
-      const texto = linhas.length ? linhas.join("\n") : "Não encontrado";
-      elGruas.value = texto;
-      elGruas.style.height = "auto";                       // cresce com as linhas (e quebras no celular)
-      elGruas.style.height = (elGruas.scrollHeight + 2) + "px";
+      mostrarGruasConsulta(j);
     } else {
       document.getElementById("gruas-aplicaveis").value = "Não encontrado";
     }
@@ -1166,6 +1216,7 @@ function consultarDados() {
   const urlExata = `${ENDPOINT_CONSULTA}?mode=exata&h=${encodeURIComponent(parte0)}&k=${encodeURIComponent(parte1)}`;
   logDebug("GET Correspondência exata (H&K->M): " + urlExata);
   apiGet(urlExata).then(raw=>{
+    if (seq !== CONS.seq) return;
     logDebug("Resposta Exata raw: " + raw);
     let j=null; try{ j=JSON.parse(raw); }catch{}
     document.getElementById("correspondencia-exata").value =
@@ -1175,6 +1226,7 @@ function consultarDados() {
   const urlDescPT = `${ENDPOINT_CONSULTA}?mode=desc_pt&h=${encodeURIComponent(parte0)}`;
   logDebug("GET Descrição Português: " + urlDescPT);
   apiGet(urlDescPT).then(raw=>{
+    if (seq !== CONS.seq) return;
     logDebug("Resposta Descrição PT raw: " + raw);
     let j=null; try{ j=JSON.parse(raw); }catch{}
     document.getElementById("descricao-pt").value =
@@ -2761,7 +2813,17 @@ async function consultarUltimoInventario(campo1, campo2) {
       limparUltimoInventario("Falha ao buscar último inventário (ver debug).");
       return;
     }
-    if (!j.data) {
+    mostrarUltimoInventario(j);
+  } catch (err) {
+    logDebug("Erro ultimo_inv: " + err);
+    limparUltimoInventario("Erro ao buscar último inventário (ver debug).");
+  }
+}
+
+// j = { row, data } (data no formato do script do Inventário) ou null
+function mostrarUltimoInventario(j) {
+    const st = document.getElementById("ult-status");
+    if (!j || !j.data) {
       limparUltimoInventario("Nenhum registro de inventário para este ítem.");
       return;
     }
@@ -2776,10 +2838,6 @@ async function consultarUltimoInventario(campo1, campo2) {
 
     const quem = d.usuario ? ` Registrado por ${d.usuario}.` : "";
     if (st) st.innerText = j.row ? `Linha ${j.row} da tabela de inventário.${quem}` : quem.trim();
-  } catch (err) {
-    logDebug("Erro ultimo_inv: " + err);
-    limparUltimoInventario("Erro ao buscar último inventário (ver debug).");
-  }
 }
 
 function formatarCodigoC(apenasNumeros) {
@@ -3175,7 +3233,7 @@ const ROMANEIO_TIMEOUT_MS = 30000;
 const romPost = (modo, dados) => funcPost("romaneio", modo, dados);
 const projPost = (modo, dados) => funcPost("projetos", modo, dados);
 // semSinal: consulta de fundo (sino de avisos) não pinta o sinal do topo
-async function funcPost(funcao, modo, dados, semSinal) {
+async function funcPost(funcao, modo, dados, semSinal, tempoMs) {
   // Sinal do topo: só falha de comunicação fica amarela. Recusa da regra ("faltam dados") chega como resposta
   // válida e aparece na própria tela (status/hint), não como ERRO.
   const enviar = async () => {
@@ -3187,7 +3245,7 @@ async function funcPost(funcao, modo, dados, semSinal) {
         method: "POST",
         headers: { Authorization: `Bearer ${SB.token}`, apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
         body: JSON.stringify(Object.assign({ modo }, dados || {}))
-      }, ROMANEIO_TIMEOUT_MS, true);
+      }, tempoMs || ROMANEIO_TIMEOUT_MS, true);
       let j = null; try { j = JSON.parse(raw); } catch {}
       comunicou = resp.ok && !!j;
       return j || { ok: false, error: "resposta inválida: " + String(raw).slice(0, 200) };

@@ -1,3 +1,4 @@
+// romaneio v2.9 - consulta_item: Consultar ítem num pedido só, pelas cópias das planilhas (_shared/consulta.mjs), com a data da cópia.
 // romaneio v2.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // romaneio v2.7 - Cadastros → Clientes e obras: CNO da obra (v7.8.0, ISS por município).
 // romaneio v2.5 - grupos de acesso (v7.0.0): comercial, engenharia, ativo, logistica (+ admin, consulta), matriz em
@@ -42,10 +43,11 @@ import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configu
 import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPorCodigo, agruparTipos,
          PAINEIS_TIPOS } from "../_shared/dashboard.mjs";
 import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO, usuarioDoEmail } from "../_shared/acesso.mjs";
+import { chaveC, dadosInventario, grupoCompativel, modelosDaPeca, montarConsulta } from "../_shared/consulta.mjs";
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.8";
+const VERSION = "romaneio-v2.9";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -982,6 +984,44 @@ const MODOS: Record<string, Modo> = {
              historico: linhaDoTempo(linhas, nome).reverse() };
   },
 
+  // Consultar ítem num pedido só: o que o consolidado.gs e o inventario.gs respondiam em cinco (regras em _shared/consulta.mjs)
+  async consulta_item(tx, p, c) {
+    let c9 = normCod(p.codigo9);
+    const id = normCod(p.id_individual);
+    if (!c9) {
+      const letras = txt(p.codigo_c).toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^C/, "");
+      if (!letras) throw new Recusa("informe o código 9 ou o Código C");
+      const alvo = "C" + letras, ch = chaveC(alvo);   // incompleto: vale o começo do código, como no script
+      const [achou] = await tx`select codigo9_norm from estoque.machinecards where codigo9_norm <> ''
+        and (${ch !== ""} and chave_c = ${ch} or ${ch === ""} and left(regexp_replace(upper(coalesce(codigo_c, '')), '[^0-9A-Z]', '', 'g'), ${alvo.length}) = ${alvo}) order by id limit 1`;
+      if (!achou) return { codigo9: "", encontrado: false };
+      c9 = String(achou.codigo9_norm);
+    }
+    const [linhas, ajustes, validacao, abas, cargas] = await Promise.all([
+      tx`select id, codigo9, descricao, id_individual, codigo_c, gt, col_c from estoque.machinecards where codigo9_norm = ${c9} order by id`,
+      tx`select gt, modelo, posicao, id_antigo, c9_novo, id_novo, codigo_c_novo from estoque.ajustes order by id`,
+      tx`select gt, modelo from estoque.validacao`,
+      tx`select aba, ordem from estoque.relacao_abas`,
+      tx`select distinct on (planilha) planilha, to_char(data_planilha, 'YYYY-MM-DD') as data from estoque.planilha_cargas order by planilha, id desc`,
+    ]);
+    const modelos = modelosDaPeca({ c9, linhas, validacao, ajustes });
+    const abasModelo = abas.map(a => String(a.aba)).filter(a => modelos.has(normNome(a)));
+    const desenhos = [...new Set(linhas.map(l => chaveC(l.codigo_c)).filter(Boolean))];
+    const textos = [...new Set(linhas.map(l => txt(l.codigo_c)).filter(t => t && !chaveC(t) && /[0-9]/.test(t)).map(t => t.slice(0, 16).trim()))];
+    const relacao = await tx`select aba, linha_planilha, descricao, codigo_lbr, compat1, compat2, compat3, compat4 from estoque.relacao_itens
+      where aba = any(${abasModelo}) or chave_c = any(${desenhos}) or exists (select 1 from unnest(${textos}::text[]) t where left(codigo_lbr, length(t)) = t)`;
+    const grupo = grupoCompativel({ c9, linhas, relacao, validacao, ajustes });
+    const compatMc = grupo.size ? await tx`select codigo9, codigo_c, gt from estoque.machinecards where chave_c = any(${[...grupo]}) order by id` : [];
+    const [ult] = id ? await tx`select id, campo1, campo2, loc, rua, andar, gps, num_inv, foto1, foto2, foto3, foto4, obs, usuario,
+        to_char(datahora at time zone ${TZ}, 'YYYY-MM-DD HH24:MI:SS') as data_local from estoque.movimentacoes
+      where campo1_norm = ${c9} and (campo2_norm = ${id} or ${id === "0"} and campo2_norm = '') and apagado_em is null order by id desc limit 1` : [];
+    const verHistorico = id && !(c.papeis.length === 1 && c.papeis[0] === "consulta");
+    return { codigo9: c9, encontrado: linhas.length > 0, ...montarConsulta({ c9, id, linhas, relacao, abas, validacao, ajustes, compatMc, grupo }),
+      ultimo: ult ? { row: Number(ult.id), data: dadosInventario(ult) } : null,
+      copia: Object.fromEntries(cargas.map(x => [x.planilha, x.data])),
+      historico: verHistorico ? await MODOS.historico_codigo(tx, { codigo9: c9, id_individual: id }, c) : null };
+  },
+
   // ---------- Dashboard (leitura: qualquer usuário logado, mesmo sem papel) ----------
   async dashboard_opcoes(tx) {
     const modelos = (await tx`select aba, lancas, lanca_max from estoque.relacao_abas order by aba`)
@@ -1279,7 +1319,7 @@ const MODOS: Record<string, Modo> = {
 const MODOS_GRAVACAO = ["solicitar_nota", "concluir", "sinistrar", "excluir_envio", "cad_excluir", "salvar_envio", "ler_peca", "desfazer_leitura", "mover_item", "editar_romaneio", "novo_romaneio",
                         "foto_upload", "foto_registrar", "confirmar", "reabrir", "cad_salvar", "composicao_salvar", "conjuntos_salvar"];
 // Leitura do dashboard: qualquer usuário logado (o inventário não depende de papel no envio)
-const MODOS_SEM_PAPEL = ["estoque_codigos", "dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo", "conjuntos_listar"];
+const MODOS_SEM_PAPEL = ["estoque_codigos", "dashboard_opcoes", "dashboard_maquina", "dashboard_tipos", "saldo_locais", "saldo_local", "saldo_gt", "historico_codigo", "conjuntos_listar", "consulta_item"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });

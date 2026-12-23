@@ -218,6 +218,13 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   analogia), CHUMBADOR genérico da 280 EC-H 12 e adaptador
   C062.072-335.111. Limites: a lista de peças da base não muda com a versão; na 85 EC-B a lista
   sai sem as peças da base (a `config_regras` separa GT-17 e GT-25, a RELAÇÃO tem uma aba só).
+- **Consultar ítem pelo Supabase** (v7.10.0, regra aprovada em 2026-12-23; migration `20261231120000_consulta_item.sql`, romaneio v2.9): modo `consulta_item`
+  (qualquer usuário logado, inclusive `consulta`, sem o histórico) num pedido só; regras puras em `_shared/consulta.mjs`, iguais às do script do Google. Registro e fotos
+  continuam no Google. **Descrição em português = aba do modelo onde a peça está** (GT exato → modelos da peça → primeira aba, `relacao_abas.ordem`). A tela mostra a data
+  da cópia (`planilha_cargas`); se o Supabase falhar, lê do Google (`consultarNoGoogle`) e avisa.
+- **Atualizar a cópia das planilhas (sob demanda):** o usuário baixa Consolidado e RELAÇÃO em .xlsx → `node migracao/planilhas.mjs <Consolidado> <RELAÇÃO> --data AAAA-MM-DD`
+  mostra o que mudou e prepara `migracao/saida/planilhas/carga.sql` (não grava) → conferir com o usuário → rodar o SQL. Preserva o que foi corrigido no banco: grupo da peça
+  (25 diferem da planilha), quantidade na máquina e lança máxima. Prova com todos os códigos: `consulta.mjs`, na pasta privada de testes.
 - Falhas: `estoque.espelho_log`. Próximas fases (consultas lendo do Supabase; corte) em `migracao/README.md` e no plano.
 
 ## Precificação (v7.6.0): SIGILO
@@ -367,8 +374,8 @@ Sem `gancho_m`: 1000 EC-H. Torres acima do quadro faltam nas de 500HC em chumbad
 
 ## Mapa do código
 Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)`, que também para o leitor de QR):
-- **consulta** (Consultar ítem): QR (`iniciarLeitor`/`pararLeitor`/`processarQRCode`) → `consultarDados` (descrição,
-  Código C, patrimônio pelo Consolidado) → `consultarUltimoInventario` (seção 4: fotos, GPS → `abrirLocalizacaoUlt`).
+- **consulta** (Consultar ítem): QR (`iniciarLeitor`/`pararLeitor`/`processarQRCode`) → `consultarDados` (`consulta_item` → `mostrarConsulta`; reserva
+  `consultarNoGoogle`; `CONS.seq` descarta resposta atrasada) → `mostrarUltimoInventario` (seção 4: fotos, GPS → `abrirLocalizacaoUlt`).
 - **cadastro** (menu "Inventário ítem"): `registrarMovimentacaoUI` → `log_mov` no Inventário; `carregarUltimoNumInv`; `verificarPecaCadastro`
   (peça fora da MachineCards → botão "Criar ajuste" → tela ajuste); fotos `substituirFotoLinhaUI`/`uploadFotoParaLinha`
   (`reduzirFoto`: acima de Full HD reduz para 1080 no lado menor, JPEG 0,85; se falhar, envia o original).
@@ -458,6 +465,6 @@ Modos do `doGet`:
 ## Testes (rodar antes de publicar)
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Google simulado por `google-simulado.js`) e
-`node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `node testes/duplo.test.js` (alimentação
+`node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `consulta.test.js`, `node testes/duplo.test.js` (alimentação
 dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

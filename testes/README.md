@@ -37,6 +37,7 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
   rodapé; usuário `consulta` não grava no espelho.
 - `google.test.js`: regras do intermediário (modos liberados, grupo, chave, falhas) e o script do Inventário simulado.
 - `login.test.js`: login único no navegador (senha errada, sessão vencida, duas abas, Supabase fora do ar, sair).
+- `consulta.test.js`: Consultar ítem pelo Supabase (mesmas respostas do script do Google, script `planilhas.mjs`, tela com um pedido só e reserva no Google).
 - `grua.test.js`: configurador de gruas (`_shared/grua.mjs`): encaixe, pilha, altura pela soma das alturas úteis (20,85 m),
   "informe" sem dado, telescopagem/gaiola, opções, resumo, lista de peças e estoque.
 - `kanban.test.js`: passagens do Kanban de propostas (aprovação só do admin, revisão, fork, perdido, pendência).

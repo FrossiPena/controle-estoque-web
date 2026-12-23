@@ -120,3 +120,10 @@ nossas peças e modelos, nunca o catálogo inteiro.
   `migracao/saida/curvas_carga.sql` (upsert por modelo + curva + lança + cabos) e lista as lanças por modelo (avisa o modelo
   sem curva). Modelo novo na RELAÇÃO: acrescentar em `MODELOS` no script (aba → nome na Liebherr) e rodar de novo:
   `npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f migracao/saida/curvas_carga.sql`.
+
+## Atualizar a cópia do Consolidado e da RELAÇÃO (v7.10.0)
+O Consultar ítem lê estas cópias. Mudou algo à mão nas planilhas: baixar as duas (Arquivo → Fazer download → .xlsx) e rodar
+`node migracao/planilhas.mjs Consolidado.xlsx "RELAÇÃO….xlsx" --data AAAA-MM-DD` (dia do download). Ele mostra o que entrou, mudou e
+sumiu e prepara `migracao/saida/planilhas/carga.sql`, sem gravar. Conferir com o usuário e então:
+`npx --yes supabase db query --remote=xmrkwychewovxqsvqxxk --yes -f migracao/saida/planilhas/carga.sql`.
+Ficam o grupo da peça corrigido no banco, a quantidade na máquina e a lança máxima. Linha que sumiu da AJUSTE não é apagada.
