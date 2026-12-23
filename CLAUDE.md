@@ -1,6 +1,6 @@
 # Controle de Estoque — notas para o Claude
 
-App web estático (`index.html`, `app.js`, `style.css`) publicado pelo GitHub Pages a partir do `main`,
+App web estático (`index.html`, `app.js`, `style.css`; Comercial e Engenharia em `projetos.js` e `projetos.css`) publicado pelo GitHub Pages a partir do `main`,
 com dois Google Apps Scripts como backend (`apps-script/inventario.gs` e `apps-script/consolidado.gs`).
 Migração para o Supabase em andamento (ver seção Supabase e `migracao/README.md`).
 Textos, comentários e mensagens de commit em português.
@@ -13,11 +13,11 @@ Textos, comentários e mensagens de commit em português.
 
 ## Versão — atualizar a cada modificação (sem o usuário pedir)
 Em toda mudança no app, suba a versão (ex.: v5.8.2 → v5.8.3; funcionalidade nova → v5.9.0) e mantenha
-os quatro lugares iguais:
+os lugares iguais:
 1. `app.js`: `const APP_VERSION = "vX.Y.Z";` + linha de histórico no topo do arquivo
-2. `index.html`: `<meta name="app-version" content="vX.Y.Z" />` e comentário da primeira linha
-3. `index.html`: `style.css?v=X.Y.Z` e `app.js?v=X.Y.Z` (sem isso o celular usa arquivos antigos do cache)
-4. `style.css`: comentário da primeira linha
+2. `projetos.js`: `const PROJETOS_VERSION = "vX.Y.Z";`
+3. `index.html`: `<meta name="app-version" content="vX.Y.Z" />` e `?v=X.Y.Z` de `style.css`, `projetos.css`, `app.js` e `projetos.js` (sem isso o aparelho usa arquivos antigos do cache)
+4. `style.css` e `projetos.css`: comentário da primeira linha
 
 O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa para recarregar.
 
@@ -478,12 +478,17 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   "Localização e histórico" (`#cons-mov`, `carregarHistoricoPeca` → `historico_codigo` → `renderHistoricoCodigo`), escondido
   para `consulta`. Conferência: `env-qtd` (sem ID), `textoPeca`; pátio do romaneio `env-patio` (em `ENV_CAMPOS_ROM`).
   Novo envio: `env-tipo` (`envTipoMudou`, `envPreencherOrigem`, `envRota` = "Retorno: Obra → Real").
-- **projetos** (Comercial e Engenharia, só Supabase via `projPost` = `funcPost("projetos", …)`): `carregarProjetos` →
-  `renderQuadro`/`cartaoKanban` (Kanban: botões e arrastar; `acaoCartao` → `moverCartao`; "Nova proposta" do Comercial) → `abrirProjeto` → `renderProjeto` (abas R1, R2…, "+ Nova revisão") →
-  `renderRevisao` (cenários, `cartaoMaquina` = resumo, `refProjeto`, `confirmarRevisao`) → `abrirMaquina` (configurador:
-  início por cima ou por baixo, `renderEtapas`, `listaTorres` = torres com − / + em "Compatíveis"/"Não compatíveis"
-  (`pjMelhorVao`/`pjCabe` acham a posição na pilha; `dicaTorres` = total e altura junto do nome), `selectPecas` nas escolhas únicas, `recalcularPj` →
-  `configurador_calcular` + `estoque_codigos` → `renderResultadoPj`; `salvarMaquinaPj`; diálogo `pj-dlg-ref`); estado `PJ`.
+- **projetos** (Comercial e Engenharia, **só PC**, v7.12.0; código em `projetos.js` e `projetos.css`, só Supabase via `projPost`): abaixo de 900 px a tela mostra só o aviso (`.pc-aviso`).
+  Barra `.pc-bar` (`pjIr`): Quadro, Clientes e obras, Indicadores, TPU, ISS. Telas trocadas por `pjView` (`PJ_PAINEIS`); na proposta, topo (`renderTopo`) com as abas Resumo / Máquinas / Preço
+  (`pjTab`). `podeSair` pergunta antes de perder máquina não salva (`PJ.maq.base` × `pjRetrato`). Três colunas `.pc-3`: lista (`pcItem`) | trabalho | conferência.
+  - Quadro: `renderQuadro` (coluna vazia recolhe, `PJ.abertas`; soltar vale nela também) → `cartaoKanban` → `renderLado` (proposta tocada ao lado, com as passagens; `acaoCartao` → `moverCartao`).
+  - Resumo: `renderProjeto` (revisões e cenários à esquerda), `renderRevisao` (só o cenário `PJ.cenId`), `cartaoMaquina` (uma linha por grua + detalhes), `renderCrm`, `renderFalta`/`pjFaltas`.
+  - Máquinas: `abrirMaquina` → `renderEtapas` monta todos os passos e `renderPassos` mostra um por vez (`PJ.passo`, resumo em `subPasso`); conferência com `renderNumeros`, `renderResultadoPj` e as
+    vistas Desenho / Carga / Peças / Resumo (`renderVistas`, `carregarDesenhoPj`). `listaTorres` = torres com − / + (`pjMelhorVao`/`pjCabe` acham a posição). Passo **GT da obra**:
+    `config.gt_obra` ("AS" = a operação define) e `gt_motivo`, obrigatórios (`faltaGt` em `_shared/grua.mjs`; a lista vem de `estoque.gruas`, sem vendida nem sucata). A GT não muda o preço.
+  - Clientes e obras: `abrirClientesPc` **empresta o formulário de Cadastros** (`#cad-form`, mesmas regras) e `devolverCadastro` o devolve ao abrir Cadastros; `CAD.aoCarregar` redesenha a lista.
+    Contatos por `contatos_cliente`/`contato_salvar` com `cliente_id`.
+  Estado `PJ` (e `CLI`).
   Sino no topo (`btn-sino`, `atualizarNotificacoes` a cada 2 min sem pintar o sinal, `renderNotificacoes`; estado `NOTIF`).
   Pedido na obra nova: `#cad-pedir`/`#cad-pedido-obs` em `editarCadastro` (clientes).
 - **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`/`sbRenovar`, sessão em `localStorage.ce_auth`.

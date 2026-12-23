@@ -228,15 +228,25 @@ export function resumoMaquina(config, validacao, base, gancho_m = null, limite =
   };
 }
 
+// GT que vai para a obra: a Engenharia escolhe e diz o motivo, ou deixa para a operação definir na AS (gt_obra = "AS")
+export function faltaGt(config, gts = null) {
+  const gt = String(config.gt_obra || "").trim();
+  if (!gt) return ["escolha a GT da obra, ou deixe para a operação definir na AS"];
+  if (gt === "AS") return [];
+  if (gts && !gts.includes(gt)) return [`a ${gt} não é deste modelo ou não está disponível: escolha outra`];
+  return String(config.gt_motivo || "").trim() ? [] : [`diga por que a ${gt} foi escolhida`];
+}
+
 // Grua automontável (71 k, 81 k, 120 k): sem torre por elementos e com base própria. A lança sai da lista do modelo e a altura do gancho é a do catálogo, informada pela
 // Engenharia (não há de onde calcular). Mesmo formato de validação e resumo das outras, para o projeto, o preço e a aprovação não precisarem saber a diferença.
-export function montarAutomontavel(config, { lancas = [] } = {}) {
+export function montarAutomontavel(config, { lancas = [], extra = [] } = {}) {
   const n = v => { const x = v == null || v === "" ? NaN : Number(String(v).replace(",", ".").replace(/m$/i, "")); return Number.isFinite(x) ? x : null; };
   const lanca = n(config.lanca_m), gancho = n(config.gancho_digitado), erros = [], informe = [];
   if (lanca == null) informe.push("escolha a lança");
   else if (!lancas.some(l => n(l) === lanca)) erros.push(`lança de ${br(lanca)} m não existe neste modelo`);
   if (gancho == null) informe.push("informe a altura do gancho (catálogo da grua)");
   else if (gancho <= 0) erros.push("a altura do gancho precisa ser maior que zero");
+  informe.push(...extra);
   const validacao = { valida: !erros.length && !informe.length, erros, informe, altura_m: null };
   const resumo = resumoMaquina({ modelo: config.modelo, lanca_m: lanca }, validacao, null);
   return { validacao, resumo: { ...resumo, automontavel: true, gancho_m: gancho > 0 ? gancho : null, base_rotulo: "Própria da grua", tipo_base: "propria", movel: false } };

@@ -41,7 +41,7 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `grua.test.js`: configurador de gruas (`_shared/grua.mjs`): encaixe, pilha, altura pela soma das alturas úteis (20,85 m),
   "informe" sem dado, telescopagem/gaiola, opções, resumo, lista de peças e estoque.
 - `kanban.test.js`: passagens do Kanban de propostas (aprovação só do admin, revisão, fork, perdido, pendência).
-- `projetos-tela.test.js` (Playwright; funções romaneio e projetos simuladas): menu por grupo, obra nova com pedido à
+- `projetos-tela.test.js` (Playwright; funções romaneio e projetos simuladas): telas de PC em 1366 e 1920 (abaixo de 900 px, só o aviso), menu por grupo, obra nova com pedido à
   Engenharia, sino, revisão/cenário/máquina pelo configurador (por cima e por baixo), projeto de engenharia, confirmação,
   Comercial só leitura, nova revisão copia a anterior.
 - `curvas.test.js`: lkdb.script mínimo → curvas de carga só dos modelos da RELAÇÃO, pontos em ordem de raio e o SQL (upsert)

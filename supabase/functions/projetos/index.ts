@@ -23,12 +23,12 @@ import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
-import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, faltaGt, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.9";
+const VERSION = "projetos-v2.0";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -206,6 +206,13 @@ async function conjuntosAcessorio(tx: Tx): Promise<Conjunto[]> {
     pecas: ks.filter(k => Number(k.conjunto_id) === Number(c.id)).map(k => ({ nome: k.nome, codigo_c: k.codigo_c, qtd: numOuNulo(k.qtd) })) }));
 }
 
+// GTs que podem ir para a obra: as do modelo no cadastro de gruas, menos vendida e sucata
+async function gtsDoModelo(tx: Tx, modelo: string) {
+  return (await tx`select gt, situacao, modelo from estoque.gruas where coalesce(situacao, '') not in ('vendida', 'sucata') order by gt`)
+    .filter(g => normNome(g.modelo) === normNome(modelo)).map(g => ({ gt: txt(g.gt), situacao: g.situacao }));
+}
+const comGt = (r: Record<string, unknown>, c: Record<string, unknown>) => ({ ...r, gt_obra: txt(c.gt_obra) || null, gt_motivo: txt(c.gt_motivo) || null });
+
 // Calcula a máquina inteira (o servidor é a fonte: a tela só mostra o que volta daqui)
 const automontaveis = (tx: Tx) => tx`select nome, coalesce(lancas, '{}') lancas from estoque.modelos where automontavel and ativo order by length(nome), nome`;
 async function calcular(tx: Tx, pedido: Record<string, unknown>) {
@@ -214,7 +221,8 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   if (auto) {   // sem pilha de torres: só a lança, a altura do gancho informada e os opcionais
     const opcionais = (Array.isArray(pedido.opcionais) ? pedido.opcionais as Record<string, unknown>[] : []).map(o => ({ ...o, qtd: Number(o.qtd) }));
     const lista = listaPecas({ opcionais }, { pecas: await pecasPorCodigo(tx, opcionais.map(o => txt((o as Record<string, unknown>).codigo))) });
-    return { pilha: [], ...montarAutomontavel({ ...pedido, modelo: auto.nome }, { lancas: auto.lancas }), pecas: lista.itens,
+    const ma = montarAutomontavel({ ...pedido, modelo: auto.nome }, { lancas: auto.lancas, extra: faltaGt(pedido, (await gtsDoModelo(tx, auto.nome)).map(g => g.gt)) });
+    return { pilha: [], ...ma, resumo: comGt(ma.resumo, pedido), pecas: lista.itens,
              avisos: ["Grua automontável: a lista de peças dela não está cadastrada. Aqui só aparecem os opcionais.", ...lista.avisos] };
   }
   const aba = modelo ? await abaDoModelo(tx, modelo) : null;
@@ -276,8 +284,9 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   if (!modelo) validacao.informe.unshift("escolha o modelo da grua");
   else if (!aba) validacao.erros.unshift(`modelo ${modelo} sem aba da RELAÇÃO no Supabase`);
   if (config.lanca_m == null || config.lanca_m === "") validacao.informe.unshift("escolha a lança");
+  if (modelo) validacao.informe.push(...faltaGt(config, (await gtsDoModelo(tx, modelo)).map(g => g.gt)));
   validacao.valida = !validacao.erros.length && !validacao.informe.length;
-  const resumo = resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m), limite);
+  const resumo = comGt(resumoMaquina(config, validacao, baseT, numOuNulo(aba?.gancho_m), limite), config);
   if (config.telescopagem) opc.push(...doEquipamento.filter(k => k.qtd != null) as typeof opc);
   const familias = familiasDe(pecas);
   for (const k of doUsuario) {
@@ -374,7 +383,7 @@ async function confirmarRevisao(tx: Tx, c: Ctx, revisaoId: number, semProjetoOk:
   const nomeM = (m: Record<string, unknown>) => `${m.cenario_nome || "Cenário " + m.cenario} · ${m.nome || "Grua " + m.numero}`;
   // Pendente ao salvar: recalcula (o cadastro pode ter sido completado depois) e, se continuar, diz o que falta em cada uma
   const invalidas: string[] = [];
-  for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida)) {
+  for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida || !(x.resumo as Record<string, unknown>)?.gt_obra)) {
     const r = await calcular(tx, m.config as Record<string, unknown>);
     if (r.resumo.valida) {
       await tx`update estoque.projeto_maquinas set resumo = ${tx.json(r.resumo as postgres.JSONValue)}, pecas = ${tx.json(r.pecas as postgres.JSONValue)} where id = ${m.id}`;
@@ -480,7 +489,9 @@ const MODOS: Record<string, Modo> = {
                                  p.aceite_em, p.aceite_por, p.so_comercial, o.empreendimento_id, e.nome empreendimento,
                                  r.numero revisoes, r.status revisao_status,
                                  (select count(*)::int from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id
-                                    where s.revisao_id = r.id) maquinas
+                                    where s.revisao_id = r.id) maquinas,
+                                 (select string_agg(x.n || ' × ' || x.modelo, ', ' order by x.modelo) from (select coalesce(nullif(m.resumo->>'modelo', ''), 'sem modelo') modelo, count(*)::int n
+                                    from estoque.projeto_maquinas m where m.cenario_id = (select s.id from estoque.projeto_cenarios s where s.revisao_id = r.id order by s.numero limit 1) group by 1) x) gruas
                           from estoque.projetos p join estoque.clientes o on o.id = p.obra_id left join estoque.clientes c on c.id = o.pai_id
                           left join estoque.empreendimentos e on e.id = o.empreendimento_id
                           left join estoque.projetos g on g.id = p.origem_id
@@ -593,11 +604,22 @@ const MODOS: Record<string, Modo> = {
   },
 
   // Contato do cliente ou da obra desta proposta (ativo = false tira da lista, sem apagar)
+  async contatos_cliente(tx, p, c) {
+    exigir(c, "comercial");
+    const id = int(p.cliente_id);
+    const ks = await tx`select k.id, k.nome, k.cargo, k.telefone, k.email, o.nome dono, o.id <> ${id} da_obra from estoque.cliente_contatos k join estoque.clientes o on o.id = k.cliente_id
+                        where k.ativo and (o.id = ${id} or o.pai_id = ${id}) order by o.id <> ${id}, k.nome`;
+    return { contatos: ks.map(k => ({ ...k, id: Number(k.id) })) };
+  },
+
   async contato_salvar(tx, p, c) {
     exigir(c, "comercial");
-    const [pr] = await tx`select p.id, o.id obra_id, o.pai_id from estoque.projetos p join estoque.clientes o on o.id = p.obra_id where p.id = ${int(p.projeto_id)}`;
-    if (!pr) throw new Recusa("projeto não existe");
+    // Pela proposta (cliente ou obra) ou, na tela Clientes e obras, direto pelo cliente (vale também para os contatos das obras dele)
+    const [pr] = p.projeto_id ? await tx`select p.id, o.id obra_id, o.pai_id from estoque.projetos p join estoque.clientes o on o.id = p.obra_id where p.id = ${int(p.projeto_id)}`
+      : await tx`select null id, id obra_id, null pai_id from estoque.clientes where id = ${int(p.cliente_id)}`;
+    if (!pr) throw new Recusa(p.projeto_id ? "projeto não existe" : "cliente não existe");
     const donos = [pr.obra_id, pr.pai_id].filter(x => x != null).map(Number);
+    if (!p.projeto_id) donos.push(...(await tx`select id from estoque.clientes where pai_id = ${int(p.cliente_id)}`).map(o => Number(o.id)));
     const d = { nome: txt(p.nome), cargo: txt(p.cargo) || null, telefone: txt(p.telefone) || null, email: txt(p.email) || null };
     if (!d.nome) throw new Recusa("informe o nome do contato");
     if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) throw new Recusa("e-mail inválido");
@@ -749,7 +771,7 @@ const MODOS: Record<string, Modo> = {
     modelos.unshift(...autos.map(m => ({ aba: m.nome, lancas: m.lancas, torres_aceitas: [], automontavel: true })) as unknown as typeof modelos);
     if (!txt(p.modelo)) return { modelos };
     const modelo = txt(p.modelo);
-    if (autos.some(m => normNome(m.nome) === normNome(modelo))) return { modelos, bases: [], lastros: [], pecas: [], quadros: [], ancoragem: [] };
+    if (autos.some(m => normNome(m.nome) === normNome(modelo))) return { modelos, gts: await gtsDoModelo(tx, modelo), bases: [], lastros: [], pecas: [], quadros: [], ancoragem: [] };
     const todasB = await tx`select modelo, base, rotulo from estoque.bases order by base`;
     const linhasB = todasB.filter(b => normNome(b.modelo) === normNome(modelo));
     const tipos = (await tx`select * from estoque.base_tipos order by nome`).filter(b => normNome(b.modelo) === normNome(modelo));
@@ -772,7 +794,7 @@ const MODOS: Record<string, Modo> = {
     const comps = await tx`select k.conjunto_id, k.nome, k.codigo_c, k.qtd from estoque.acessorio_componentes k order by k.ordem, k.id`;
     const ancoragem = await tx`select codigo, codigo_exibicao, descricao, (descricao ilike '%sapata%') sapata from estoque.pecas
                                where descricao ~* '(sapata|tirante|barra) de a(rc|nc)oragem' order by descricao`;
-    return { modelos, bases, lastros, pecas, ancoragem, quadros: quadros.map(q => ({ ...q, id: Number(q.id), torres: q.torres || [],
+    return { modelos, gts: await gtsDoModelo(tx, modelo), bases, lastros, pecas, ancoragem, quadros: quadros.map(q => ({ ...q, id: Number(q.id), torres: q.torres || [],
       pecas: comps.filter(k => Number(k.conjunto_id) === Number(q.id)).map(k => ({ nome: k.nome, codigo_c: k.codigo_c, qtd: numOuNulo(k.qtd), opcional: ehReforco(k.nome) })) })) };
   },
 

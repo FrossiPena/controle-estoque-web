@@ -1,13 +1,14 @@
 <!-- index.html - v7.11.0 (Desenho da grua e gráfico de carga + Limite de torres + CRM + Kanban de propostas + Grupos de acesso + Projetos e configurador de gruas + sino + Encaixe CAD-Planer nas peças + curvas de carga + Acessórios: quadros lidos + Quadros de ancoragem + Estoque por local/GT + livro de movimentos + Dashboard + Envio de grua + Cadastros + Login + Consulta ítem + Cadastro (+ Acessórios) com ajuste/inclusão/compatível + Inventário + Equipamento + Acessórios) -->
-<!-- Ao publicar nova versão, troque app-version e o ?v= de style.css e app.js (ver CLAUDE.md) -->
+<!-- Ao publicar nova versão, troque app-version e o ?v= de style.css, projetos.css, app.js e projetos.js (ver CLAUDE.md) -->
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.11.0" />
+  <meta name="app-version" content="v7.12.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.11.0" />
+  <link rel="stylesheet" href="style.css?v=7.12.0" />
+  <link rel="stylesheet" href="projetos.css?v=7.12.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -915,79 +916,133 @@
     </section>
 
     <!-- Projetos: Comercial pede, Engenharia dimensiona (revisão → cenários → máquinas), só Supabase (função "projetos") -->
-    <section class="frame" id="screen-projetos" hidden>
-      <h2>Projetos</h2>
-      <p id="pj-status" class="secao-info"></p>
+    <section class="frame pc" id="screen-projetos" hidden>
+      <nav class="pc-bar" aria-label="Comercial e Engenharia">
+        <button type="button" data-ir="lista">Quadro</button>
+        <button type="button" data-ir="clientes" hidden>Clientes e obras</button>
+        <button type="button" data-ir="indicadores" hidden>Indicadores</button>
+        <button type="button" id="pj-btn-tpu" data-ir="tpu" hidden>TPU</button>
+        <button type="button" id="pj-btn-iss" data-ir="iss" hidden>ISS por município</button>
+      </nav>
+      <p class="pc-aviso">As telas do Comercial e da Engenharia foram feitas para o computador. Abra o app num PC para ver as propostas.</p>
+      <div class="pc-corpo">
+      <header id="pj-topo" hidden>
+        <div class="pc-topo-l"><div id="pj-cabecalho"></div><div id="pj-acoes"></div></div>
+        <nav id="pj-tabs" class="pc-tabs" aria-label="Partes da proposta">
+          <button type="button" data-tab="detalhe">Resumo</button>
+          <button type="button" data-tab="maquina">Máquinas</button>
+          <button type="button" data-tab="preco" hidden>Preço</button>
+        </nav>
+      </header>
+      <p id="pj-status" class="secao-info" role="status"></p>
       <div id="pj-lista-painel">
-        <div id="pj-pedir" class="pj-pedir" hidden>
-          <h3>Nova proposta</h3>
-          <label class="campo-label" for="pj-pedir-obra">Obra (cadastre em Cadastros → Clientes e obras)</label>
-          <select id="pj-pedir-obra"></select>
-          <label class="campo-label" for="pj-pedir-obs">Observação para a Engenharia</label>
-          <textarea id="pj-pedir-obs" rows="2"></textarea>
-          <div class="env-acoes"><button type="button" id="pj-btn-pedir">Pedir à Engenharia</button><button type="button" id="pj-btn-iniciais">Só dados iniciais</button></div>
+        <div class="pc-ferramentas">
+          <div id="pj-vistas" class="pc-seg" role="tablist" aria-label="Quadro">
+            <button type="button" role="tab" data-quadro="comercial">Comercial</button>
+            <button type="button" role="tab" data-quadro="engenharia">Engenharia</button>
+          </div>
+          <input type="search" id="pj-busca" placeholder="Buscar obra ou cliente" aria-label="Buscar obra ou cliente" />
+          <button type="button" id="pj-vencidas" aria-pressed="false" hidden></button>
+          <button type="button" id="pj-btn-nova" class="pc-primario" hidden>Nova proposta</button>
         </div>
-        <button type="button" id="pj-btn-tpu" class="pj-link" hidden>TPU: tabela de preços</button>
-        <button type="button" id="pj-btn-iss" class="pj-link" hidden>ISS por município</button>
-        <div id="pj-vistas" class="pj-abas" role="tablist" aria-label="Quadro">
-          <button type="button" class="pj-aba" role="tab" data-quadro="comercial">Quadro do Comercial</button>
-          <button type="button" class="pj-aba" role="tab" data-quadro="engenharia">Quadro da Engenharia</button>
-          <button type="button" class="pj-aba" role="tab" data-quadro="indicadores" hidden>Indicadores</button>
+        <div class="kb-area">
+          <div id="pj-quadro" class="kb" tabindex="0" aria-label="Quadro de propostas"></div>
+          <aside id="pj-lado" class="pc-painel" aria-label="Proposta escolhida" hidden></aside>
         </div>
-        <div id="pj-quadro" class="kb" tabindex="0" aria-label="Quadro de propostas"></div>
-        <div id="pj-indicadores" hidden></div>
+        <div id="pj-indicadores" class="pc-painel" hidden></div>
       </div>
-      <div id="pj-detalhe" hidden>
-        <button type="button" class="env-voltar" id="pj-voltar-lista">← Projetos</button>
-        <div id="pj-cabecalho"></div>
-        <section id="pj-crm" class="pj-crm" aria-label="Acompanhamento comercial" hidden></section>
-        <section id="pj-preco-resumo" class="pj-crm" aria-label="Preço da proposta" hidden></section>
-        <div id="pj-revisoes" class="pj-abas" role="tablist"></div>
-        <div id="pj-revisao"></div>
-        <details class="pj-hist"><summary>Histórico</summary><div id="pj-historico"></div></details>
-      </div>
-      <div id="pj-maquina" hidden>
-        <button type="button" class="env-voltar" id="pj-voltar-projeto">← Voltar ao projeto</button>
-        <h3 id="pj-maq-titulo">Máquina</h3>
-        <p id="pj-maq-dica" class="pj-dica" role="status"></p>
-        <p id="pj-maq-sub" class="secao-info"></p>
-        <label class="campo-label" for="pj-maq-nome">Nome</label>
-        <input id="pj-maq-nome" placeholder="Grua 1" />
-        <div class="pj-inicio" role="radiogroup" aria-label="Começar a configurar">
-          <label><input type="radio" name="pj-inicio" value="cima" checked /> Pela parte superior (grua → base)</label>
-          <label><input type="radio" name="pj-inicio" value="baixo" /> Pela parte inferior (base → grua)</label>
+      <div id="pj-detalhe" class="pc-3" hidden>
+        <nav class="pc-lat" aria-label="Revisões e cenários">
+          <span class="pc-rot">Revisões</span>
+          <div id="pj-revisoes" class="pc-lista" role="tablist"></div>
+          <span class="pc-rot" id="pj-cen-rot">Cenários</span>
+          <div id="pj-cenarios" class="pc-lista"></div>
+        </nav>
+        <div class="pc-meio">
+          <section id="pj-revisao" class="pc-painel"></section>
+          <section id="pj-crm" class="pc-painel" aria-label="Acompanhamento comercial" hidden></section>
         </div>
-        <div id="pj-etapas"></div>
-        <div id="pj-resultado" class="pj-resultado"></div>
-        <details id="pj-desenho-det" class="pj-desenho-det"><summary>Desenho e gráfico de carga</summary><div id="pj-desenho" class="pj-desenho"></div></details>
-        <div class="env-acoes pj-acoes">
-          <button type="button" id="pj-btn-ref">Projeto de engenharia…</button>
-          <button type="button" id="pj-btn-salvar-maq">Salvar máquina</button>
+        <aside class="pc-lado" aria-label="Conferência">
+          <section id="pj-falta" class="pc-painel"></section>
+          <section id="pj-preco-resumo" class="pc-painel" aria-label="Preço da proposta" hidden></section>
+          <section id="pj-contatos" class="pc-painel" aria-label="Contatos" hidden></section>
+          <section class="pc-painel"><details class="pj-hist"><summary>Histórico</summary><div id="pj-historico"></div></details></section>
+        </aside>
+      </div>
+      <div id="pj-maquina" class="pc-3" hidden>
+        <nav class="pc-lat" aria-label="Passos do configurador">
+          <div id="pj-maq-lista" class="pc-gruas"></div>
+          <div id="pj-passos" class="pc-lista"></div>
+          <div class="pj-inicio" role="radiogroup" aria-label="Ordem dos passos">
+            <label><input type="radio" name="pj-inicio" value="cima" checked /> De cima para baixo</label>
+            <label><input type="radio" name="pj-inicio" value="baixo" /> De baixo para cima</label>
+          </div>
+        </nav>
+        <div class="pc-meio">
+          <section class="pc-painel pc-passo">
+            <div class="pc-nome"><h3 id="pj-maq-titulo">Máquina</h3><label for="pj-maq-nome">Nome na proposta</label><input id="pj-maq-nome" placeholder="Grua 1" /></div>
+            <p id="pj-maq-sub" class="secao-info"></p>
+            <div id="pj-etapas"></div>
+            <div class="pc-anda"><button type="button" id="pj-passo-ant">Anterior</button><button type="button" id="pj-passo-prox" class="pc-primario">Próximo</button></div>
+          </section>
+          <section class="pc-painel pj-acoes">
+            <p id="pj-ref-atual" class="secao-info"></p>
+            <div class="env-acoes"><button type="button" id="pj-btn-ref">Projeto de engenharia…</button><button type="button" id="pj-btn-salvar-maq" class="pc-primario">Salvar máquina</button></div>
+          </section>
         </div>
-        <p id="pj-ref-atual" class="secao-info"></p>
+        <aside class="pc-lado pc-painel" aria-label="Conferência">
+          <div id="pj-maq-dica" class="pc-numeros" role="status"></div>
+          <div id="pj-conf-falta"></div>
+          <div id="pj-conf-vistas" class="pc-tabs" role="tablist" aria-label="Conferência"></div>
+          <div id="pj-desenho" class="pj-desenho" data-vista="desenho"></div>
+          <div id="pj-carga" class="pj-desenho" data-vista="carga" hidden></div>
+          <div id="pj-pecas" data-vista="pecas" hidden></div>
+          <div id="pj-resultado" class="pj-resultado" data-vista="resumo" hidden></div>
+        </aside>
       </div>
-      <div id="pj-preco" hidden>
-        <button type="button" class="env-voltar" id="pr-voltar">← Voltar ao projeto</button>
-        <h3 id="pr-titulo">Preço</h3>
-        <p id="pr-sub" class="secao-info"></p>
-        <div id="pr-corpo"></div>
+      <div id="pj-preco" class="pc-3" hidden>
+        <nav class="pc-lat" aria-label="Gruas"><div id="pr-maq-lista" class="pc-lista"></div></nav>
+        <div class="pc-meio"><section class="pc-painel">
+          <h3 id="pr-titulo">Preço</h3>
+          <p id="pr-sub" class="secao-info"></p>
+          <div id="pr-corpo"></div>
+        </section></div>
       </div>
-      <div id="pj-tpu" hidden>
-        <button type="button" class="env-voltar" id="pr-tpu-voltar">← Projetos</button>
+      <div id="pj-clientes" class="pc-3" hidden>
+        <nav class="pc-lat pc-lat-larga" aria-label="Clientes">
+          <input type="search" id="pj-cli-busca" placeholder="Buscar cliente, obra ou CNPJ" aria-label="Buscar cliente, obra ou CNPJ" />
+          <button type="button" id="pj-cli-novo" hidden>+ Novo cliente</button>
+          <div id="pj-cli-lista" class="pc-lista"></div>
+        </nav>
+        <div class="pc-meio"><section class="pc-painel" id="pj-cli-form"></section></div>
+        <aside class="pc-lado" aria-label="Contatos e propostas"><section id="pj-cli-contatos" class="pc-painel" hidden></section><section id="pj-cli-props" class="pc-painel" hidden></section></aside>
+      </div>
+      <div id="pj-tpu" class="pc-painel" hidden>
         <h3>TPU: tabela de preços</h3>
         <div id="pr-tpu-corpo"></div>
       </div>
-      <div id="pj-iss" hidden>
-        <button type="button" class="env-voltar" id="pr-iss-voltar">← Projetos</button>
+      <div id="pj-iss" class="pc-painel" hidden>
         <h3>ISS por município</h3>
         <div id="pr-iss-corpo"></div>
       </div>
-      <div id="pj-mapa" hidden>
+      <div id="pj-mapa" class="pc-painel" hidden>
         <button type="button" class="env-voltar" id="mp-voltar">← Voltar</button>
         <h3>A conta do preço</h3>
         <p id="mp-sub" class="secao-info"></p>
         <div id="mp-corpo"></div>
       </div>
+      </div>
+      <dialog id="pj-dlg-nova" class="pj-dlg">
+        <form method="dialog" id="pj-pedir">
+          <h3>Nova proposta</h3>
+          <label class="campo-label" for="pj-pedir-obra">Obra (cadastre em Clientes e obras)</label>
+          <select id="pj-pedir-obra"></select>
+          <label class="campo-label" for="pj-pedir-obs">Observação para a Engenharia</label>
+          <textarea id="pj-pedir-obs" rows="3"></textarea>
+          <p id="pj-pedir-erro" class="env-aviso" role="alert" hidden></p>
+          <div class="env-acoes"><button value="cancelar" formnovalidate>Cancelar</button><button type="button" id="pj-btn-iniciais">Só dados iniciais</button><button type="button" id="pj-btn-pedir">Pedir à Engenharia</button></div>
+        </form>
+      </dialog>
       <dialog id="pj-dlg-acao" class="pj-dlg">
         <form method="dialog">
           <h3 id="pj-acao-titulo"></h3>
@@ -1071,7 +1126,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.11.0"></script>
+  <script src="app.js?v=7.12.0"></script>
+  <script src="projetos.js?v=7.12.0"></script>
 </body>
 </html>
 

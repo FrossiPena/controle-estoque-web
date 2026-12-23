@@ -48,7 +48,7 @@ import { chaveC, dadosInventario, grupoCompativel, modelosDaPeca, montarConsulta
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v3.0";
+const VERSION = "romaneio-v3.1";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -393,7 +393,7 @@ const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: strin
   veiculos: { chave: "nome", colunas: ["comp_util_m", "carga_max_kg", "padrao", "ordem", "ativo", "obs"], papel: CADASTROS_GRUPO.veiculos.editar,
               ordem: "ordem", busca: ["nome"] },
   clientes: { chave: "id", colunas: ["tipo", "pai_id", "cnpj", "razao_social", "nome_fantasia", "nome", "endereco_envio", "cidade",
-              "uf", "cep", "cno", "cno_numero", "obs", "ativo"], papel: CADASTROS_GRUPO.clientes.editar, ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
+              "uf", "cep", "cno", "cno_numero", "inscricao_estadual", "inscricao_municipal", "sapiens", "nota_remessa", "obs", "ativo"], papel: CADASTROS_GRUPO.clientes.editar, ordem: "nome", busca: ["nome", "cnpj", "razao_social", "nome_fantasia"] },
   transportadoras: { chave: "id", colunas: ["nome", "cnpj", "contato_nome", "contato_telefone", "email_nf", "ativo"],
                      papel: CADASTROS_GRUPO.transportadoras.editar, ordem: "nome", busca: ["nome", "cnpj", "contato_nome"] },
   motoristas: { chave: "id", colunas: ["cpf", "nome", "celular", "celular2", "transportadora_id", "placa_cavalo", "placa_carreta1",

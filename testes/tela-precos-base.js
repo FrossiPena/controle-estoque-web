@@ -7,7 +7,7 @@ const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
-module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis = ["comercial"], maquinas, etapa = "elaboracao", largura = 390, trava = () => "" }) {
+module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis = ["comercial"], maquinas, etapa = "elaboracao", largura = 1366, trava = () => "" }) {
   const sh = n => import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", n)).href);
   const { telasDoUsuario, cadastrosDoUsuario } = await sh("acesso.mjs"), K = await sh("kanban.mjs");
   const servidor = http.createServer((req, res) => {

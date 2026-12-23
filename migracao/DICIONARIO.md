@@ -37,6 +37,10 @@ Clientes e obras (obra = pai_id preenchido)
 - `empreendimento_id` inteiro → `empreendimentos.id`
 - `cno` texto
 - `cno_numero` texto
+- `inscricao_estadual` texto
+- `inscricao_municipal` texto
+- `sapiens` texto
+- `nota_remessa` texto
 
 ### empreendimentos
 Mesma obra vista por clientes diferentes
