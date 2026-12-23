@@ -1,3 +1,5 @@
+// v7.11.0 - Alicerce de ERP: cadastro de Gruas (frota: série, ano, situação, empresa, Sapiens), modelo e GT ligados por chave no banco, e "Quem mudou o quê" em
+//          Cadastros (admin). Gruas automontáveis (71 k, 81 k, 120 k) no configurador, pela lança e pela altura do gancho. Funções romaneio v3.0, projetos v1.9, precos v1.2, espelho v1.2.
 // v7.10.0 - Consultar ítem lê tudo do Supabase num pedido só (de até 12 s para menos de 1 s), com a data da cópia das planilhas à vista; se ele falhar, lê do
 //          Google como antes. Descrição em português pela aba do modelo onde a peça está. Função romaneio v2.9 (consulta_item).
 // v7.9.0 - Login único: o app entra só pelo Supabase e guarda a sessão, nunca a senha. As planilhas e as fotos do Google passam pelo intermediário
@@ -120,7 +122,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.10.0";
+const APP_VERSION = "v7.11.0";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.
@@ -4275,7 +4277,7 @@ async function confirmarRomaneio() {
 
 /* ---------- Cadastros ---------- */
 const CAD = { tabela: "", colunas: [], linhas: [], podeEditar: false, empresas: [], todosClientes: [], todosMotoristas: [] };
-const CAD_ROTULOS = { codigo: "Código", codigo_exibicao: "Código (como escrito)", descricao: "Descrição", peso_kg: "Peso (kg)",
+const CAD_ROTULOS = { gt: "GT", modelo: "Modelo", numero_serie: "Número de série", ano: "Ano", situacao: "Situação", empresa_id: "Empresa", sapiens: "Código no Sapiens", codigo: "Código", codigo_exibicao: "Código (como escrito)", descricao: "Descrição", peso_kg: "Peso (kg)",
   comp_m: "Comprimento (m)", larg_m: "Largura (m)", alt_m: "Altura (m)", preco_padrao: "Preço padrão", valor_unitario: "Valor unitário (NF)",
   sapiens_produto: "Sapiens produto", sapiens_derivacao: "Sapiens derivação", veiculo_exigido: "Veículo exigido",
   torre_tipo: "Tipo de torre (ex.: 256HC)", torre_subclasse: "Subclasse da torre",
@@ -4337,13 +4339,41 @@ function campoBuscaTransportadora(oculto, desabilitado) {
   return [texto, sug];
 }
 
+const SITUACOES_GRUA = [["ativa", "Ativa"], ["parada", "Parada"], ["vendida", "Vendida"], ["sucata", "Sucata"]];
+const nomeEmpresa = id => { const e = (ENV.opcoes?.empresas || []).find(x => String(x.id) === String(id)); return e ? [e.nome, e.cidade].filter(Boolean).join(" · ") : String(id); };
+
+// Trilha única: cada mudança com o que era e o que ficou. Só leitura, só admin
+async function carregarAuditoria() {
+  envEl("cad-form").hidden = true;
+  const lista = envEl("cad-lista"); lista.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
+  const j = await romPost("auditoria_listar", { busca: envEl("cad-busca").value });
+  lista.replaceChildren();
+  if (!j.ok) { lista.appendChild(eqEl("p", "eq-aviso", "Erro: " + j.error)); envEl("cad-total").textContent = ""; return; }
+  envEl("cad-total").textContent = j.linhas.length ? `${j.linhas.length} mudança(s), a mais recente primeiro${j.linhas.length === 200 ? " (as 200 últimas; use a busca)" : ""}` : "Nenhuma mudança encontrada.";
+  const nomes = Object.fromEntries(j.tabelas.map(x => [x.nome, x.texto.replace(/^[^:]*: /, "").split(/[:.]/)[0]])), mostra = v => v == null || v === "" ? "vazio" : typeof v === "object" ? JSON.stringify(v).slice(0, 160) : String(v).slice(0, 160);
+  j.linhas.forEach(l => {
+    const card = eqEl("div", "env-card");
+    card.appendChild(eqEl("div", "eq-item-titulo", `${l.usuario} ${l.acao} · ${l.chave}`));
+    card.appendChild(eqEl("div", "env-sub", `${fmtDataHora(l.em)} · ${nomes[l.tabela] || l.tabela}`));
+    const d = l.depois || {}, a = l.antes || {}, ks = l.acao === "mudou" ? Object.keys(d) : [];
+    if (ks.length) {
+      const ul = eqEl("ul", "aud-dif");
+      ks.slice(0, 12).forEach(k => { const li = eqEl("li", "", (CAD_ROTULOS[k] || k) + ": "); if (k in a) li.append(eqEl("s", "", mostra(a[k])), document.createTextNode(" → ")); li.append(eqEl("b", "", mostra(d[k]))); ul.appendChild(li); });
+      if (ks.length > 12) ul.appendChild(eqEl("li", "", `e mais ${ks.length - 12} campo(s)`));
+      card.appendChild(ul);
+    }
+    lista.appendChild(card);
+  });
+}
+
 async function carregarCadastro() {
   const tabela = envEl("cad-tabela").value;
   const especial = tabela === "composicao" || tabela === "quadros";
+  if (tabela === "auditoria") { envEl("cad-btn-novo").hidden = true; ["cad-busca", "cad-btn-buscar"].forEach(id => envEl(id).hidden = false); return carregarAuditoria(); }
   ["cad-busca", "cad-btn-buscar"].forEach(id => envEl(id).hidden = especial);
   if (tabela === "composicao") { envEl("cad-btn-novo").hidden = true; return carregarComposicao(); }
   if (tabela === "quadros") { envEl("cad-btn-novo").hidden = true; return carregarQuadrosCad(); }
-  if (tabela === "motoristas" && !ENV.opcoes?.transportadoras) { const op = await romPost("opcoes"); if (op.ok) ENV.opcoes = op; }
+  if ((tabela === "motoristas" && !ENV.opcoes?.transportadoras) || (tabela === "gruas" && !ENV.opcoes?.modelos_todos)) { const op = await romPost("opcoes"); if (op.ok) ENV.opcoes = op; }
   envEl("cad-form").hidden = true;
   const lista = envEl("cad-lista"); lista.replaceChildren(eqEl("p", "secao-info", "Carregando…"));
   const j = await romPost("cad_listar", { tabela, busca: envEl("cad-busca").value });
@@ -4367,15 +4397,17 @@ async function carregarCadastro() {
     const chave = j.colunas[0];
     const titulo = tabela === "pecas" ? `${l.codigo_exibicao} · ${l.descricao || ""}`
                  : tabela === "usuario_papeis" ? `${l.usuario} · ${l.papel}`
+                 : tabela === "gruas" ? `${l.gt} · ${l.modelo || "modelo não informado"}`
                  : tabela === "motoristas" ? `${l.nome}${l.cpf ? " · CPF " + fmtCpf(l.cpf) : ""}`
                  : tabela === "clientes" ? (l.tipo === "obra"
                      ? `Obra ${l.nome} · de ${(CAD.todosClientes.find(c => String(c.id) === String(l.pai_id)) || {}).nome || "cliente não encontrado"}`
                      : `${l.nome}${l.cnpj ? " · " + fmtCnpj(l.cnpj) : ""}`)
                  : `${l[chave]}${l.nome && chave !== "nome" ? " · " + l.nome : ""}`;
     card.appendChild(eqEl("div", "eq-item-titulo", titulo));
-    const resumo = j.colunas.slice(1).filter(k => l[k] != null && l[k] !== "" && !["descricao", "nome", "pendencias", "codigo_exibicao"].includes(k))
+    const resumo = j.colunas.slice(1).filter(k => l[k] != null && l[k] !== "" && !["descricao", "nome", "pendencias", "codigo_exibicao"].includes(k) && !(tabela === "gruas" && k === "modelo"))
       .slice(0, 5).map(k => `${CAD_ROTULOS[k] || k}: ${k === "transportadora_id"
-        ? ((ENV.opcoes?.transportadoras || []).find(t => String(t.id) === String(l[k])) || {}).nome || l[k] : cadValor(k, l[k])}`).join(" · ");
+        ? ((ENV.opcoes?.transportadoras || []).find(t => String(t.id) === String(l[k])) || {}).nome || l[k]
+        : k === "empresa_id" ? nomeEmpresa(l[k]) : cadValor(k, l[k])}`).join(" · ");
     if (resumo) card.appendChild(eqEl("div", "env-sub", resumo));
     if (l.pendencias) card.appendChild(eqEl("div", "eq-aviso", l.pendencias));
     card.addEventListener("click", () => editarCadastro(l));
@@ -4412,6 +4444,12 @@ function editarCadastro(linha, padrao) {
       [["base", "Torre base"], ["telescopagem", "Torre telescopável (asa)"], ["torre", "Torre"], ["adaptador", "Adaptador de torre"],
        ["gaiola", "Gaiola de telescopagem"]].forEach(([v, n]) => envOpcao(inp, v, n));
       inp.value = linha?.[k] || ""; }
+    else if (tabela === "gruas" && ["modelo", "situacao", "empresa_id"].includes(k)) {
+      inp = document.createElement("select"); envOpcao(inp, "", "Não informado");
+      const ops = k === "modelo" ? (ENV.opcoes?.modelos_todos || []).map(m => [m, m]) : k === "situacao" ? SITUACOES_GRUA : (ENV.opcoes?.empresas || []).map(e => [e.id, nomeEmpresa(e.id)]);
+      if (linha?.[k] && !ops.some(o => String(o[0]) === String(linha[k]))) ops.push([linha[k], String(linha[k])]);
+      ops.forEach(o => envOpcao(inp, ...o)); inp.value = linha?.[k] ?? "";
+    }
     else if (k === "cno") { inp = document.createElement("select"); [["", "Não perguntado"], ["sim", "Sim"], ["nao", "Não"], ["nao_sei", "Não sei"]].forEach(([v, n]) => envOpcao(inp, v, n)); inp.value = linha?.cno || ""; }
     else if (k === "veiculo_exigido") { inp = document.createElement("select"); envOpcao(inp, "", "Nenhum"); (ENV.opcoes?.frota || []).forEach(v => envOpcao(inp, v.nome)); inp.value = linha?.[k] || ""; }
     else if (k === "pendencias" || k === "obs") { inp = document.createElement("textarea"); inp.rows = 3; inp.value = linha?.[k] ?? ""; }
@@ -5610,9 +5648,9 @@ function dlResumo(r) {
   const linhas = [
     ["Modelo", r.modelo || "—"], ["Lança", r.lanca_m != null ? `${String(r.lanca_m).replace(".", ",")} m` : "—"],
     ["Altura do gancho", r.gancho_m != null ? fmtGancho(r.gancho_m) : r.altura_m != null ? "sem dado para este modelo" : "informe"],
-    ["Altura até o topo da torre", r.altura_m != null ? fmtM(r.altura_m) : "informe"],
+    ...(r.automontavel ? [] : [["Altura até o topo da torre", r.altura_m != null ? fmtM(r.altura_m) : "informe"]]),
     ...(r.torres ? [["Torres intermediárias", textoTorres(r.torres)]] : []),
-    ["Ancorada", r.ancorada ? "Sim" : "Não"], ["Base", r.base ? (r.base_rotulo || r.base) + (r.base_variante ? ` (${r.base_variante})` : "") : "—"],
+    ["Ancorada", r.ancorada ? "Sim" : "Não"], ["Base", r.automontavel ? r.base_rotulo : r.base ? (r.base_rotulo || r.base) + (r.base_variante ? ` (${r.base_variante})` : "") : "—"],
     ["Móvel ou estacionária", r.movel == null ? (r.base ? "informe" : "—") : r.movel ? "Móvel (sobre trilho)" : "Estacionária"],
     ["Telescopagem", r.telescopagem ? "Sim" : "Não"],
   ];
@@ -5910,8 +5948,9 @@ function listaTorres(c, tramos, snoBase, snuTopo, ed, preferida) {
 // A altura que se usa no dia a dia é a do gancho; sem o dado do modelo, mostra a do topo da torre dizendo que é ela.
 // O dado do gancho vem da planilha, arredondada a 0,1 m: mostrar mais casas seria falsa precisão.
 const fmtGancho = v => `${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",")} m`;
-const textoAltura = r => r.altura_m == null ? "altura: informe os dados que faltam" : r.gancho_m != null ? `gancho a ${fmtGancho(r.gancho_m)}` : `topo da torre a ${fmtM(r.altura_m)}`;
+const textoAltura = r => r.gancho_m != null ? `gancho a ${fmtGancho(r.gancho_m)}` : r.altura_m == null ? "altura: informe os dados que faltam" : `topo da torre a ${fmtM(r.altura_m)}`;
 function dicaTorres(c, altura) {
+  if (pjAuto(c)) return `automontável · ${altura}`;
   const n = (c.torre_base ? 1 : 0) + (c.torre_base && c.torre_base_2 ? 1 : 0) + (c.torres || []).reduce((s, t) => s + (t.codigo ? Number(t.qtd) || 0 : 0), 0) + (c.asa ? 1 : 0);
   return `${n} ${n === 1 ? "elemento" : "elementos"} de torre · ${altura}`;
 }
@@ -5920,7 +5959,8 @@ function renderEtapas() {
   const c = PJ.maq.config, box = pjEl("pj-etapas"); box.replaceChildren();
   const pecas = PJ.mod?.pecas || [];
   const modelo = PJ.opc.modelos.find(m => m.aba === c.modelo) || {};
-  const aceitas = modelo.torres_aceitas || [];
+  const aceitas = modelo.torres_aceitas || [], auto = !!modelo.automontavel;
+  document.querySelector(".pj-inicio").hidden = auto;   // sem torre por elementos não há por onde começar
   const baseNome = (PJ.mod?.bases || []).find(b => b.nome === c.base) || null;
   // Base com versões (estacionária / sobre trilho): vale a escolhida; sem escolha, só o encaixe comum às versões
   const variantes = baseNome?.variantes || [];
@@ -5941,6 +5981,7 @@ function renderEtapas() {
     const m = PJ.opc.modelos.find(x => x.aba === c.modelo) || {};
     const asas = m.asa_padrao ? (PJ.mod?.pecas || []).filter(p => p.torre_subclasse === "telescopagem" && p.torre_tipo === m.torre_preferida) : [];
     c.asa = asas.length === 1 ? asas[0].codigo : ""; PJ.calc = null;
+    delete c.gancho_digitado;
     pjMudou();
   });
   const lan = document.createElement("select"); lan.id = "pj-lanca"; lan.disabled = !ed || !c.modelo;
@@ -5950,7 +5991,7 @@ function renderEtapas() {
   lan.value = c.lanca_m ?? "";
   lan.addEventListener("change", () => { c.lanca_m = lan.value === "" ? null : Number(lan.value); ["desenho_lanca", "curva", "curva_lanca"].forEach(k => { delete c[k]; }); pjMudou(); });
   const grua = etapa("Grua", pjLbl("Modelo", mod), pjLbl("Lança", lan),
-    c.modelo ? eqEl("p", "secao-info", aceitas.length ? `Aceita torres: ${aceitas.join("; ")}` : "Famílias de torre da grua: informe") : null);
+    auto ? eqEl("p", "secao-info", "Automontável: base e torre próprias, sem montagem por elementos.") : c.modelo ? eqEl("p", "secao-info", aceitas.length ? `Aceita torres: ${aceitas.join("; ")}` : "Famílias de torre da grua: informe") : null);
 
   // Telescopagem: asa (encaixa sob a grua) e gaiola (abraça a família das torres)
   const telLb = pjCheck("pj-telesc", modelo.asa_dispensada ? "Grua telescopável (gaiola)" : "Grua telescopável (asa e gaiola)", c.telescopagem, v => {
@@ -6104,12 +6145,20 @@ function renderEtapas() {
   }
   const opcionais = etapa("Opcionais", ancLb, excede ? eqEl("p", "secao-info", "Passou do máximo de torres: ancorada.") : null, quadrosBox, eqEl("p", "pj-sub", "Outras peças"), opcBox, busca);
 
-  const etapas = c.inicio === "cima" ? [grua, telesc, torres, torreBase, baseEt, opcionais] : [baseEt, torreBase, torres, telesc, grua, opcionais];
+  let alturaAuto = null;
+  if (auto) {   // a altura sai do catálogo: não há de onde calcular
+    const h = document.createElement("input"); h.type = "number"; h.min = "0"; h.step = "0.1"; h.id = "pj-gancho"; h.disabled = !ed; h.value = c.gancho_digitado ?? "";
+    h.addEventListener("change", () => { c.gancho_digitado = h.value === "" ? null : Number(h.value); recalcularPj(); });
+    alturaAuto = etapa("Altura", pjLbl("Altura do gancho, em metros (catálogo da grua)", h));
+  }
+  const etapas = auto ? [grua, alturaAuto, etapa("Opcionais", opcBox, busca)] : c.inicio === "cima" ? [grua, telesc, torres, torreBase, baseEt, opcionais] : [baseEt, torreBase, torres, telesc, grua, opcionais];
   etapas.forEach(e => box.appendChild(e));
 }
 
+const pjAuto = c => !!(PJ.opc?.modelos || []).find(m => m.aba === c.modelo)?.automontavel;
 function configLimpa() {
   const c = PJ.maq.config;
+  if (pjAuto(c)) return { modelo: c.modelo, lanca_m: c.lanca_m ?? null, gancho_digitado: c.gancho_digitado ?? null, inicio: c.inicio, opcionais: c.opcionais.filter(o => o.codigo && o.qtd > 0) };
   return { ...c, torres: c.torres.filter(t => t.codigo), opcionais: c.opcionais.filter(o => o.codigo && o.qtd > 0), quadros: c.quadros.filter(q => q.qtd > 0) };
 }
 
@@ -6186,7 +6235,7 @@ function renderResultadoPj(j, est) {
   const v = j.validacao;
   const lim = j.resumo.torres;
   pjEl("pj-maq-dica").textContent = dicaTorres(PJ.maq.config, textoAltura(j.resumo)) + (["ok", "excede"].includes(lim?.situacao) ? ` · torres: ${textoTorres(lim)}` : "");
-  box.appendChild(eqEl("p", v.valida ? "pj-ok" : "env-aviso", v.valida ? "Configuração completa: todas as peças encaixam." : "Configuração com pendências:"));
+  box.appendChild(eqEl("p", v.valida ? "pj-ok" : "env-aviso", v.valida ? (j.resumo.automontavel ? "Configuração completa." : "Configuração completa: todas as peças encaixam.") : "Configuração com pendências:"));
   if (v.erros.length || v.informe.length) {
     const ul = eqEl("ul", "pj-pend");
     v.erros.forEach(e => ul.appendChild(eqEl("li", "pj-erro", e)));
@@ -6195,7 +6244,7 @@ function renderResultadoPj(j, est) {
   }
   box.appendChild(eqEl("h4", "", "Resumo"));
   box.appendChild(dlResumo(j.resumo));
-  box.appendChild(eqEl("p", "secao-info", "Altura até o topo da torre = soma das alturas úteis (CAD-Planer). Altura do gancho = topo + a medida do modelo até o gancho, tirada do catálogo ou das planilhas (±0,1 m). Encaixar não quer dizer configuração aprovada pela estrutura."));
+  if (!j.resumo.automontavel) box.appendChild(eqEl("p", "secao-info", "Altura até o topo da torre = soma das alturas úteis (CAD-Planer). Altura do gancho = topo + a medida do modelo até o gancho, tirada do catálogo ou das planilhas (±0,1 m). Encaixar não quer dizer configuração aprovada pela estrutura."));
   if (j.pilha.length) {
     box.appendChild(eqEl("h4", "", "Pilha (de cima para baixo)"));
     const ol = eqEl("ol", "pj-pilha");

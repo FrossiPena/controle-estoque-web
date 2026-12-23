@@ -54,7 +54,7 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `configurador.test.js`: `supabase/functions/_shared/configurador.mjs` com dados inventados: lista pela lança da
   RELAÇÃO + torre/base/lastro das regras (chumbador × carro inferior), nada duplicado; distribuição na ordem de montagem,
   prancha só para cabine/mecanismo, peça de 12,42 m na carreta 15 m, filha com o pai, forro, limites de comprimento e peso.
-- `envio-tela.test.js`: telas 6) Envio de grua e 7) Cadastros com Auth e função `romaneio` simulados em memória
+- `envio-tela.test.js`: telas 6) Envio de grua e 7) Cadastros (inclusive Gruas e a auditoria) com Auth e função `romaneio` simulados em memória
   (a prévia usa o configurador de verdade): novo envio → prévia → redistribuir → salvar → leitura ok / mover / fora do
   envio com CONFIRMO / não encontrada → ajuste → dados da carreta → confirmar; cadastro de peça; sem papel; consulta;
   leitura sem ID (código 9 + quantidade), pátio obrigatório para confirmar, avisos do livro ao concluir, envio de

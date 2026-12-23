@@ -1,3 +1,4 @@
+// romaneio v3.0 - Alicerce (v7.11.0): GT e modelo pelo cadastro (gruas, modelos); cadastro de gruas; trilha única (auditoria_listar; quem mudou vai em app.usuario).
 // romaneio v2.9 - consulta_item: Consultar ítem num pedido só, pelas cópias das planilhas (_shared/consulta.mjs), com a data da cópia.
 // romaneio v2.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // romaneio v2.7 - Cadastros → Clientes e obras: CNO da obra (v7.8.0, ISS por município).
@@ -47,7 +48,7 @@ import { chaveC, dadosInventario, grupoCompativel, modelosDaPeca, montarConsulta
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.9";
+const VERSION = "romaneio-v3.0";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -398,9 +399,11 @@ const CADASTROS: Record<string, { chave: string; colunas: string[]; papel: strin
   motoristas: { chave: "id", colunas: ["cpf", "nome", "celular", "celular2", "transportadora_id", "placa_cavalo", "placa_carreta1",
                 "placa_carreta2", "ativo"], papel: CADASTROS_GRUPO.motoristas.editar, ordem: "nome", busca: ["cpf", "nome", "celular"] },
   placas: { chave: "placa", colunas: ["tipo", "transportadora_id", "ativo"], papel: CADASTROS_GRUPO.placas.editar, ordem: "placa", busca: ["placa"] },
+  gruas: { chave: "gt", colunas: ["modelo", "numero_serie", "ano", "situacao", "empresa_id", "sapiens", "obs"], papel: CADASTROS_GRUPO.gruas.editar,
+           ordem: "gt", busca: ["gt", "modelo", "numero_serie", "situacao", "sapiens"] },
   usuario_papeis: { chave: "usuario", colunas: ["papel"], papel: ["admin"], ordem: "usuario", busca: ["usuario"] },
 };
-const COLS_NUM = new Set(["cad_pid", "heff_m", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao", "valor_unitario", "comp_util_m", "carga_max_kg", "ordem", "transportadora_id", "pai_id"]);
+const COLS_NUM = new Set(["cad_pid", "heff_m", "peso_kg", "comp_m", "larg_m", "alt_m", "preco_padrao", "valor_unitario", "comp_util_m", "carga_max_kg", "ordem", "transportadora_id", "pai_id", "ano", "empresa_id"]);
 const COLS_BOOL = new Set(["vai_embaixo", "padrao", "ativo"]);
 // Listas de famílias do encaixe (CAD-Planer): "256HC; 185HC" ou array → ["256HC", "185HC"] (mantém a caixa: 24HC630r)
 const COLS_LISTA = new Set(["snu", "sno"]);
@@ -434,8 +437,8 @@ const MODOS: Record<string, Modo> = {
   async opcoes(tx) {
     // Modelos das regras e das abas da RELAÇÃO (um modelo só na RELAÇÃO também aparece, com as lanças)
     const modelos = await tx`select coalesce(a.aba, m.nome) as nome, a.lancas from estoque.modelos m
-                             full join estoque.relacao_abas a on lower(a.aba) = lower(m.nome) order by 1`;
-    const gts = await tx`select gt, modelo from estoque.validacao where gt <> '' order by gt`;
+                             full join estoque.relacao_abas a on a.aba = m.nome where coalesce(m.na_relacao, true) and coalesce(m.ativo, true) order by 1`;
+    const gts = await tx`select gt, modelo from estoque.gruas order by gt`;
     const torres = await tx`select distinct modelo, base, telescopagem, altura_m from estoque.config_regras
                             where componente = 'torre' and altura_m is not null order by altura_m`;
     const lastros = await tx`select distinct modelo, base, lastro_t from estoque.config_regras
@@ -443,6 +446,8 @@ const MODOS: Record<string, Modo> = {
     const bases = await tx`select modelo, base, rotulo from estoque.bases order by base`;
     return {
       modelos, gts, bases, frota: await frota(tx),
+      modelos_todos: (await tx`select nome from estoque.modelos where ativo and modelo_pai is null order by nome`).map(m => m.nome),
+      empresas: await tx`select id, nome, cidade, uf from estoque.empresas where ativo order by nome, cidade`,
       torres: torres.map(t => ({ ...t, altura_m: Number(t.altura_m) })),
       lastros: lastros.map(l => ({ ...l, lastro_t: Number(l.lastro_t) })),
       clientes: await tx`select id, tipo, pai_id, nome, cnpj, endereco_envio, cidade, uf from estoque.clientes where ativo order by nome`,
@@ -507,7 +512,7 @@ const MODOS: Record<string, Modo> = {
       if (tipo === "transferencia" && cli && cli.id === origem.id) throw new Recusa("origem e destino são a mesma obra");
     }
     if (!cfg.modelo) {
-      const [v] = await tx`select modelo from estoque.validacao where lower(gt) = lower(${cfg.gt}) limit 1`;
+      const [v] = await tx`select modelo from estoque.gruas where gt = upper(${txt(cfg.gt)})`;
       cfg.modelo = txt(v?.modelo);
     }
     const [e] = await tx`insert into estoque.envios ${tx({
@@ -1000,7 +1005,7 @@ const MODOS: Record<string, Modo> = {
     const [linhas, ajustes, validacao, abas, cargas] = await Promise.all([
       tx`select id, codigo9, descricao, id_individual, codigo_c, gt, col_c from estoque.machinecards where codigo9_norm = ${c9} order by id`,
       tx`select gt, modelo, posicao, id_antigo, c9_novo, id_novo, codigo_c_novo from estoque.ajustes order by id`,
-      tx`select gt, modelo from estoque.validacao`,
+      tx`select gt, modelo from estoque.gruas`,
       tx`select aba, ordem from estoque.relacao_abas`,
       tx`select distinct on (planilha) planilha, to_char(data_planilha, 'YYYY-MM-DD') as data from estoque.planilha_cargas order by planilha, id desc`,
     ]);
@@ -1026,7 +1031,7 @@ const MODOS: Record<string, Modo> = {
   async dashboard_opcoes(tx) {
     const modelos = (await tx`select aba, lancas, lanca_max from estoque.relacao_abas order by aba`)
       .map(a => ({ aba: a.aba, lancas: a.lancas, lanca_max: lancaMaxima(a) }));
-    const gts = await tx`select gt, modelo from estoque.validacao where gt <> '' order by gt`;
+    const gts = await tx`select gt, modelo from estoque.gruas order by gt`;
     const numinvs = await tx`select num_inv, count(*)::int registros from estoque.movimentacoes
                              where apagado_em is null and coalesce(num_inv, '') <> '' group by num_inv`;
     return { modelos, gts, numinvs };
@@ -1039,7 +1044,7 @@ const MODOS: Record<string, Modo> = {
     const itens = aba ? await tx`select linha_planilha, grupo, descricao, codigo_lbr, compat1, compat2, compat3, compat4, gt,
                                         qtd, qtd_maquina, subdivisao from estoque.relacao_itens
                                  where aba = ${aba.aba} order by linha_planilha` : [];
-    const doModelo = (await tx`select gt from estoque.validacao where gt <> '' and lower(modelo) = lower(${modelo}) order by gt`)
+    const doModelo = (await tx`select gt from estoque.gruas where lower(modelo) = lower(${modelo}) order by gt`)
       .map(r => txt(r.gt));
     const gts = txt(p.gt) ? doModelo.filter(g => normNome(g) === normNome(p.gt)) : doModelo;
     if (txt(p.gt) && !gts.length) throw new Recusa(`GT ${txt(p.gt)} não é do modelo ${modelo}`);
@@ -1124,8 +1129,6 @@ const MODOS: Record<string, Modo> = {
       mudancas.push({ linha, de: { qtd_maquina: antes.qtd_maquina == null ? null : Number(antes.qtd_maquina), subdivisao: antes.subdivisao }, para: d });
     }
     if (mudancas.length) {
-      await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
-               values (${c.usuario}, 'composicao', ${aba.aba}, null, ${tx.json(mudancas as postgres.JSONValue)})`;
     }
     return { alteradas: mudancas.length };
   },
@@ -1219,10 +1222,6 @@ const MODOS: Record<string, Modo> = {
     }
     const [depois] = await tx`select * from estoque.acessorio_conjuntos where id = ${antes.id}`;
     const compsDepois = await tx`select * from estoque.acessorio_componentes where conjunto_id = ${antes.id} order by ordem, id`;
-    await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
-             values (${c.usuario}, 'acessorio_conjuntos', ${`${antes.tipo}:${antes.classe}`},
-                     ${tx.json({ ...antes, componentes: compsAntes } as postgres.JSONValue)},
-                     ${tx.json({ ...depois, componentes: compsDepois } as postgres.JSONValue)})`;
     return { avisos };
   },
 
@@ -1257,8 +1256,6 @@ const MODOS: Record<string, Modo> = {
       await tx`update ${ident} set ativo = false where ${tx(def.chave)} = ${chave}`;
       acao = "desativado (já usado em envio/cadastro)";
     }
-    await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
-             values (${c.usuario}, ${tabela}, ${chave}, ${tx.json(antes)}, ${tx.json({ acao })})`;
     return { acao };
   },
 
@@ -1267,6 +1264,19 @@ const MODOS: Record<string, Modo> = {
     const codigos = [...new Set((Array.isArray(p.codigos) ? p.codigos : []).map(x => chaveCodigo(x)).filter(Boolean))];
     const { status, semSaldo } = await statusEstoque(tx);
     return { semSaldo, status: Object.fromEntries(codigos.map(k => [k, status[k] || { disponivel: 0, em_obra: 0, reservado: 0, sinistro: 0 }])) };
+  },
+
+  // Trilha única: quem mudou o quê, com o que era e o que ficou (só admin)
+  async auditoria_listar(tx, p, c) {
+    exigir(c, "admin");
+    const tabela = txt(p.tabela), usuario = txt(p.usuario).toLowerCase(), busca = txt(p.busca).toLowerCase();
+    const linhas = await tx`select em, usuario, origem, tabela, chave, acao, antes, depois from estoque.auditoria_geral
+      where (${tabela} = '' or tabela = ${tabela}) and (${usuario} = '' or lower(usuario) = ${usuario})
+        and (${busca} = '' or lower(chave) like ${"%" + busca.replace(/[%_\\]/g, "\\$&") + "%"} or lower(coalesce(depois, antes)::text) like ${"%" + busca.replace(/[%_\\]/g, "\\$&") + "%"})
+      order by em desc limit 200`;
+    const tabelas = await tx`select c.relname as nome, coalesce(obj_description(c.oid), '') as texto from pg_class c join pg_trigger g on g.tgrelid = c.oid
+                             where g.tgname = 'auditar' and c.relnamespace = 'estoque'::regnamespace order by 1`;
+    return { linhas, tabelas };
   },
 
   async cad_salvar(tx, p, c) {
@@ -1283,12 +1293,15 @@ const MODOS: Record<string, Modo> = {
       const usuario = txt(dados.usuario).toLowerCase(), papel = txt(dados.papel);
       if (!usuario || !papel) throw new Recusa("informe usuário e papel");
       if (p.excluir === true) await tx`delete from estoque.usuario_papeis where usuario = ${usuario} and papel = ${papel}`;
-      else await tx`insert into estoque.usuario_papeis (usuario, papel, criado_por) values (${usuario}, ${papel}, ${c.usuario}) on conflict do nothing`;
-      await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
-               values (${c.usuario}, ${tabela}, ${usuario}, null, ${tx.json({ papel, excluir: p.excluir === true })})`;
+      else await tx`insert into estoque.usuarios (login, criado_por) values (${usuario}, ${c.usuario}) on conflict (login) do nothing`;
+      if (p.excluir !== true) await tx`insert into estoque.usuario_papeis (usuario, papel, criado_por) values (${usuario}, ${papel}, ${c.usuario}) on conflict do nothing`;
       return {};
     }
-    if (tabela === "pecas") Object.assign(d, { atualizado_por: c.usuario, atualizado_em: new Date() });
+    if (tabela === "gruas" && "gt" in dados) {
+      dados.gt = txt(dados.gt).toUpperCase();
+      if (!/^GT-\d{2,3}$/.test(txt(dados.gt))) throw new Recusa("a GT é escrita assim: GT-07");
+    }
+    if (tabela === "pecas" || tabela === "gruas") Object.assign(d, { atualizado_por: c.usuario, atualizado_em: new Date() });
     if (tabela === "placas" && "placa" in dados) dados.placa = txt(dados.placa).toUpperCase();
     if (tabela === "motoristas") {
       if (!d.cpf || String(d.cpf).length !== 11) throw new Recusa("CPF do motorista precisa ter 11 dígitos");
@@ -1310,8 +1323,6 @@ const MODOS: Record<string, Modo> = {
       if (tabela === "pecas") d.codigo = chaveCodigo(chave), d.codigo_exibicao = d.codigo_exibicao || txt(chave);
       [depois] = await tx`insert into ${ident} ${tx(d)} returning *`;
     }
-    await tx`insert into estoque.cadastro_log (usuario, tabela, chave, antes, depois)
-             values (${c.usuario}, ${tabela}, ${String(depois[def.chave])}, ${antes ? tx.json(antes) : null}, ${tx.json(depois)})`;
     return { linha: depois };
   },
 };
@@ -1356,7 +1367,10 @@ Deno.serve(async (req) => {
     return json(req, { ok: false, semPermissao: true, version: VERSION, error: "usuário de consulta não pode gravar" });
   }
   try {
-    const r = await sql.begin(tx => MODOS[modo](tx, p, c));
+    const r = await sql.begin(async tx => {
+      await tx`select set_config('app.usuario', ${usuario}, true), set_config('app.origem', ${"romaneio:" + modo}, true)`;   // quem, para a trilha
+      return MODOS[modo](tx, p, c);
+    });
     return json(req, { ok: true, version: VERSION, modo, ...r });
   } catch (e) {
     if (e instanceof Recusa) return json(req, { ok: false, version: VERSION, modo, error: e.message, ...e.extra });

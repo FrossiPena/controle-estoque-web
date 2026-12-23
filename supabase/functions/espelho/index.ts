@@ -1,3 +1,4 @@
+// espelho v1.2 - Informa ao banco quem está gravando (app.usuario), para a trilha única de auditoria (v7.11.0).
 // espelho v1.1 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // espelho v1.0 - Fase 1 da migração (alimentação dupla): o app grava no Apps Script e, se deu certo,
 // manda o mesmo registro para cá. Nada é validado de novo (o Google já validou): só grava no schema "estoque".
@@ -9,7 +10,7 @@ import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { usuarioDoEmail } from "../_shared/acesso.mjs";
 
-const VERSION = "espelho-v1.1";
+const VERSION = "espelho-v1.2";
 const USUARIO_CONSULTA = "consulta";
 const MODOS_GRAVACAO = ["log_mov", "foto_link", "clear_lin", "ajuste", "compat"];
 const TZ = "America/Sao_Paulo";
@@ -194,7 +195,10 @@ Deno.serve(async (req) => {
 
   const ref = txt(p.row || p.linha);
   try {
-    const detalhe = await sql.begin(tx => MODOS[modo](tx, p, usuario));
+    const detalhe = await sql.begin(async tx => {
+      await tx`select set_config('app.usuario', ${usuario}, true), set_config('app.origem', ${"espelho:" + modo}, true)`;
+      return MODOS[modo](tx, p, usuario);
+    });
     await registrarLog(usuario, modo, true, ref, detalhe);
     return json(req, { ok: true, version: VERSION, modo, detalhe });
   } catch (e) {

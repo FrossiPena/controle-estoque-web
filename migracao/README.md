@@ -47,8 +47,17 @@ Se o painel recusar o domínio, trocar `SUPABASE_EMAIL_DOMINIO` no `app.js` por 
 5. Conferir as contagens com o que o conversor mostrou:
    `select (select count(*) from estoque.movimentacoes) mov, (select count(*) from estoque.machinecards) mc, …`
 
-Refazer a carga (por exemplo depois de editar a RELAÇÃO à mão): `truncate` das tabelas e repetir 2–4.
+Depois da primeira carga não se refaz com `truncate` (apagaria o que foi corrigido no banco): usar `node migracao/planilhas.mjs` (mostra o que mudou e gera o SQL).
 Durante a fase dupla, as linhas novas chegam pelo espelho; a carga só cobre o que já existia.
+
+## 4a. Alicerce (cadastros-mestre, trilha e dicionário)
+Migration `20270101120000_alicerce.sql` (v7.11.0). Só acrescenta e liga: nenhuma tabela foi renomeada ou apagada.
+- `modelos` (um nome por modelo, com apelidos), `gruas` (a frota, dona de GT → modelo), `usuarios`, `empresas`, `listas`, `numeracao`. `validacao`, `gruas_lista` e
+  `cadastro_log` ficam como histórico.
+- `auditoria`: quem mudou o quê. Só se acrescenta; o banco recusa alterar ou apagar. Nas cargas por SQL, começar a transação com
+  `select set_config('app.usuario', '<script>', true), set_config('app.carga', 'sim', true);` e gravar uma linha de resumo.
+- Empresas, unidades e gestores não vão para o Git (repositório público): SQL em `migracao/saida/`.
+- `node migracao/dicionario.mjs` gera o `DICIONARIO.md` a partir do banco: rodar depois de cada migration.
 
 ## 4b. Envio de grua (cadastros do configurador)
 Tabelas novas em `supabase/migrations/20261112120000_envio_cadastros.sql` (só no Supabase; o Google não é mais usado

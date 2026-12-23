@@ -1,4 +1,4 @@
-/* style_v7.10.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v7.11.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -795,6 +795,7 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 .pj-confirmar{ background: #15803d; color: #fff; }
 .pj-hist{ margin-top: 14px; font-size: 13px; }
 .pj-inicio{ display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 14px; }
+.pj-inicio[hidden]{ display: none; }
 .pj-etapa{ border: 1px solid #e1e7f2; border-radius: 12px; padding: 8px 10px 10px; margin: 10px 0; }
 .pj-etapa legend{ font-weight: 700; padding: 0 6px; }
 .pj-etapa select, .pj-etapa input[type="search"]{ width: 100%; }
@@ -977,3 +978,7 @@ button.mp-bt[aria-expanded="true"] .mp-rot::before{ content: "−"; }
 .pr-cidade{ border: 1px solid #d5deee; border-radius: 10px; padding: 8px 12px; margin: 10px 0; }
 .pr-cidade h4{ margin: 0 0 4px; }
 #pr-iss-busca, #pr-iss select{ width: 100%; }
+
+/* v7.11.0: auditoria (Cadastros) */
+.aud-dif{ margin: 4px 0 0; padding-left: 18px; font-size: 13px; overflow-wrap: anywhere; }
+.aud-dif s{ color: #8a94a6; }

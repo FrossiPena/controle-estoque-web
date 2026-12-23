@@ -1,3 +1,4 @@
+// projetos v1.9 - Informa ao banco quem está mudando (app.usuario), para a trilha única de auditoria (v7.11.0).
 // projetos v1.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // projetos v1.7 - Equipamento de telescopagem (acessorio_conjuntos tipo equipamento_telescopagem): a gaiola puxa as outras peças dele. Busca de
 //                 "Outras peças" separa pela família da torre (motivoOpcional) (v7.5.1). Proposta com preço em rascunho ou pendente
@@ -22,12 +23,12 @@ import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
-import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.8";
+const VERSION = "projetos-v1.9";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -206,8 +207,16 @@ async function conjuntosAcessorio(tx: Tx): Promise<Conjunto[]> {
 }
 
 // Calcula a máquina inteira (o servidor é a fonte: a tela só mostra o que volta daqui)
+const automontaveis = (tx: Tx) => tx`select nome, coalesce(lancas, '{}') lancas from estoque.modelos where automontavel and ativo order by length(nome), nome`;
 async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const modelo = txt(pedido.modelo);
+  const auto = modelo ? (await automontaveis(tx)).find(m => normNome(m.nome) === normNome(modelo)) : null;
+  if (auto) {   // sem pilha de torres: só a lança, a altura do gancho informada e os opcionais
+    const opcionais = (Array.isArray(pedido.opcionais) ? pedido.opcionais as Record<string, unknown>[] : []).map(o => ({ ...o, qtd: Number(o.qtd) }));
+    const lista = listaPecas({ opcionais }, { pecas: await pecasPorCodigo(tx, opcionais.map(o => txt((o as Record<string, unknown>).codigo))) });
+    return { pilha: [], ...montarAutomontavel({ ...pedido, modelo: auto.nome }, { lancas: auto.lancas }), pecas: lista.itens,
+             avisos: ["Grua automontável: a lista de peças dela não está cadastrada. Aqui só aparecem os opcionais.", ...lista.avisos] };
+  }
   const aba = modelo ? await abaDoModelo(tx, modelo) : null;
   let config: Record<string, unknown> = { ...pedido, com_asa: !!aba?.asa_padrao, sem_asa: !!aba?.asa_dispensada };
   const relacaoItens = aba ? (await tx`select codigo_lbr, descricao, grupo, linha_planilha, gt, qtd
@@ -307,7 +316,8 @@ async function desenhar(tx: Tx, config: Record<string, unknown>) {
     { versao: txt(config.desenho_versao), lanca_m: lanca, lanca_curva: cl.curvas[0]?.lanca_m ?? null, escolhida: numOuNulo(config.desenho_lanca) });
   const faltaD: string[] = [...el.falta];
   if (!modelo || lanca == null) faltaD.unshift("escolha o modelo e a lança");
-  if (!pilha.length || resumo.altura_m == null) faltaD.unshift("complete a torre e a base: falta a altura útil de alguma peça");
+  if ((resumo as Record<string, unknown>).automontavel) faltaD.splice(0, faltaD.length, "sem desenho desta grua (automontável)");
+  else if (!pilha.length || resumo.altura_m == null) faltaD.unshift("complete a torre e a base: falta a altura útil de alguma peça");
   let desenho: { svg: string | null; sem: string[] } = { svg: null, sem: [] };
   if (!faltaD.length) {
     const camadas = [...pilha.map(e => ({ rotulo: e.rotulo, heff_m: e.heff_m, qtd: e.qtd, cad_pid: e.cad_pid })),
@@ -735,8 +745,11 @@ const MODOS: Record<string, Modo> = {
       .map(a => ({ ...a, lanca_max: numOuNulo(a.lanca_max), torres_aceitas: a.torres_aceitas || [] }));
     const daCurva = await lancasDasCurvas(tx);
     for (const m of modelos as Record<string, unknown>[]) if (!(m.lancas as string[] | null)?.length) { m.lancas = daCurva(m.aba); m.lancas_da_curva = true; }
+    const autos = await automontaveis(tx);
+    modelos.unshift(...autos.map(m => ({ aba: m.nome, lancas: m.lancas, torres_aceitas: [], automontavel: true })) as unknown as typeof modelos);
     if (!txt(p.modelo)) return { modelos };
     const modelo = txt(p.modelo);
+    if (autos.some(m => normNome(m.nome) === normNome(modelo))) return { modelos, bases: [], lastros: [], pecas: [], quadros: [], ancoragem: [] };
     const todasB = await tx`select modelo, base, rotulo from estoque.bases order by base`;
     const linhasB = todasB.filter(b => normNome(b.modelo) === normNome(modelo));
     const tipos = (await tx`select * from estoque.base_tipos order by nome`).filter(b => normNome(b.modelo) === normNome(modelo));
@@ -892,7 +905,10 @@ Deno.serve(async (req) => {
     return json(req, { ok: false, semPermissao: true, version: VERSION, error: "usuário de consulta não pode gravar" });
   }
   try {
-    const r = await sql.begin(tx => MODOS[modo](tx, p, c));
+    const r = await sql.begin(async tx => {
+      await tx`select set_config('app.usuario', ${usuario}, true), set_config('app.origem', ${"projetos:" + modo}, true)`;
+      return MODOS[modo](tx, p, c);
+    });
     return json(req, { ok: true, version: VERSION, modo, ...r });
   } catch (e) {
     if (e instanceof Recusa) return json(req, { ok: false, version: VERSION, modo, error: e.message, ...e.extra });

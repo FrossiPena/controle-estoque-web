@@ -1,3 +1,4 @@
+// precos v1.2 - Informa ao banco quem está mudando (app.usuario), para a trilha única de auditoria (v7.11.0).
 // precos v1.1 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // precos v1.0 - Porta do cálculo de preço (v7.6.0). ESTE REPOSITÓRIO É PÚBLICO: aqui não há fórmula, coeficiente, valor nem nome de
 // linha de custo. Tudo isso fica em funções e tabelas de um schema fechado do banco, cujo SQL é guardado fora do Git (ver CLAUDE.md,
@@ -7,7 +8,7 @@ import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { usuarioDoEmail } from "../_shared/acesso.mjs";
 
-const VERSION = "precos-v1.1";
+const VERSION = "precos-v1.2";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -59,7 +60,10 @@ Deno.serve(async (req) => {
   if (!usuario) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });   // conta de fora do domínio do app
   if (!/^[a-z0-9_]{1,40}$/.test(modo)) return json(req, { ok: false, version: VERSION, error: "modo inválido ou ausente" });
   try {
-    const [{ r }] = await sql`select preco.api(${modo}, ${sql.json(p as postgres.JSONValue)}, ${usuario}) r`;
+    const r = await sql.begin(async tx => {
+      await tx`select set_config('app.usuario', ${usuario}, true), set_config('app.origem', ${"precos:" + modo}, true)`;
+      return (await tx`select preco.api(${modo}, ${tx.json(p as postgres.JSONValue)}, ${usuario}) r`)[0].r;
+    });
     return json(req, { ...r, ok: true, version: VERSION, modo });
   } catch (e) {
     console.error(modo, (e as { code?: string })?.code || "erro");   // sem a mensagem: ela pode citar valores

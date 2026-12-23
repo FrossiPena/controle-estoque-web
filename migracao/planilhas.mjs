@@ -67,7 +67,7 @@ const TABELAS = [
     mostra: r => `${r.aba}, linha ${r.linha_planilha}: ${r.codigo_lbr || "sem código"} · ${r.descricao}`, apaga: true },
 ];
 
-const sql = ["begin;"], resumo = {};
+const sql = ["begin;", "select set_config('app.carga', 'sim', true), set_config('app.usuario', 'planilhas.mjs', true);"], resumo = {};
 let total = 0;
 for (const T of TABELAS) {
   const csv = path.join(SAIDA, `${T.t}.csv`);
@@ -113,10 +113,16 @@ for (const T of TABELAS) {
   }
   [...novas, ...mudaram.map(x => x.r)].forEach(r => sql.push(`insert into estoque.${T.t} (${T.cols.join(", ")}) values (${T.cols.map(c => lit(c, r[c])).join(", ")})` +
     ` on conflict (${T.chave.join(", ")}) do update set ${T.cols.filter(c => !T.chave.includes(c)).map(c => `${c} = excluded.${c}`).join(", ")};`));
+  if (T.t === "relacao_abas") novas.forEach(r => sql.splice(-novas.length - mudaram.length, 0, `insert into estoque.modelos (nome) values (${lit("aba", r.aba)}) on conflict (nome) do nothing;`));
+  if (T.t === "validacao") [...novas, ...mudaram.map(x => x.r)].forEach(r => {   // GT e modelo valem no cadastro de gruas; GT que sumiu da planilha não é apagada de lá
+    if (r.modelo) sql.push(`insert into estoque.modelos (nome, na_relacao) values (${lit("modelo", r.modelo)}, false) on conflict (nome) do nothing;`);
+    sql.push(`insert into estoque.gruas (gt, modelo) values (${lit("gt", r.gt)}, ${lit("modelo", r.modelo)}) on conflict (gt) do update set modelo = excluded.modelo;`);
+  });
   if (T.apaga) sumiram.forEach(r => sql.push(`delete from estoque.${T.t} where ${onde(r)};`));
   if (T.t === "relacao_abas") novo.forEach((r, i) => sql.push(`update estoque.relacao_abas set ordem = ${i + 1} where aba = ${lit("aba", r.aba)} and ordem is distinct from ${i + 1};`));
 }
 for (const p of ["machinecards", "relacao"]) sql.push(`insert into estoque.planilha_cargas (planilha, data_planilha, usuario, resumo) values ('${p}', '${DATA}', 'planilhas.mjs', ${lit("resumo", resumo)});`);
+if (total) sql.push(`insert into estoque.auditoria (usuario, origem, tabela, chave, acao, depois) values ('planilhas.mjs', 'planilhas de ${DATA}', 'planilhas', '${DATA}', 'carga', ${lit("resumo", resumo)});`);
 sql.push("select estoque.ajustar_sequencias();", "commit;");
 fs.writeFileSync(path.join(SAIDA, "carga.sql"), sql.join("\n") + "\n", "utf8");
 console.log(`\n${total ? `${total} diferença(s)` : "Nenhuma diferença"}. Nada foi gravado no banco; SQL em ${path.join(SAIDA, "carga.sql")} (${sql.length} comandos).`);

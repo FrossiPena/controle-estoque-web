@@ -106,7 +106,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   (quantidade na máquina completa; null = qtd da lança máxima). Não mexe em `qtd`/`lancas` (o configurador do envio usa).
   Cálculo puro em `supabase/functions/_shared/dashboard.mjs` (mesma regra do Equipamento: machine cards do GT + AJUSTE +
   compatíveis; total = max(IDs, qtd)); modos `dashboard_opcoes`/`dashboard_maquina` (qualquer usuário logado, sem papel)
-  e `composicao_listar`/`composicao_salvar` (grupo engenharia; log em `cadastro_log` tabela "composicao").
+  e `composicao_listar`/`composicao_salvar` (grupo engenharia; trilha em `auditoria`).
   Lê a `movimentacoes` do Supabase: sem a carga inicial da Movimentacoes o dashboard fica perto de 0%.
 - Movimentação v2 (migration `20261209120000_estoque_livro.sql`, função `romaneio` v2.0; a view `pecas_eventos` da v6.8.0
   saiu): livro de movimentos `estoque.livro` (só se acrescentam linhas; correção = `estorno` com `estorno_de`) por código 9,
@@ -247,6 +247,42 @@ O preço padrão/nota das peças no cadastro continua como está.
 - **Conta aberta** (v7.7.0; só o administrador de preços): `abrirMapa` → modo `mapa` → `mapaVisual` (caixas que abrem, ligadas pelo sinal) e `contaDetalhada` (itemizada). A árvore vem do banco e **é** a própria
   conta: cada caixa sai das filhas, e o preço é a raiz. Aqui não há conta, só desenho. `editarNo` muda o índice no rascunho da TPU pela própria caixa e mostra o efeito em cada preço. Ponto discutível da
   conta = chave na TPU ("Regras") com aviso na caixa, nunca correção silenciosa. Lista e fontes legais em `CRITICA.md`, na pasta privada.
+
+## Rumo a um ERP: ficha única e base (plano aprovado pelo usuário em 2026-12-23)
+- **Fronteira:** fiscal e financeiro ficam no Sapiens; o app guarda os códigos de lá e vai até a medição mensal. Cadeia: pedido → revisão técnica → proposta emitida → AS/contrato →
+  envio → romaneio → (medição), cada documento apontando para o anterior.
+- **Regras da base:** um cadastro por coisa (modelo, grua/GT, peça, cliente, usuário), ligação por chave e não por texto, numeração por tipo e ano, uma trilha de auditoria. Não
+  renomear tabela por estética nem criar tabela "para o futuro".
+- **Ficha única:** cada informação tem um dono e aparece em Técnica (T), TPU (U), Proposta (P) e AS (A) por **conectores**: igual (1:1), mostra se, inverso; vários na mesma linha = E
+  (ou OU). Índice de linha nunca muda nem é reaproveitado. Linha de destino não se edita. O que toca a TPU e o texto das cláusulas ficam fora do Git.
+- **Preço em duas partes (decisão do usuário, 2026-12-23):** preço **da máquina** (o que depende da grua) e preço **do contrato** (o que depende da obra e da equipe, digitado uma vez
+  só). A proposta em PDF e a AS são **espelho**: ninguém digita nelas. Pergunta do escopo que mexe no preço fica na tela Preço, na parte a que pertence; as outras, na aba "Condições". A
+  jornada é por grua: a grua N+1 puxa a da grua N, com opção de mudar. Nomes das jornadas como no FORM.246 (ADM, XY, 24 horas). Detalhe da conta: só na pasta privada.
+- **Contrato** poderá ter cláusulas por máquina (o usuário vai mandar um modelo).
+- **Etapa 0 decidida (2026-12-23, 152 de 152):** respostas em `Documents\Precificacao\ficha\decisoes_2026-12-23.json` (ler com `ler.mjs`, mesma pasta). O que muda regra do app:
+  - **Qual GT vai para a obra:** a Engenharia define, com o motivo, ou delega à operação (fica em aberto e é definida na AS). **Número de carretas:** sugerido pelo romaneio automático a
+    partir da configuração.
+  - Limitador de área e normas do fabricante: não aparece para 71k, 81k, 120k, 71, 85, 110 e 130 EC-B. Perguntas de trilho só com grua móvel; mudar a grua de lugar só para 71k e 81k.
+  - Diária de carreta parada só se o transporte for da Real. Transporte, sinaleiro e rádios da operação: padrão cliente.
+  - Inscrição estadual/municipal e destinatário da nota de remessa ficam no cadastro do cliente. Visita técnica: lida das atividades do CRM. Aceite: guardar o caminho de rede do documento.
+  - Barras de ancoragem: perguntar sempre quem fornece (por enquanto, sem regra de comprimento). Antecedência de mobilização e montagem: 30 dias pré-marcado, 60 ou "Outro" digitado.
+  - Item que o cliente fornece (cabo elétrico, seguro…) sai do preço. A conta do comprimento do cabo está na pasta privada.
+  - Altura mínima do guindaste de montagem: anexo gerado do desenho da grua. Futuro: qual cabo elétrico está instalado em cada GT (acessório da máquina).
+- **Impostos na proposta:** escolha na ficha, "inclusos" ou "pelo cliente". Efeito no preço: definido em cada conector.
+- **Comercial e Engenharia são só para PC** (cabe em 1366, aproveita Full HD), sem versão de celular; inventário, romaneio e consulta continuam para celular.
+- **MachineCards e RELAÇÃO passam a ser editadas só no app** na etapa do alicerce. Mobilização bloqueada (pagamento antecipado, contrato não assinado) impede confirmar carreta; o admin
+  libera com motivo.
+- **Alicerce (v7.11.0, migration `20270101120000_alicerce.sql`):** `modelos` = cadastro único de modelo (apelidos, `modelo_pai` das duas variações da 85 EC-B; `na_relacao` false = fora do
+  Novo envio) com FK das tabelas de modelo; `gruas` = a frota (GT, série, ano, situação, empresa, Sapiens), dona de GT → modelo (`validacao` e `gruas_lista` são legado); `usuarios`
+  (pessoa/generico/rotina), `empresas`, `listas`, `numeracao` + `proximo_numero(tipo, ano)`, `envios.projeto_id`. MachineCards ainda sem FK de GT (tem "#N/A").
+- **Automontáveis (71 k, 81 k, 120 k; migration `20270102120000_automontaveis.sql`):** no configurador por `modelos.automontavel`/`lancas` (não têm aba na RELAÇÃO): só modelo, lança e altura
+  do gancho do catálogo, informada pela Engenharia (`montarAutomontavel` em `_shared/grua.mjs`; `config.gancho_digitado`). Base própria, estacionária. Sem lista de peças, desenho nem curva de
+  carga: a tabela da 71 k na planilha R26 tem valores fora de ordem (lanças de 42 e 31 m), conferir com o catálogo antes de carregar.
+- **Trilha única `auditoria`** (gatilho `auditar`, só se acrescenta): **toda função que grava informa quem é** com `set_config('app.usuario', …, true)` na transação; carga em massa usa
+  `app.carga = 'sim'` e grava uma linha de resumo. Não gravar mais em `cadastro_log` (histórico; `auditoria_geral` junta tudo). Tela: Cadastros → "Quem mudou o quê" (admin).
+- Tabela nova: `comment on table` no formato "Módulo: para que serve", RLS ligada, gatilho `auditar` se for cadastro ou documento, índice em toda FK; depois rodar
+  `node migracao/dicionario.mjs` (gera `migracao/DICIONARIO.md`). Prova com a função verdadeira: `alicerce.mjs`, na pasta privada de testes.
+- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 ficha (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0); 6 AS (v8.1.0).
 
 ## ISS por município (v7.8.0, migration `20261230120000_iss_municipios.sql`): regra aprovada pelo usuário em 2026-12-22
 - **Com operador é serviço: nota única (máquina + pessoa), ISS sobre tudo, inclusive a locação. RENTAL é sem serviço: sem ISS.** O ISS é do município da obra (LC 218/2025).

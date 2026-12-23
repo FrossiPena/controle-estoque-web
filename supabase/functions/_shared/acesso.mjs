@@ -30,7 +30,7 @@ export const TELAS = {
   cadastro: { editar: ["ativo"], ver: [] },
   cadacess: { editar: ["ativo"], ver: [] },
   projetos: { editar: ["engenharia"], ver: ["comercial"] },
-  cadastros: { editar: ["comercial", "engenharia", "logistica"], ver: [] },
+  cadastros: { editar: ["comercial", "engenharia", "logistica", "ativo"], ver: [] },
   envio: { editar: ["logistica"], ver: [] },
   debug: { editar: [], ver: [] },
 };
@@ -46,7 +46,9 @@ export const CADASTROS_GRUPO = {
   transportadoras: { editar: ["logistica"], ver: [] },
   motoristas: { editar: ["logistica"], ver: [] },
   placas: { editar: ["logistica"], ver: [] },
+  gruas: { editar: ["ativo"], ver: ["comercial", "engenharia", "logistica"] },   // frota (GT)
   usuario_papeis: { editar: [], ver: [] },
+  auditoria: { editar: [], ver: [] },
 };
 
 export const ehAdmin = papeis => (papeis || []).includes("admin");

@@ -53,7 +53,9 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
   const novoId = () => ++S.seq;
   // Limite da planilha do usuário para 280 EC-H 12 no carro 256HC com torre base de 12,4 m: 9 torres de 4,14 m, 8 acima do quadro
   const limites = [{ base: "CARRO INFERIOR 256HC", torres_base: ["C028047337111"], torre_tipo: "256HC", multiplo_m: 4.14, max_torres: 9, torres_acima_quadro: 8 }];
+  const AUTO = { aba: "71 k Automontável", lancas: ["45m", "31m"], torres_aceitas: [], automontavel: true };
   const calcular = pedido => {
+    if (pedido.modelo === AUTO.aba) return { pilha: [], ...G.montarAutomontavel(pedido, AUTO), pecas: [], avisos: ["Grua automontável: a lista de peças dela não está cadastrada."] };
     const ev = baseDe(pedido);
     const mc = G.montarComLimite(pedido, { pecas: porCod, base: ev.base, baseFalta: ev.falta }, limites), { config, pilha, erros } = mc;
     const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, gaiola: config.gaiola ? porCod[config.gaiola] : null, ancorada: !!config.ancorada, semTorreBase: !!config.sem_torre_base });
@@ -145,8 +147,8 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
       Object.assign(S.projetos.find(x => x.id === p.projeto_id), { status: "em_engenharia", etapa: "aguardando_engenharia" });
       return { revisao: r };
     },
-    configurador_opcoes: (p) => p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: QUADROS, ancoragem: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", sapata: false }] }
-      : { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }] },
+    configurador_opcoes: (p) => p.modelo === AUTO.aba ? { modelos: [AUTO], bases: [], lastros: [], pecas: [], quadros: [], ancoragem: [] } : p.modelo ? { modelos: [{ aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }], bases, lastros: [], pecas, quadros: QUADROS, ancoragem: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", sapata: false }] }
+      : { modelos: [AUTO, { aba: M, lancas: ["75m", "50m"], torres_aceitas: ["21HC290", "256HC"] }] },
     peca_buscar: (p) => ({ pecas: [{ codigo: "TIR", codigo_exibicao: "TIR", descricao: "Tirante de arcoragem", motivo: "" }, { codigo: "R1000", codigo_exibicao: "C075.092-378.100", descricao: "REFORÇO", motivo: p.familias.includes("256HC") ? "não serve às torres desta máquina (é da 24HC1000)" : "" }] }),
     configurador_calcular: (p) => calcular(p.config),
     maquina_desenho: (p) => {
@@ -225,7 +227,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     assert.ok(await page.isVisible("#btn-sino"), "Comercial tem o sino");
     await page.evaluate(() => showScreen("cadastros"));
     await page.waitForFunction(() => /Comercial/.test(document.getElementById("cad-status").textContent));
-    assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)), ["clientes"]);
+    assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)), ["clientes", "gruas"]);
     await page.waitForSelector("#cad-lista .env-card");
     await page.click("#cad-btn-novo");
     await page.selectOption("#cad-f-tipo", "obra");
@@ -254,6 +256,27 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.waitForSelector("#pj-revisao .pj-add-maq");
     assert.match(await texto("#pj-revisoes"), /R1/);
     console.log("ok - Engenharia: aviso no sino abre o projeto; R1 com Cenário 1");
+
+    // Automontável: só modelo, lança e altura do gancho; trocar de modelo limpa a altura informada
+    await page.click("#pj-revisao .pj-add-maq");
+    await page.waitForSelector("#pj-maquina:not([hidden])");
+    await page.selectOption("#pj-modelo", "71 k Automontável");
+    await page.waitForSelector("#pj-gancho");
+    assert.deepStrictEqual(await page.$$eval("#pj-etapas legend", l => l.map(x => x.textContent)), ["Grua", "Altura", "Opcionais"]);
+    assert.ok(await page.isHidden(".pj-inicio") && !(await page.locator("#pj-ancorada").count()), "sem ordem de montagem nem ancoragem");
+    await page.selectOption("#pj-lanca", "45");
+    await page.waitForFunction(() => /informe a altura do gancho/.test(document.getElementById("pj-resultado").textContent));
+    await page.fill("#pj-gancho", "20.5"); await page.press("#pj-gancho", "Tab");
+    await page.waitForFunction(() => /Configuração completa/.test(document.getElementById("pj-resultado").textContent));
+    assert.match(await texto("#pj-maq-dica"), /automontável · gancho a 20,5 m/);
+    if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO.replace(".png", "-auto.png"), fullPage: true });
+    await page.click("#pj-btn-salvar-maq");
+    await page.waitForSelector("#pj-detalhe:not([hidden]) .pj-maq");
+    assert.match(await texto("#pj-revisao .pj-maq"), /71 k Automontável[\s\S]*45 m[\s\S]*20,5 m[\s\S]*Própria da grua[\s\S]*Estacionária/);
+    assert.deepStrictEqual(Object.keys(S.maqs[0].config).sort(), ["gancho_digitado", "inicio", "lanca_m", "modelo", "opcionais"]);
+    S.maqs.length = 0; await page.evaluate(() => abrirProjeto(PJ.dados.projeto.id, PJ.revId));
+    await page.waitForFunction(() => !document.querySelector("#pj-revisao .pj-maq"));
+    console.log("ok - grua automontável no configurador");
 
     // C) Configurador pela parte superior: modelo → lança → torre → torre base → base
     await page.click("#pj-revisao .pj-add-maq");
@@ -621,7 +644,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 
     // H) Ativo e sem grupo
     await entrar("caio", ["ativo"], "Controle de ativo");
-    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess"]);
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess", "cadastros"]);
     assert.deepStrictEqual(erros, [], "sem erro de página ao trocar de grupo");
     assert.ok(await page.isHidden("#btn-sino"));
     await entrar("dora", [], "Sem grupo: só consulta");

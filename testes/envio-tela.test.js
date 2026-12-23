@@ -44,7 +44,7 @@ const servidor = http.createServer((req, res) => {
   const lidos = (rid, cod) => S.leituras.filter(l => l.romaneio_id === rid && l.codigo === cod).reduce((t, l) => t + (l.qtd || 1), 0);
   const MODOS = {
     me: () => ({ usuario: S.usuario, papeis: S.papeis, telas: telasDoUsuario(S.papeis), cadastros: cadastrosDoUsuario(S.papeis) }),
-    opcoes: () => ({ modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
+    opcoes: () => ({ modelos_todos: [M, "Grua Y"], empresas: [{ id: 7, nome: "Empresa A", cidade: "Cidade", uf: "MG" }], modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
       bases: [{ modelo: M, base: "CHUMBADOR X" }], torres: [{ modelo: M, base: "CHUMBADOR X", telescopagem: false, altura_m: 20.7 }],
       lastros: [], frota, clientes: [{ id: 1, tipo: "empresa", nome: "S11D", endereco_envio: "Canaã dos Carajás - PA" },
                 { id: 2, tipo: "obra", pai_id: 1, nome: "Mina Norte", endereco_envio: "Estrada da Mina, km 5" }], transportadoras: [{ id: 3, nome: "Cat Log" }, { id: 4, nome: "Transcarga" }], motoristas: [], placas: [] }),
@@ -146,7 +146,11 @@ const servidor = http.createServer((req, res) => {
       r.status = "conferido"; r.justificativa = p.justificativa;
       return { faltas };
     },
-    cad_listar: (p) => (S.ultimaBusca = p.busca, false) ? null : p.tabela === "transportadoras" ? ({ podeEditar: true, total: 0, linhas: [],
+    auditoria_listar: () => ({ tabelas: [{ nome: "gruas", texto: "Cadastro: Cada grua da frota (GT): modelo" }], linhas: [
+      { em: "2026-12-23T12:00:00Z", usuario: "maria", tabela: "gruas", chave: "GT-10", acao: "mudou", antes: { situacao: null, obs: "" }, depois: { situacao: "ativa", obs: "<b>oi</b>" } },
+      { em: "2026-12-22T12:00:00Z", usuario: "real", tabela: "clientes", chave: "3", acao: "incluiu", antes: null, depois: { nome: "X" } }] }),
+    cad_listar: (p) => (S.ultimaBusca = p.busca, false) ? null : p.tabela === "gruas" ? ({ podeEditar: S.papeis.includes("ativo") || S.papeis.includes("admin"), total: 1,
+      colunas: ["gt", "modelo", "numero_serie", "ano", "situacao", "empresa_id", "sapiens", "obs"], linhas: [{ gt: "GT-10", modelo: M, situacao: "ativa", empresa_id: 7 }] }) : p.tabela === "transportadoras" ? ({ podeEditar: true, total: 0, linhas: [],
         colunas: ["id", "nome", "cnpj", "contato_nome", "contato_telefone", "email_nf", "ativo"] }) : p.tabela === "motoristas" ? ({ podeEditar: true, total: 1,
         linhas: [{ id: 9, cpf: "52998224725", nome: "Elon Silva Musk", ativo: true }],
         colunas: ["id", "cpf", "nome", "celular", "celular2", "transportadora_id", "placa_cavalo", "placa_carreta1", "placa_carreta2", "ativo"] })
@@ -679,7 +683,30 @@ const servidor = http.createServer((req, res) => {
     await page.evaluate(() => showScreen("cadastros"));
     await page.waitForFunction(() => /Logística/.test(document.getElementById("cad-status").textContent));
     assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)),
-      ["veiculos", "clientes", "transportadoras", "motoristas"]);
+      ["veiculos", "clientes", "transportadoras", "motoristas", "gruas"]);
+
+    // Gruas (frota): controle de ativo edita; modelo, situação e empresa em lista. Auditoria: só o admin
+    S.papeis = ["ativo"];
+    await page.evaluate(async () => { ENV.opcoes = null; await carregarAcesso(); showScreen("consulta"); showScreen("cadastros"); });
+    await page.waitForFunction(() => /Controle de ativo/.test(document.getElementById("cad-status").textContent) && /GT-10/.test(document.getElementById("cad-lista").textContent));
+    assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)), ["gruas"]);
+    assert.match(await page.textContent("#cad-lista"), /GT-10 · Grua X 10Situação: ativa · Empresa: Empresa A · Cidade/);
+    await page.click("#cad-lista .env-card");
+    assert.ok(await page.isDisabled("#cad-f-gt")); assert.strictEqual(await page.inputValue("#cad-f-empresa_id"), "7");
+    assert.deepStrictEqual(await page.$$eval("#cad-f-situacao option", l => l.map(o => o.textContent)), ["Não informado", "Ativa", "Parada", "Vendida", "Sucata"]);
+    await page.selectOption("#cad-f-situacao", "parada"); await page.fill("#cad-f-numero_serie", "123");
+    S.cad.length = 0; await page.click('#cad-form button[type="submit"], #cad-form .env-acoes button:first-child');
+    await page.waitForFunction(() => /[Ss]alvo/.test(document.getElementById("cad-status").textContent));
+    assert.deepStrictEqual([S.cad[0].tabela, S.cad[0].dados.gt, S.cad[0].dados.situacao, S.cad[0].dados.numero_serie], ["gruas", "GT-10", "parada", "123"]);
+    S.papeis = ["admin"];
+    await page.evaluate(async () => { await carregarAcesso(); showScreen("consulta"); showScreen("cadastros"); });
+    await page.waitForFunction(() => /Administrador/.test(document.getElementById("cad-status").textContent));
+    await page.selectOption("#cad-tabela", "auditoria");
+    await page.waitForFunction(() => /2 mudança/.test(document.getElementById("cad-total").textContent));
+    assert.match(await page.textContent("#cad-lista"), /maria mudou · GT-10.*Cada grua da frota.*Situação: vazio → ativa.*Obs.*<b>oi<\/b>/s);
+    assert.ok(await page.isHidden("#cad-btn-novo"));
+    if (process.env.FOTO_AUD) await page.screenshot({ path: process.env.FOTO_AUD, fullPage: true });
+    console.log("ok - Gruas (frota) e auditoria");
     await page.evaluate(() => { AUTH.user = "consulta"; atualizarUsuarioUI(); });
     assert.ok(await page.locator('.nav button[data-screen="envio"]').isHidden());
     assert.ok(await page.locator('.nav button[data-screen="cadastros"]').isHidden());

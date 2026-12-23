@@ -296,5 +296,14 @@ const assert = require("assert");
   assert.strictEqual(g.acharLimite(lv, { base: "b", variante: "sobre trilho" }).max_torres, 5);
   assert.strictEqual(g.acharLimite(lv, { base: "b", variante: "estacionária" }).max_torres, 3);
 
-  console.log("ok grua: limite de torres, encaixe, pilha, altura, informe, telescopagem, opções, resumo, versão da base, lista e estoque");
+  // Automontável: sem pilha; lança da lista do modelo e altura do gancho informada (alturas inventadas)
+  const am = c => g.montarAutomontavel({ modelo: "71 k Automontável", ...c }, { lancas: ["45m", "31m"] });
+  let a = am({ lanca_m: 45, gancho_digitado: "20,5" });
+  assert.deepStrictEqual([a.validacao.valida, a.resumo.valida, a.resumo.gancho_m, a.resumo.altura_m, a.resumo.base, a.resumo.base_rotulo, a.resumo.movel, a.resumo.ancorada], [true, true, 20.5, null, "", "Própria da grua", false, false]);
+  a = am({});
+  assert.deepStrictEqual([a.resumo.valida, a.resumo.pendencias, a.resumo.gancho_m], [false, 2, null]); assert.match(a.validacao.informe.join(), /escolha a lança.*informe a altura do gancho/);
+  assert.match(am({ lanca_m: 50, gancho_digitado: 20 }).validacao.erros.join(), /lança de 50 m não existe/);
+  assert.ok(!am({ lanca_m: 45, gancho_digitado: 0 }).validacao.valida, "altura zero não vale");
+
+  console.log("ok grua: automontável, limite de torres, encaixe, pilha, altura, informe, telescopagem, opções, resumo, versão da base, lista e estoque");
 })().catch(e => { console.error(e); process.exit(1); });
