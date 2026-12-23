@@ -175,6 +175,10 @@ const assert = require("assert");
   assert.strictEqual(pilha[0].rotulo, "CARRO INFERIOR 256HC (sobre trilho)");
   const rs = g.resumoMaquina({ ...cfg, base_variante: "sobre trilho" }, v, ev.base);
   assert.ok(rs.movel === true && rs.base_variante === "sobre trilho");
+  // Metros de trilho: só com base sobre trilho; sem eles a máquina fica pendente
+  assert.deepStrictEqual([g.faltaTrilho({}, ev.base), g.faltaTrilho({ trilho_m: 24 }, ev.base), g.faltaTrilho({}, versoes[0])].map(l => l.length), [1, 0, 0]);
+  assert.strictEqual(g.resumoMaquina({ ...cfg, trilho_m: 24 }, v, ev.base).trilho_m, 24);
+  assert.ok(!("trilho_m" in g.resumoMaquina({ ...cfg, trilho_m: 24 }, v, versoes[0])));
 
   // ---------- Limite de torres: modelo E base E torre base ----------
   // Tabela do catálogo da 110 EC-B com torre 120HC (imagem do usuário): altura com zero torres e máximo, por base e torre base

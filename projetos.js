@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v7.12.0";
+const PROJETOS_VERSION = "v7.13.0";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
@@ -14,10 +14,10 @@ const fmtM = v => (v == null ? "—" : `${String(Math.round(Number(v) * 1000) / 
 const pjEl = id => document.getElementById(id);
 function pjStatus(m) { const e = pjEl("pj-status"); if (e) e.textContent = m || ""; }
 // ---------- Moldura (v7.12.0): barra do Comercial/Engenharia, topo da proposta com abas e as telas ----------
-const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa" };
-const NA_PROPOSTA = ["detalhe", "maquina", "preco"];
+const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa", condicoes: "pj-condicoes" };
+const NA_PROPOSTA = ["detalhe", "maquina", "preco", "condicoes"];
 function pjView(v) {
-  PJ.view = v;
+  PJ.view = v; if (v !== "preco" && v !== "mapa") { PR.mudou = false; clearTimeout(PR.timer); }
   Object.entries(PJ_PAINEIS).forEach(([k, id]) => { pjEl(id).hidden = k !== v; });
   pjEl("pj-topo").hidden = !NA_PROPOSTA.includes(v);
   const marca = (b, on) => { b.classList.toggle("ativa", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); };
@@ -29,6 +29,7 @@ function pjView(v) {
 // Máquina com mudança não salva: pergunta antes de sair (as abas ficam sempre à mão)
 const pjRetrato = () => (PJ.maq ? JSON.stringify([configLimpa(), pjEl("pj-maq-nome").value, PJ.maq.projeto_ref]) : "");
 function podeSair() {
+  if (PJ.view === "preco" && PR.mudou) return confirm("O preço tem mudanças que não foram salvas. Sair sem salvar?");
   if (PJ.view !== "maquina" || !PJ.maq?.edita || PJ.maq.base === pjRetrato()) return true;
   return confirm("A máquina tem mudanças que não foram salvas. Sair sem salvar?");
 }
@@ -48,6 +49,7 @@ function pjCenario() {
 function pjTab(t) {
   if (t === PJ.view || !podeSair()) return;
   if (t === "detalhe") { abrirProjeto(PJ.dados.projeto.id, PJ.revId); return; }
+  if (t === "condicoes") { abrirCondicoes(); return; }
   const { cen, edita } = pjCenario(), m = cen?.maquinas.find(x => x.id === PJ.ultimaMaq) || cen?.maquinas[0];
   if (t === "preco") { if (m) abrirPreco(m); else pjStatus("Nenhuma máquina neste cenário para precificar."); return; }
   if (m) abrirMaquina(m, null, edita); else if (cen && edita) abrirMaquina(null, cen, true);
@@ -77,6 +79,7 @@ function pcBarra() {
   const ver = (d, sim) => { const b = document.querySelector(`.pc-bar [data-ir="${d}"]`); if (b) b.hidden = !sim; };
   ver("indicadores", PJ.lista?.podePedir); ver("clientes", ACESSO.cadastros?.clientes);
   prAcesso().then(a => { ver("tpu", a.admin); ver("iss", a.pode); document.querySelector('#pj-tabs [data-tab="preco"]').hidden = !a.pode; });
+  document.querySelector('#pj-tabs [data-tab="condicoes"]').hidden = !PJ.dados?.condicoes;   // termos comerciais: só o Comercial recebe
 }
 
 // Kanban: colunas, cartões e ações vêm do servidor (_shared/kanban.mjs); a tela só desenha e pede o texto quando a ação exige
@@ -250,6 +253,7 @@ async function acaoCartao(p, a) {
   if (a.id === "aprovar" && (await prAcesso()).pode) {
     const j = await prPost("proposta", { projeto_id: p.id }); if (!j.ok) { pjStatus("Preço não carregado: " + j.error); return; }
     extra.appendChild(prResumoProposta(j));
+    const f = await projPost("ficha_abrir", { projeto_id: p.id }); extra.append(eqEl("p", "pj-sub", f.ok ? `Condições fora do padrão: ${f.fora.length || "nenhuma"}` : "Condições não carregadas: " + f.error)); if (f.ok && f.fora.length) { const ul = eqEl("ul", "pj-pend"); ul.id = "pj-acao-fora"; f.fora.forEach(i => ul.appendChild(eqEl("li", "", `${i.rotulo}: ${i.valor} (padrão: ${i.padrao})`))); extra.appendChild(ul); }
   } else if (!a.texto && !a.campos?.length) { moverCartao(p, a, ""); return; }
   PJ.acao = { p, a };
   pjEl("pj-acao-titulo").textContent = a.rotulo;
@@ -317,7 +321,7 @@ function renderTopo() {
   cab.append(eqEl("h3", "", o?.nome || "Obra"), eqEl("p", "secao-info", [o?.cliente, `Proposta ${p.proposta_numero}`, rev && `R${rev.numero}`, etapas.find(e => e.id === p.etapa)?.rotulo || p.etapa, PJ_STATUS[p.status] || p.status,
     o?.cidade ? `${o.cidade}${o.uf ? "/" + o.uf : ""}` : ""].filter(Boolean).join(" · ")));
   if (acoes.length) ac.appendChild(botoesCartao({ ...p, obra: o?.nome || "Obra", cliente: o?.cliente }, acoes));
-  const n = { maquina: pjFaltas().filter(f => f.tab === "maquina").length, preco: PR.proposta?.trava ? 1 : 0 };
+  const n = { maquina: pjFaltas().filter(f => f.tab === "maquina").length, preco: PR.proposta?.trava ? 1 : 0, condicoes: PJ.dados.condicoes?.faltam.length || 0 };
   document.querySelectorAll("#pj-tabs button").forEach(b => { b.querySelector("span")?.remove(); const k = n[b.dataset.tab]; if (k) { const s = eqEl("span", "", String(k)); s.setAttribute("aria-label", `${k} pendência(s)`); b.appendChild(s); } });
 }
 // O que falta para a proposta seguir: máquinas com pendência na revisão à vista e a trava do preço (a mesma do servidor)
@@ -331,11 +335,12 @@ function pjFaltas() {
   }));
   if (!rev.cenarios.some(c => c.maquinas.length)) l.push({ tab: "maquina", t: "Nenhuma máquina configurada nesta revisão." });
   if (PR.proposta?.trava) l.push({ tab: "preco", t: `Preço: ${PR.proposta.trava}`, abre: () => pjTab("preco") });
+  const cd = PJ.dados.condicoes?.faltam || []; if (cd.length) l.push({ tab: "condicoes", t: `Condições: ${cd.length === 1 ? "falta 1 resposta" : `faltam ${cd.length} respostas`}`, abre: () => pjTab("condicoes") });
   return l;
 }
 function renderFalta() {
   const box = pjEl("pj-falta"), l = pjFaltas(), { rev } = pjCenario(); box.replaceChildren(eqEl("h4", "", "Falta para seguir"));
-  if (!l.length) { box.appendChild(eqEl("p", "pj-ok", rev.status === "confirmada" ? "Nada pendente nas máquinas." : "Máquinas completas: a revisão pode ser confirmada.")); return; }
+  if (!l.length) { box.appendChild(eqEl("p", "pj-ok", rev.status === "confirmada" ? "Nada pendente." : "Máquinas completas: a revisão pode ser confirmada.")); return; }
   l.forEach(f => { const e = eqEl(f.abre ? "button" : "p", "pc-pend", f.t); if (f.abre) { e.type = "button"; e.addEventListener("click", f.abre); } box.appendChild(e); });
 }
 function renderProjeto() {
@@ -583,6 +588,7 @@ function dlResumo(r) {
     ...(r.torres ? [["Torres intermediárias", textoTorres(r.torres)]] : []),
     ["Ancorada", r.ancorada ? "Sim" : "Não"], ["Base", r.automontavel ? r.base_rotulo : r.base ? (r.base_rotulo || r.base) + (r.base_variante ? ` (${r.base_variante})` : "") : "—"],
     ["Móvel ou estacionária", r.movel == null ? (r.base ? "informe" : "—") : r.movel ? "Móvel (sobre trilho)" : "Estacionária"],
+    ...(r.movel ? [["Trilho", r.trilho_m ? `${r.trilho_m} m` : "informe"]] : []),
     ["Telescopagem", r.telescopagem ? "Sim" : "Não"],
     ["GT da obra", r.gt_obra === "AS" ? "A operação define na AS" : r.gt_obra ? `${r.gt_obra}${r.gt_motivo ? " · " + r.gt_motivo : ""}` : "não escolhida"],
   ];
@@ -1025,7 +1031,12 @@ function renderEtapas() {
     lastroSel.value = c.lastro_t ?? "";
     lastroSel.addEventListener("change", () => { c.lastro_t = lastroSel.value === "" ? null : Number(lastroSel.value); pjMudou(); });
   }
-  const baseEt = etapa("Base e apoio", pjLbl("Carro inferior, chumbador ou cruciforme", bs), versaoSel && pjLbl("Versão", versaoSel), lastroSel && pjLbl("Lastro", lastroSel),
+  let trilho = null;
+  if (base?.movel) {
+    const tr = document.createElement("input"); tr.type = "number"; tr.min = "0"; tr.step = "1"; tr.id = "pj-trilho"; tr.disabled = !ed; tr.value = c.trilho_m ?? "";
+    tr.addEventListener("change", () => { c.trilho_m = tr.value === "" ? null : Number(tr.value); renderPassos(); recalcularPj(); }); trilho = pjLbl("Metros de trilho", tr);
+  }
+  const baseEt = etapa("Base e apoio", pjLbl("Carro inferior, chumbador ou cruciforme", bs), versaoSel && pjLbl("Versão", versaoSel), trilho, lastroSel && pjLbl("Lastro", lastroSel),
     base && cabeBase(base) ? eqEl("p", "env-aviso", `Esta base ${cabeBase(base)}${cabeBase(base) === "não encaixa" ? " na peça de cima" : ""}: troque a base ou a torre base.`) : null,
     base ? eqEl("p", "secao-info", variantes.length > 1 && !varEsc ? "Escolha a versão: estacionária ou sobre trilho (a altura útil muda)"
       : base.movel == null ? "Móvel ou estacionária: informe" : base.movel ? "Móvel (sobre trilho)" : "Estacionária") : null);
@@ -1229,7 +1240,7 @@ function subPasso(t) {
   if (t === "Altura") return c.gancho_digitado ? [`Gancho a ${fmtGancho(c.gancho_digitado)}`] : ["Informe a altura", true];
   if (t === "Torres e adaptadores") return [tc ? `${tc} ${tc === 1 ? "elemento" : "elementos"}${exc ? ", passou do limite" : ""}` : "Nenhuma ainda", exc];
   if (t === "Torre base") return c.torre_base ? [cod(c.torre_base)] : c.sem_torre_base ? ["Sem torre base"] : ["Escolha", !!c.modelo && !(PJ.mod?.bases || []).find(b => b.nome === c.base && b.torre_base === "dispensada")];
-  if (t === "Base e apoio") { const b = (PJ.mod?.bases || []).find(x => x.nome === c.base); return b ? [(b.rotulo || b.nome) + (c.base_variante ? `, ${c.base_variante}` : "")] : ["Escolha", !!c.modelo]; }
+  if (t === "Base e apoio") { const b = (PJ.mod?.bases || []).find(x => x.nome === c.base); return b ? [(b.rotulo || b.nome) + (c.base_variante ? `, ${c.base_variante}` : "") + (c.trilho_m ? `, ${c.trilho_m} m de trilho` : "")] : ["Escolha", !!c.modelo]; }
   if (t === "Ancoragem e telescopagem") return [c.ancorada ? "Ancorada e telescopada" : c.telescopagem ? "Telescopável" : "Não precisa"];
   if (t === "Opcionais") return [c.opcionais.length ? `${c.opcionais.length} item(ns)` : "Nenhum"];
   if (t === "GT da obra") return c.gt_obra === "AS" ? ["A operação define na AS"] : c.gt_obra ? [`${c.gt_obra}${c.gt_motivo ? "" : ", falta o motivo"}`, !c.gt_motivo] : ["Falta escolher", !!c.modelo];
@@ -1378,7 +1389,7 @@ function renderClientesPc() {
 ========================= */
 const PR = { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, aba: "parametros", proposta: null };
 const prPost = (modo, dados, semSinal) => funcPost("precos", modo, dados, semSinal);
-function limparPrecos() { Object.assign(PR, { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, proposta: null }); Object.assign(MP, { pedido: null, d: null, defs: null, antes: null });
+function limparPrecos() { Object.assign(PR, { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, proposta: null, ct: null, ms: null, mudou: false }); clearTimeout(PR.timer); ["pr-espelho", "pr-interno", "pr-maq-lista"].forEach(k => pjEl(k)?.replaceChildren()); Object.assign(MP, { pedido: null, d: null, defs: null, antes: null });
   ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra"].forEach(i => pjEl(i)?.replaceChildren()); }
 // Só pergunta a quem pode ter a permissão (Comercial e admin); a decisão é do banco
 async function prAcesso() {
@@ -1426,99 +1437,239 @@ async function prNoProjeto() {
   renderTopo(); renderFalta();
 }
 
-// ---------- Tela de preço de uma máquina ----------
-async function abrirPreco(m) {
-  PR.maq = m; PR.res = null; PR.extras = []; PJ.ultimaMaq = m.id; if (m.cenario_id) PJ.cenId = m.cenario_id; pjStatus("Carregando o preço…");
-  const j = await prPost("maquina", { maquina_id: m.id });
-  if (!j.ok) { pjStatus("Preço não carregado: " + j.error); return; }
-  PR.d = j; pjStatus(""); PR.extras = (j.digitado.extras || []).map(x => ({ ativo: x.ativo, qtd: x.qtd }));
-  pjEl("pr-titulo").textContent = `Preço: ${m.nome || "Grua " + m.numero}`;
-  pjEl("pr-sub").textContent = `${j.maquina.modelo || "Sem modelo"} · ${j.maquina.alvo.cenario_nome || "Cenário " + j.maquina.alvo.cenario} · R${j.maquina.alvo.revisao} · TPU: ${prVersao(j.versao)}`;
-  const lat = pjEl("pr-maq-lista"); lat.replaceChildren();
-  (pjCenario().cen?.maquinas || []).forEach(x => lat.appendChild(pcItem(nomeMaq(x), x.resumo?.modelo || "", x.id === m.id, () => { if (x.id !== m.id) abrirPreco(x); })));
-  if (PJ.dados) renderTopo();
-  renderPreco(); pjView("preco");
-  if (j.atual) mostrarResultadoPr(j.atual.resultado, j.atual);
+// ---------- Condições da proposta (v7.13.0) ----------
+// Perguntas do escopo que não mexem no preço, já com o padrão da empresa. Catálogo, padrões e o que falta vêm do servidor (_shared/ficha.mjs); cada resposta é salva na hora.
+const CD = { d: null, bloco: null, apertado: false };
+[["pointerdown", true], ["pointerup", false], ["pointercancel", false]].forEach(([ev, v]) => addEventListener(ev, () => { CD.apertado = v; }, true));
+const CD_SIT = { padrao: "padrão", fora: "fora do padrão", respondido: "respondido", falta: "falta", opcional: "opcional" };
+const cdTexto = (i, v) => (v == null ? "" : i.tipo === "quem" ? { R: "Real", C: "Cliente" }[v] || v : v);
+async function abrirCondicoes(foco) {
+  pjStatus("Carregando as condições…"); const rev = PJ.revId; if (!rev) { pjStatus("As condições abrem quando a Engenharia começar a primeira revisão."); return; }
+  const j = await projPost("ficha_abrir", { revisao_id: rev }); if (!j.ok) { pjStatus("Condições não carregadas: " + j.error); return; }
+  if (PJ.revId !== rev) return; pjStatus(""); CD.d = j; if (!j.itens.some(i => i.bloco === CD.bloco)) CD.bloco = j.itens[0]?.bloco || null;
+  renderCondicoes(foco); pjView("condicoes");
 }
+async function cdSalvar(respostas, origem) {
+  const rev = PJ.revId, j = await projPost("ficha_salvar", { revisao_id: rev, respostas, origem }); if (PJ.revId !== rev || !CD.d) return;
+  if (!j.ok) { pjStatus("Não salvo: " + j.error); renderCondicoes(); return; }
+  pjStatus(origem ? "Respostas copiadas: confira antes de seguir." : ""); Object.assign(CD.d, { itens: j.itens, faltam: j.faltam, fora: j.fora }); PJ.dados.condicoes = { faltam: j.faltam, fora: j.fora };
+  if (CD.apertado) await new Promise(r => addEventListener("pointerup", () => setTimeout(r), { once: true }));   // não troca a tela no meio de um clique
+  const at = document.activeElement, meio = at?.matches("#cd-corpo input") ? [at.id, at.value] : null;   // o que se digitava enquanto salvava não se perde
+  renderCondicoes(at?.id); if (meio && pjEl(meio[0])) { const e = pjEl(meio[0]); e.hidden = false; e.value = meio[1]; e.focus({ preventScroll: true }); }
+  renderTopo();
+}
+function renderCondicoes(foco) {
+  const d = CD.d, lat = pjEl("cd-blocos"), box = pjEl("cd-corpo"), lado = pjEl("cd-lado"); [lat, box, lado].forEach(x => x.replaceChildren());
+  const blocos = [...new Set(d.itens.map(i => i.bloco))], its = d.itens.filter(i => i.bloco === CD.bloco), falta = b => d.itens.filter(i => i.bloco === b && i.situacao === "falta").length;
+  const vai = (b, id) => { CD.bloco = b; renderCondicoes(id); };
+  blocos.forEach(b => { const n = falta(b); lat.appendChild(pcItem(b, n ? (n > 1 ? `faltam ${n}` : "falta 1") : "pronto", b === CD.bloco, () => vai(b), n)); });
+  box.append(eqEl("h3", "", CD.bloco || "Condições"), eqEl("p", "secao-info", d.podeEditar ? "Já vem com o padrão da Real. Mexa só no que foge dele: cada resposta é salva na hora." : `Só leitura: ${PJ.revId === PJ.dados.revisoes.at(-1).id ? "a proposta já saiu da elaboração" : "há uma revisão mais nova"}.`));
+  if (d.podeEditar && d.anterior) box.appendChild(prBotao(`Copiar as respostas de ${d.anterior.titulo}`, () => { if (confirm(`Trocar as respostas desta proposta pelas de ${d.anterior.titulo}?`)) cdSalvar(d.anterior.respostas, "anterior"); }, "pj-link", "cd-copiar"));
+  const tb = eqEl("table", "pj-tabela cd-tab"), h = eqEl("tr"); ["Pergunta", "Resposta", "Situação"].forEach(x => h.appendChild(eqEl("th", "", x))); tb.appendChild(h);
+  its.forEach(i => {
+    const tr = eqEl("tr"), p = eqEl("td", "", i.rotulo), r = eqEl("td"), s = eqEl("td"), id = "cd-" + i.id; if (i.nota) p.appendChild(eqEl("small", "", i.nota));
+    if (i.tipo === "quem" || i.tipo === "sim") {
+      const seg = eqEl("div", "pc-seg" + (i.situacao === "falta" ? " pr-aberto" : "")); seg.id = id; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", i.rotulo);
+      (i.tipo === "quem" ? [["R", "Real"], ["C", "Cliente"]] : [["Sim", "Sim"], ["Não", "Não"]]).forEach(([k, n]) => { const b = eqEl("button", i.valor === k ? "ativa" : "", n); b.type = "button"; b.id = `${id}-${k}`; b.disabled = !d.podeEditar; b.setAttribute("aria-pressed", String(i.valor === k)); b.addEventListener("click", () => cdSalvar({ [i.id]: k })); seg.appendChild(b); });
+      r.appendChild(seg);
+    } else {
+      const livre = i.tipo === "lista" && i.valor != null && !i.opcoes.includes(i.valor), txt = document.createElement("input"); txt.id = i.tipo === "texto" ? id : id + "-outro"; txt.setAttribute("aria-label", i.rotulo + (i.tipo === "lista" ? ": outro" : "")); txt.disabled = !d.podeEditar; txt.maxLength = 500; txt.autocomplete = "off";
+      txt.value = i.tipo === "texto" || livre ? i.valor || "" : ""; txt.addEventListener("change", () => cdSalvar({ [i.id]: txt.value }));
+      if (i.tipo === "lista") {
+        const e = document.createElement("select"); e.id = id; e.disabled = !d.podeEditar; e.setAttribute("aria-label", i.rotulo); envOpcao(e, "", i.padrao ? `Padrão (${i.padrao})` : "Escolha"); i.opcoes.forEach(o => envOpcao(e, o, o)); if (i.outro) envOpcao(e, "__outro", "Outro, digitar"); e.value = livre ? "__outro" : i.valor ?? "";
+        txt.hidden = !livre; txt.placeholder = "digite"; e.addEventListener("change", () => { if (e.value === "__outro") { txt.hidden = false; txt.focus(); } else cdSalvar({ [i.id]: e.value }); }); r.append(e, txt);
+      } else r.appendChild(txt);
+    }
+    s.appendChild(eqEl("span", "cd-sit cd-" + i.situacao, CD_SIT[i.situacao]));
+    if (d.podeEditar && i.situacao === "fora") s.appendChild(prBotao(`Voltar ao padrão (${cdTexto(i, i.padrao)})`, () => cdSalvar({ [i.id]: "" }), "pj-link"));
+    tr.append(p, r, s); tb.appendChild(tr);
+  });
+  box.appendChild(tb);
+  lado.append(eqEl("h4", "", "Como sai na proposta"), eqEl("p", "secao-info", "Espelho deste bloco no PDF e na AS. Ninguém digita aqui."));
+  const quem = its.filter(i => i.tipo === "quem"), par = (a, b) => { const x = eqEl("div", "pr-esp"); x.append(eqEl("strong", "", a), eqEl("p", "", b)); lado.appendChild(x); };
+  if (quem.length) [["Por conta da Real", "R"], ["Por conta do cliente", "C"]].forEach(([n, k]) => { const l = quem.filter(i => i.valor === k).map(i => i.rotulo); par(n, l.length ? l.join("; ") + "." : "Nada neste bloco."); });
+  its.filter(i => i.tipo !== "quem").forEach(i => par(i.rotulo, i.valor || (i.situacao === "falta" ? "Falta responder." : "Não aparece.")));
+  const onde = k => [...new Set(its.map(i => i[k]).filter(Boolean))].join("; "); lado.appendChild(eqEl("p", "secao-info", `No PDF: ${onde("na_proposta") || "não aparece"}. Na AS: ${onde("na_as") || "não aparece"}.`));
+  if (d.faltam.length) { const cx = eqEl("div", "pc-aviso-falta"); cx.appendChild(eqEl("strong", "", `Falta responder (${d.faltam.length})`)); d.faltam.forEach(f => cx.appendChild(prBotao(`${f.bloco}: ${f.rotulo}`, () => vai(f.bloco, "cd-" + f.id), "pj-link"))); lado.appendChild(cx); }
+  else lado.appendChild(eqEl("p", "pj-ok", "Tudo respondido."));
+  if (d.fora.length) par(`Fora do padrão (${d.fora.length})`, d.fora.map(f => `${f.rotulo}: ${f.valor}`).join("; ") + ".");
+  const e = foco && pjEl(foco); if (e) { (e.matches("input,select,button") ? e : e.querySelector("button"))?.focus({ preventScroll: true }); e.scrollIntoView({ block: "nearest" }); }
+}
+
+// ---------- Tela de preço de uma máquina ----------
+// Preço do cenário em duas partes (v7.13.0): "Do contrato" (uma vez) e uma por grua. Campos, textos e o espelho do cliente vêm prontos do banco; aqui só se desenha.
+// PR.ct = digitado do contrato; PR.ms[id] = digitado de cada grua; PR.aba = "c" ou o id da grua; a conta refaz sozinha a cada mudança
+async function abrirPreco(m, aba) {
+  const cen = m.cenario_id || pjCenario().cen?.id; PR.maq = m; PJ.ultimaMaq = m.id; if (cen) PJ.cenId = cen; pjStatus("Carregando o preço…");
+  const j = await prPost("cenario", { cenario_id: cen });
+  if (!j.ok) { pjStatus("Preço não carregado: " + j.error); return; }
+  pjStatus(""); PR.d = j; PR.res = null; PR.aba = aba || "c"; PR.mudou = false;
+  const ini = (nivel, dig) => { const o = { ...dig }; j.campos.forEach(c => { if (c.nivel === nivel && !c.auto && o[c.id] == null) { const v = c.inicial ?? c.padrao; if (v != null) o[c.id] = v; } }); return o; };
+  PR.ct = ini("contrato", j.contrato || {}); PR.ms = {}; j.maquinas.forEach(x => { PR.ms[x.id] = ini("maquina", x.digitado || {}); PR.ms[x.id].extras = (x.digitado?.extras || []).map(e => ({ ativo: e.ativo, qtd: e.qtd })); });
+  if (PR.aba !== "c" && !PR.ms[PR.aba]) PR.aba = "c";
+  if (PJ.dados) renderTopo();
+  renderPreco(); pjView("preco"); simularPr(true);
+}
+// Condição "se" de um campo: a mesma regra é conferida no banco (preco.vale)
+function prVale(se, e) {
+  return [].concat(se || []).every(s => {
+    const v = k => e[k], n = k => Number(String(e[k] ?? 0).replace(",", ".")) || 0;
+    if ("igual" in s) return String(v(s.campo) ?? "") === String(s.igual);
+    if (s.em) return s.em.includes(String(v(s.campo) ?? "").toLowerCase());
+    if (s.comeca) return String(v(s.campo) ?? "").toLowerCase().startsWith(s.comeca.toLowerCase());
+    return [].concat(s.campo).some(k => n(k) > s.maior);
+  });
+}
+const prMaq = id => PR.d.maquinas.find(x => String(x.id) === String(id));
+const prJunta = id => ({ ...prMaq(id).maquina, movel: String(!!prMaq(id).maquina.movel), ...PR.ct, ...PR.ms[id] });
+const prVisivel = (c, id) => (c.nivel === "contrato" ? PR.d.maquinas.some(m => prVale(c.se, prJunta(m.id))) : prVale(c.se, prJunta(id)));
+// Campo que a grua herda da anterior quando fica vazio
+function prHerdado(c, id) { let v = ""; for (const m of PR.d.maquinas) { const p = PR.ms[m.id][c.id]; if (p) v = p; if (String(m.id) === String(id)) break; } return v; }
 // Mensagem no topo e junto dos botões (no celular o topo fica fora da tela)
 function prMsg(m) { pjStatus(m); const e = pjEl("pr-msg"); if (e) e.textContent = m || ""; }
 const prCampo = id => pjEl("pr-c-" + id);
+// Junta o que foi digitado para mandar ao banco; número inválido volta como erro, com o campo
 function lerPreco() {
-  const e = {}; let erro = null;
-  PR.d.campos.forEach(c => {
-    if (c.auto) return;
-    const el = prCampo(c.id), v = el.value.trim(); if (!v) return;
-    if (c.tipo === "lista") { e[c.id] = v; return; }
-    const n = prLerNum(v, c.un === "×" || c.un === "%");
-    if (isNaN(n) || n < 0) { erro ||= { el, texto: `${c.rotulo}: número inválido` }; return; }
-    e[c.id] = n;
-  });
-  return { e: { ...e, extras: PR.extras }, erro };
+  let erro = null; const le = (dig, nivel) => {
+    const o = {};
+    PR.d.campos.forEach(c => {
+      if (c.nivel !== nivel || c.auto) return; const v = dig[c.id]; if (v == null || String(v).trim() === "") return;
+      if (c.tipo !== "num") { o[c.id] = String(v).trim(); return; }
+      const n = typeof v === "number" ? v : prLerNum(String(v), c.un === "×" || c.un === "%"); if (isNaN(n) || n < 0) { erro ||= { id: c.id, nivel, texto: `${c.rotulo}: número inválido` }; return; }
+      o[c.id] = n;
+    });
+    return o;
+  };
+  const e = le(PR.ct, "contrato"), maquinas = Object.fromEntries(Object.entries(PR.ms).map(([id, d]) => [id, { ...le(d, "maquina"), extras: d.extras || [] }]));
+  return { e, maquinas, erro };
 }
-// Campo com condição ("se") só aparece quando vale; a mesma regra é conferida no banco
-function visibilidadePr() {
-  const { e } = lerPreco();
-  PR.d.campos.forEach(c => {
-    if (!c.se || c.auto) return;
-    const ids = [].concat(c.se.campo), vale = "igual" in c.se ? e[ids[0]] === c.se.igual : ids.some(i => Number(e[i] || 0) > c.se.maior);
-    prCampo(c.id).closest(".pj-campo").hidden = !vale;
-  });
-  if (pjEl("pr-iss")) pjEl("pr-iss").hidden = !PR.d.iss || e.regime === "RENTAL";   // RENTAL é sem serviço: sem ISS
+function visibilidadePr() {   // campo condicional apareceu ou sumiu: redesenha sem perder o foco
+  const id = document.activeElement?.id, el = document.activeElement, pos = el?.selectionStart; renderPreco(); const n = id && pjEl(id); if (n) { n.focus({ preventScroll: true }); if (pos != null && n.setSelectionRange) try { n.setSelectionRange(pos, pos); } catch { /* campo sem seleção */ } }
 }
 function renderPreco() {
-  const d = PR.d, m = d.maquina, box = pjEl("pr-corpo"); box.replaceChildren();
+  PR.assina = prAssina();
+  const d = PR.d, box = pjEl("pr-corpo"), lat = pjEl("pr-maq-lista"), noC = PR.aba === "c", m = noC ? null : prMaq(PR.aba), mid = PR.aba; box.replaceChildren(); lat.replaceChildren();
+  const falta = id => { const r = PR.res?.maquinas; if (!r) return false; const ids = nivel => PR.d.campos.filter(c => c.nivel === nivel).map(c => `${c.grupo}: ${c.rotulo}`), t = r.flatMap(x => (id === "c" || String(x.id) === String(id) ? x.resultado.faltam || [] : [])), alvo = ids(id === "c" ? "contrato" : "maquina"); return t.some(f => alvo.some(a => f.startsWith(a))); };
+  const troca = a => { PR.aba = a; renderPreco(); renderEspelho(); window.scrollTo(0, 0); };
+  lat.appendChild(pcItem("Do contrato", "Obra, equipe e despesas", noC, () => troca("c"), falta("c")));
+  d.maquinas.forEach(x => lat.appendChild(pcItem(x.nome, [x.maquina.modelo, PR.ms[x.id].meses && `${PR.ms[x.id].meses} meses`].filter(Boolean).join(", "), String(x.id) === String(mid), () => troca(String(x.id)), falta(x.id))));
+  pjEl("pr-titulo").textContent = noC ? "Preço do contrato" : `Preço: ${m.nome}`;
+  pjEl("pr-sub").textContent = noC ? "O que depende da obra e da equipe. Digitado uma vez, vale para todas as gruas." : `${m.maquina.modelo || "Sem modelo"} · R${d.cenario.revisao} · TPU: ${prVersao(d.versao)}`;
   const aviso = t => box.appendChild(eqEl("p", "env-aviso", t));
   if (d.versao.status === "rascunho") aviso("TPU em rascunho: dá para calcular e conferir, mas a proposta não segue para a aprovação até ela ser publicada.");
-  if (d.mudou) aviso("A máquina mudou depois do último preço: calcule e salve de novo.");
-  if (d.aproveitado) aviso("Campos preenchidos com o que foi usado na revisão anterior desta máquina: confira antes de salvar.");
-  if (!m.valida) aviso("A configuração desta máquina ainda tem pendências na Engenharia.");
-  const it = eqEl("details", "pr-itens"); it.open = !!m.sem_preco.length; it.appendChild(eqEl("summary", "", `Peças com preço: ${m.itens.length}` + (m.sem_preco.length ? ` · sem preço na TPU: ${m.sem_preco.length}` : "")));
-  if (m.itens.length) it.appendChild(prTabela(["Qtd", "Item da TPU", "Vem de"], m.itens.map(i => [prNum(i.qtd), i.nome, i.de])));
-  if (m.sem_preco.length) { it.appendChild(eqEl("p", "pj-sub", "Fora do preço, cotar à parte:")); const ul = eqEl("ul", "pj-pend"); m.sem_preco.forEach(x => ul.appendChild(eqEl("li", "pj-informe", `${prNum(x.qtd)} × ${x.nome}: ${x.nota}`))); it.appendChild(ul); }
-  if (m.cobertos.length) { const ul = eqEl("ul", "pj-pend"); m.cobertos.forEach(x => ul.appendChild(eqEl("li", "", `${prNum(x.qtd)} × ${x.nome}: ${x.nota}`))); it.appendChild(ul); }
-  // Itens da TPU que a máquina não traz sozinha
-  const ex = eqEl("div", "pr-extras"), lista = eqEl("div"), sel = document.createElement("select"), qt = document.createElement("input"); sel.id = "pr-extra"; qt.id = "pr-extra-qtd"; qt.inputMode = "decimal"; qt.placeholder = "Qtd"; qt.className = "pj-qtd";
-  sel.setAttribute("aria-label", "Item da TPU"); qt.setAttribute("aria-label", "Quantidade"); envOpcao(sel, "", "Acrescentar item da TPU"); d.extras.forEach(x => envOpcao(sel, x.id, x.nome));
-  const desenha = () => { lista.replaceChildren(); PR.extras.forEach((x, i) => { const l = eqEl("p", "pr-extra", `${prNum(x.qtd)} × ${d.extras.find(k => k.id === x.ativo)?.nome || x.ativo} `); l.appendChild(prBotao("Tirar", () => { PR.extras.splice(i, 1); desenha(); prVelho(); }, "pj-link")); lista.appendChild(l); }); };
-  const linha = eqEl("div", "pr-extra-linha"); linha.append(sel, qt, prBotao("Acrescentar", () => {
-    const q = Number(qt.value.replace(",", ".")); if (!sel.value || !(q > 0)) { prMsg("Escolha o item e a quantidade."); return; }
-    PR.extras.push({ ativo: sel.value, qtd: q }); sel.value = qt.value = ""; pjStatus(""); desenha(); prVelho(); }));
-  ex.append(lista, linha); it.appendChild(ex); desenha(); box.appendChild(it);
-
-  const form = eqEl("div", "pr-form"); form.id = "pr-form";
-  [...new Set(d.campos.map(c => c.grupo))].forEach(g => {
-    const cs = d.campos.filter(c => c.grupo === g), fs = eqEl("fieldset", "pj-etapa"); fs.appendChild(eqEl("legend", "", g));
-    cs.forEach(c => {
-      const l = eqEl("label", "pj-campo"); l.htmlFor = "pr-c-" + c.id; l.appendChild(eqEl("span", "", c.rotulo + (c.un ? ` (${c.un})` : "") + (c.obrig && !c.auto ? " *" : "")));
-      const e = document.createElement(c.tipo === "lista" ? "select" : "input"); e.id = "pr-c-" + c.id;
-      if (c.tipo === "lista") { envOpcao(e, "", "Escolha"); c.opcoes.forEach(o => envOpcao(e, o, o)); } else { e.inputMode = "decimal"; e.autocomplete = "off"; }
-      const v = c.auto ? d.maquina[c.id] : d.digitado[c.id] ?? c.inicial;
-      e.value = v == null ? "" : c.tipo === "lista" ? v : String(v).replace(".", ",");
-      if (c.auto) { e.readOnly = true; e.tabIndex = -1; e.placeholder = "sem dado: peça à Engenharia"; } else e.addEventListener("input", () => { e.classList.remove("pr-falta"); visibilidadePr(); prVelho(); });
-      l.appendChild(e); if (c.dica) l.appendChild(eqEl("small", "", c.dica)); fs.appendChild(l);
-    });
-    if (cs.some(c => c.obrig && !c.auto && c.tipo !== "lista" && c.inicial == null)) fs.appendChild(prBotao("Pôr 0 nos vazios deste bloco", () => {
-      cs.forEach(c => { const e = prCampo(c.id); if (c.obrig && !c.auto && c.tipo !== "lista" && !e.value.trim() && !e.closest(".pj-campo").hidden) { e.value = "0"; e.classList.remove("pr-falta"); } }); visibilidadePr(); prVelho(); }, "pj-link"));
+  if (m?.mudou) aviso("A máquina mudou depois do último preço: confira e salve de novo.");
+  if (noC ? d.maquinas.some(x => x.aproveitado) : m.aproveitado) aviso("Campos preenchidos com o que foi usado na revisão anterior: confira antes de salvar.");
+  if (m && !m.maquina.valida) aviso("A configuração desta máquina ainda tem pendências na Engenharia.");
+  if (m) box.appendChild(itensPr(m, mid));
+  const form = eqEl("div", "pr-form"), nivel = noC ? "contrato" : "maquina"; form.id = "pr-form"; box.appendChild(form);
+  const doNivel = d.campos.filter(c => (c.nivel === nivel && !c.no_contrato) || (noC && c.no_contrato)), grupos = [...new Set(d.campos.filter(c => doNivel.includes(c)).map(c => c.grupo))];
+  if (!noC) d.campos.filter(c => c.no_contrato).forEach(c => { const v = prHerdado(c, mid); form.appendChild(eqEl("p", "secao-info", `${c.rotulo}: ${v ? c.nomes?.[v] || v : "não escolhida"} (em "Do contrato")`)); });
+  grupos.forEach(g => {
+    const cs = doNivel.filter(c => c.grupo === g && (c.no_contrato ? prVisivelTodos(c) : prVisivel(c, mid))); if (!cs.length) return;
+    const fs = eqEl("fieldset", "pj-etapa"); fs.appendChild(eqEl("legend", "", g)); fs.dataset.grupo = g;
+    cs.filter(c => c.no_contrato).forEach(c => fs.appendChild(porGrua(c)));
+    const quem = cs.filter(c => c.tipo === "quem"), outros = cs.filter(c => c.tipo !== "quem" && !c.no_contrato && !c.de);
+    if (outros.length) { const gr = eqEl("div", "pr-grade"); outros.forEach(c => gr.appendChild(campoPr(c, mid))); fs.appendChild(gr); }
+    if (quem.length) fs.appendChild(quemPr(quem, cs, mid));
+    const vazios = outros.filter(c => c.obrig && !c.auto && c.tipo === "num" && String((noC ? PR.ct : PR.ms[mid])[c.id] ?? "") === ""); if (vazios.length > 1) fs.appendChild(prBotao("Pôr 0 nos vazios deste bloco", () => {
+      const dig = noC ? PR.ct : PR.ms[mid]; outros.forEach(c => { if (c.obrig && !c.auto && c.tipo === "num" && (dig[c.id] == null || dig[c.id] === "")) dig[c.id] = 0; }); prMudou(true); }, "pj-link"));
     form.appendChild(fs);
   });
-  const caixaIss = eqEl("fieldset", "pj-etapa"); caixaIss.id = "pr-iss"; box.append(caixaIss, form); visibilidadePr(); desenhaIss(false);
-  const ac = eqEl("div", "env-acoes pj-acoes"); ac.append(prBotao("Calcular", () => calcularPr(false), "", "pr-btn-calcular"), prBotao("Salvar preço", () => calcularPr(true), "pj-confirmar", "pr-btn-salvar")); const msg = eqEl("p", "pr-msg"); msg.id = "pr-msg"; msg.setAttribute("role", "status"); ac.appendChild(msg); box.appendChild(ac);
-  const res = eqEl("div"); res.id = "pr-resultado"; box.appendChild(res);
-  const h = eqEl("details", "pj-hist"); h.id = "pr-historico"; h.appendChild(eqEl("summary", "", `Preços salvos (${d.historico.length})`));
-  d.historico.forEach(c => {
-    const l = eqEl("div", "pr-hist"); l.appendChild(eqEl("div", "", `${fmtDataHora(c.criado_em)} · ${c.criado_por} · mensal ${c.total_mensal == null ? "pendente" : fmtBRL(c.total_mensal)} · ${prVersao(c.versao)}`));
-    l.append(prBotao("Ver", async () => { const j = await prPost("calculo", { id: c.id }); if (j.ok) mostrarResultadoPr(j.calculo.resultado, j.calculo, true); else pjStatus("Erro: " + j.error); }, "pj-link"),
-             ...(c.rascunho ? [] : [prBotao("Refazer com a versão original", () => refazerPr(c), "pj-link")]), prBotao("Atualizar para a TPU atual", () => atualizarPr(c), "pj-link"));
-    h.appendChild(l);
+  if (noC && d.iss) { const cx = eqEl("fieldset", "pj-etapa"); cx.id = "pr-iss"; form.prepend(cx); const g1 = form.querySelector("fieldset:not(#pr-iss)"); if (g1) g1.after(cx); desenhaIss(false); }
+  const ac = eqEl("div", "env-acoes pj-acoes"); ac.append(prBotao("Salvar preço", salvarPr, "pc-primario", "pr-btn-salvar")); const msg = eqEl("p", "pr-msg"); msg.id = "pr-msg"; msg.setAttribute("role", "status"); ac.appendChild(msg); box.appendChild(ac);
+  const res = eqEl("div"); res.id = "pr-resultado"; box.appendChild(res); desenhaResultadoPr();
+  if (m?.historico.length) {
+    const h = eqEl("details", "pj-hist"); h.id = "pr-historico"; h.appendChild(eqEl("summary", "", `Preços salvos (${m.historico.length})`));
+    m.historico.forEach(c => {
+      const l = eqEl("div", "pr-hist"); l.appendChild(eqEl("div", "", `${fmtDataHora(c.criado_em)} · ${c.criado_por} · mensal ${c.total_mensal == null ? "pendente" : fmtBRL(c.total_mensal)} · ${prVersao(c.versao)}`));
+      l.append(prBotao("Ver", async () => { const j = await prPost("calculo", { id: c.id }); if (j.ok) mostrarResultadoPr(j.calculo.resultado, j.calculo, true); else pjStatus("Erro: " + j.error); }, "pj-link"),
+               ...(c.rascunho ? [] : [prBotao("Refazer com a versão original", () => refazerPr(c), "pj-link")]), prBotao("Atualizar para a TPU atual", () => atualizarPr(c), "pj-link"));
+      h.appendChild(l);
+    });
+    box.appendChild(h);
+  }
+}
+// Campos à vista: só quando essa lista muda a tela se redesenha durante a digitação (redesenhar ao sair do campo perderia o clique no campo seguinte)
+const prAssina = () => PR.d.campos.filter(c => (PR.aba === "c" ? c.nivel === "contrato" || c.no_contrato : c.nivel === "maquina") && (c.no_contrato ? prVisivelTodos(c) : prVisivel(c, PR.aba))).map(c => c.id).join();
+const prVisivelTodos = c => PR.d.maquinas.some(m => prVale(c.se, prJunta(m.id)));
+function prMudou(redesenha) { PR.mudou = true; if (redesenha) visibilidadePr(); else marcaVelho(); simularPr(); }
+function marcaVelho() { document.querySelectorAll("#pr-resultado, #pr-espelho").forEach(e => e.classList.add("pr-velho")); }
+// Um campo: seletor, texto ou número. Muda o digitado; seletor redesenha (pode abrir ou fechar outros)
+function entradaPr(c, dig, id) {
+  const e = document.createElement(c.tipo === "lista" ? "select" : "input"); e.id = id || "pr-c-" + c.id;
+  if (c.tipo === "lista") { envOpcao(e, "", "Escolha"); c.opcoes.forEach(o => envOpcao(e, o, c.nomes?.[o] || o)); } else { e.autocomplete = "off"; if (c.tipo === "num") e.inputMode = "decimal"; }
+  const v = c.auto ? prMaq(PR.aba)?.maquina[c.id] : dig[c.id]; e.value = v == null ? "" : typeof v === "number" ? String(v).replace(".", ",") : String(v);
+  if (c.auto) { e.readOnly = true; e.tabIndex = -1; e.placeholder = "sem dado: peça à Engenharia"; return e; }
+  if (c.tipo === "lista") e.addEventListener("change", () => { dig[c.id] = e.value; prMudou(true); });
+  else { e.addEventListener("input", () => { dig[c.id] = e.value; e.classList.remove("pr-falta"); prMudou(prAssina() !== PR.assina); }); }
+  return e;
+}
+function campoPr(c, mid) {
+  const l = eqEl("label", "pj-campo"); l.htmlFor = "pr-c-" + c.id; l.appendChild(eqEl("span", "", c.rotulo + (c.un ? ` (${c.un})` : "") + (c.obrig && !c.auto ? " *" : "")));
+  l.appendChild(entradaPr(c, c.nivel === "contrato" ? PR.ct : PR.ms[mid])); if (c.dica) l.appendChild(eqEl("small", "", c.dica)); return l;
+}
+// Real ou Cliente: uma linha por item. Da Real abre o valor (ou diz o que entra); do cliente sai do preço
+function quemPr(quem, cs, mid) {
+  const t = eqEl("table", "pj-tabela pr-quem"), tr0 = eqEl("tr"); ["Item", "Quem fornece ou paga", "No preço"].forEach(x => tr0.appendChild(eqEl("th", "", x))); t.appendChild(tr0);
+  quem.forEach(c => {
+    const dig = c.nivel === "contrato" ? PR.ct : PR.ms[mid], v = dig[c.id] || "", tr = eqEl("tr"), seg = eqEl("div", "pc-seg" + (v ? "" : " pr-aberto")); seg.id = "pr-c-" + c.id; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", c.rotulo);
+    [["R", "Real"], ["C", "Cliente"]].forEach(([k, r]) => { const b = eqEl("button", v === k ? "ativa" : "", r); b.type = "button"; b.id = `pr-c-${c.id}-${k}`; b.setAttribute("aria-pressed", String(v === k)); b.addEventListener("click", () => { dig[c.id] = k; prMudou(true); }); seg.appendChild(b); });
+    const tdS = eqEl("td"), tdV = eqEl("td"); tdS.appendChild(seg);
+    if (v === "R") { const de = cs.filter(x => x.de === c.id); if (de.length) de.forEach(x => tdV.appendChild(campoPr(x, mid))); else tdV.appendChild(eqEl("span", "secao-info", c.efeito || "Entra no preço")); }
+    else tdV.appendChild(eqEl("span", "secao-info", v === "C" ? "Fora do preço" : "Responda antes"));
+    tr.append(eqEl("td", "", c.rotulo), tdS, tdV); t.appendChild(tr);
   });
-  if (d.historico.length) box.appendChild(h);
+  return t;
+}
+// Campo da grua que se escolhe na parte do contrato (todas lado a lado): vazio = igual à grua anterior
+function porGrua(c) {
+  const t = eqEl("table", "pj-tabela pr-quem"), h = eqEl("tr"); ["Grua", c.rotulo].forEach(x => h.appendChild(eqEl("th", "", x))); t.appendChild(h);
+  PR.d.maquinas.forEach((m, i) => {
+    const tr = eqEl("tr"), td = eqEl("td"), e = entradaPr(c, PR.ms[m.id], `pr-c-${c.id}-${m.id}`); e.setAttribute("aria-label", `${c.rotulo}: ${m.nome}`);
+    if (c.heranca && i) { const ant = prHerdado(c, PR.d.maquinas[i - 1].id); e.options[0].textContent = `Igual à ${PR.d.maquinas[i - 1].nome}${ant ? ` (${c.nomes?.[ant] || ant})` : ""}`; }
+    td.appendChild(e); tr.append(eqEl("td", "", m.nome), td); t.appendChild(tr);
+  });
+  return t;
+}
+// Peças da grua com preço na TPU, as que se cotam à parte e os itens acrescentados à mão
+function itensPr(x, mid) {
+  const m = x.maquina, it = eqEl("details", "pr-itens"), dig = PR.ms[mid]; it.open = !!m.sem_preco.length; it.appendChild(eqEl("summary", "", `Peças com preço: ${m.itens.length}` + (m.sem_preco.length ? ` · sem preço na TPU: ${m.sem_preco.length}` : "")));
+  if (m.itens.length) it.appendChild(prTabela(["Qtd", "Item da TPU", "Vem de"], m.itens.map(i => [prNum(i.qtd), i.nome, i.de])));
+  if (m.sem_preco.length) { it.appendChild(eqEl("p", "pj-sub", "Fora do preço, cotar à parte:")); const ul = eqEl("ul", "pj-pend"); m.sem_preco.forEach(k => ul.appendChild(eqEl("li", "pj-informe", `${prNum(k.qtd)} × ${k.nome}: ${k.nota}`))); it.appendChild(ul); }
+  if (m.cobertos.length) { const ul = eqEl("ul", "pj-pend"); m.cobertos.forEach(k => ul.appendChild(eqEl("li", "", `${prNum(k.qtd)} × ${k.nome}: ${k.nota}`))); it.appendChild(ul); }
+  const ex = eqEl("div", "pr-extras"), lista = eqEl("div"), sel = document.createElement("select"), qt = document.createElement("input"); sel.id = "pr-extra"; qt.id = "pr-extra-qtd"; qt.inputMode = "decimal"; qt.placeholder = "Qtd"; qt.className = "pj-qtd";
+  sel.setAttribute("aria-label", "Item da TPU"); qt.setAttribute("aria-label", "Quantidade"); envOpcao(sel, "", "Acrescentar item da TPU"); PR.d.extras.forEach(k => envOpcao(sel, k.id, k.nome));
+  const desenha = () => { lista.replaceChildren(); dig.extras.forEach((k, i) => { const l = eqEl("p", "pr-extra", `${prNum(k.qtd)} × ${PR.d.extras.find(z => z.id === k.ativo)?.nome || k.ativo} `); l.appendChild(prBotao("Tirar", () => { dig.extras.splice(i, 1); desenha(); prMudou(false); }, "pj-link")); lista.appendChild(l); }); };
+  const linha = eqEl("div", "pr-extra-linha"); linha.append(sel, qt, prBotao("Acrescentar", () => {
+    const q = Number(qt.value.replace(",", ".")); if (!sel.value || !(q > 0)) { prMsg("Escolha o item e a quantidade."); return; }
+    dig.extras.push({ ativo: sel.value, qtd: q }); sel.value = qt.value = ""; pjStatus(""); desenha(); prMudou(false); }));
+  ex.append(lista, linha); it.appendChild(ex); desenha(); return it;
+}
+// Conferência: o que o cliente lê e o que é só interno, sempre do último cálculo
+function renderEspelho() {
+  const box = pjEl("pr-espelho"), int = pjEl("pr-interno"), r = PR.res; box.replaceChildren(); int.replaceChildren(); box.classList.remove("pr-velho"); int.hidden = !r;
+  box.append(eqEl("h4", "", "O que o cliente vai ler"), eqEl("p", "secao-info", "Espelho da proposta. Ninguém digita aqui."));
+  if (!r) { box.appendChild(eqEl("p", "secao-info", "Calculando…")); return; }
+  r.maquinas.forEach(m => {
+    const d = eqEl("div", "pr-esp"); d.appendChild(eqEl("strong", "", `${m.nome}, ${prMaq(m.id)?.maquina.modelo || ""}`));
+    m.espelho.forEach(l => { const x = eqEl("div", "pr-esp-l"), t = eqEl("span", "", l.t); t.appendChild(eqEl("small", "", l.s)); x.append(t, eqEl("span", "", l.valor == null ? "falta dado" : fmtBRL(l.valor))); d.appendChild(x); }); box.appendChild(d);
+  });
+  [["Por conta da Real", r.da_real], ["Por conta do cliente", r.do_cliente]].forEach(([t, l]) => { const d = eqEl("div", "pr-esp"); d.append(eqEl("strong", "", t), eqEl("p", "", l.length ? l.join("; ") + "." : "Nada marcado.")); box.appendChild(d); });
+  int.append(eqEl("h4", "", "Só para vocês"), eqEl("p", "", r.interno), eqEl("p", "pr-tot", `Mensal: ${r.mensal == null || !r.completo ? "falta dado" : fmtBRL(r.mensal)} · Eventos: ${r.eventos == null || !r.completo ? "falta dado" : fmtBRL(r.eventos)}`));
+  const vistos = new Set(), itens = r.maquinas.flatMap(m => (m.resultado.faltam || []).map(f => { const c = PR.d.campos.find(k => f.startsWith(`${k.grupo}: ${k.rotulo}`)); return { f, c, id: c?.nivel === "maquina" ? String(m.id) : "c", nome: c?.nivel === "maquina" ? m.nome : "" }; })).filter(x => { const k = x.id + x.f; if (vistos.has(k)) return false; vistos.add(k); return true; });
+  if (itens.length) {
+    const cx = eqEl("div", "pc-aviso-falta"); cx.appendChild(eqEl("strong", "", `Falta responder (${itens.length})`));
+    itens.slice(0, 12).forEach(x => cx.appendChild(prBotao((x.nome ? x.nome + ", " : "") + x.f, () => { if (!x.c) return; PR.aba = x.c.no_contrato ? "c" : x.id; renderPreco(); const e = pjEl("pr-c-" + x.c.id) || pjEl(`pr-c-${x.c.id}-${x.id}`) || document.querySelector(`[id^="pr-c-${x.c.id}-"]`); e?.scrollIntoView({ block: "center" }); (e?.matches("input,select") ? e : e?.querySelector("button"))?.focus({ preventScroll: true }); }, "pj-link")));
+    if (itens.length > 12) cx.appendChild(eqEl("p", "", `e mais ${itens.length - 12}.`)); int.appendChild(cx);
+  }
+  const pend = [...new Set(r.maquinas.flatMap(m => m.resultado.pendentes || []))]; pend.forEach(t => int.appendChild(eqEl("p", "pc-aviso-falta", t)));
 }
 // ---------- ISS da obra (v7.8.0) ----------
 // A regra (CNO → código de serviço → alíquota da cidade) é do banco, estoque.iss_da_obra. Aqui: perguntar o CNO, mostrar as alíquotas com a
 // data-base, pôr o valor nos campos de ISS e deixar corrigir a cidade.
 const ISS_CAMPOS = ["iss_locacao", "iss_montagem"];
 const issPct = v => prNum(v) + "%", issVals = g => (g.valores.length ? g.valores.map(x => issPct(x.valor) + (g.valores.length > 1 ? ` (${x.codigo})` : "")).join(" ou ") : "sem alíquota");
-function issUsar(v) { ISS_CAMPOS.map(prCampo).filter(Boolean).forEach(e => { e.value = String(v).replace(".", ","); e.dispatchEvent(new Event("input")); }); }
+function issUsar(v) { ISS_CAMPOS.forEach(k => { PR.ct[k] = v === "" ? "" : Number(v); }); ISS_CAMPOS.map(prCampo).filter(Boolean).forEach(e => { e.value = String(v).replace(".", ","); e.dispatchEvent(new Event("input")); }); }
 function issBase(b) {
   const p = eqEl("p", "secao-info pr-base", b?.tabela_de ? `Data-base: tabela do governo de ${fmtDia(b.tabela_de)}, carregada em ${fmtDia(new Date(b.carregada_em).toLocaleDateString("en-CA"))}. ` : "A tabela do governo ainda não foi carregada. ");
   if (/^https:\/\//.test(b?.link || "")) { const a = eqEl("a", "", "Ver se há tabela nova"); a.href = b.link; a.target = "_blank"; a.rel = "noopener"; p.appendChild(a); }
@@ -1553,10 +1704,10 @@ function desenhaIss(aplicar) {
   if (i.grupos.length) box.appendChild(issTabela(i.grupos));
   if (i.lugar) box.appendChild(prBotao(i.municipio_id ? `Corrigir alíquotas de ${i.lugar}` : `Cadastrar alíquotas de ${i.lugar}`, () => issEditar({ id: i.municipio_id, nome: i.cidade, uf: i.uf, grupos: i.grupos }, { obra_id: i.obra_id }, j => troca(j.iss)), "pj-link", "pr-iss-editar"));
   box.appendChild(issBase(i.base));
-  const { e } = lerPreco(), usado = e.iss_locacao; if (aplicar && i.valor != null) issUsar(i.valor); else if (aplicar) ISS_CAMPOS.map(prCampo).filter(Boolean).forEach(x => { x.value = ""; });
-  else if (usado == null && i.valor != null) issUsar(i.valor);
+  const { e } = lerPreco(), usado = e.iss_locacao; if (aplicar && i.valor != null) issUsar(i.valor); else if (aplicar) issUsar("");
+  else if (usado == null && i.valor != null) { const m = PR.mudou; issUsar(i.valor); PR.mudou = m; }   // preencher sozinho não conta como mudança da pessoa
   else if (usado != null && i.valor != null && usado !== Number(i.valor) && !i.opcoes.some(o => Number(o.valor) === usado)) { const p = eqEl("p", "env-aviso", `Este preço está com ISS de ${issPct(usado)}, e a regra indica ${issPct(i.valor)}. `); p.appendChild(prBotao(`Usar ${issPct(i.valor)}`, () => { issUsar(i.valor); p.remove(); }, "pj-link")); box.appendChild(p); }
-  visibilidadePr();
+  box.hidden = !!e.regime && e.regime === "RENTAL";   // RENTAL é sem serviço: sem ISS
 }
 // Tela "ISS por município": busca, alíquotas, edição e histórico
 async function abrirIss(texto = "") {
@@ -1575,23 +1726,39 @@ async function abrirIss(texto = "") {
   box.append(b, prBotao("+ Cidade fora da tabela", () => issEditar({}, {}, de_novo), "", "pr-iss-nova"), res); mostra(j, texto);
 }
 // Mudou algum campo: o resultado na tela deixa de valer
-function prVelho() { const r = pjEl("pr-resultado"); if (r?.childElementCount && !r.classList.contains("pr-velho")) { r.classList.add("pr-velho"); r.prepend(eqEl("p", "env-aviso pr-velho-txt", "Você mudou os dados: calcule de novo.")); } }
-async function calcularPr(salvar) {
-  const { e, erro } = lerPreco();
-  if (erro) { prMsg(erro.texto); erro.el.classList.add("pr-falta"); erro.el.focus(); return; }
-  const bs = ["pr-btn-calcular", "pr-btn-salvar"].map(pjEl); bs.forEach(b => { b.disabled = true; }); prMsg(salvar ? "Salvando…" : "Calculando…");
-  const j = await prPost(salvar ? "salvar" : "simular", { maquina_id: PR.maq.id, entrada: e }); bs.forEach(b => { b.disabled = false; });
-  if (!j.ok) { prMsg("Não feito: " + j.error); return; }
-  if (salvar) { await abrirPreco(PR.maq); prMsg("Preço salvo."); pjEl("pr-resultado").scrollIntoView({ block: "start" }); return; }
-  prMsg(""); mostrarResultadoPr(j.resultado, null, true);
+function prVelho() { prMudou(false); }
+async function simularPr(agora) {
+  clearTimeout(PR.timer);
+  PR.timer = setTimeout(async () => {
+    const { e, maquinas, erro } = lerPreco(), seq = PR.seq = (PR.seq || 0) + 1; if (erro) { prMsg(erro.texto); pjEl("pr-c-" + erro.id)?.classList.add("pr-falta"); return; }
+    const j = await prPost("cenario_simular", { cenario_id: PR.d.cenario.id, contrato: e, maquinas }, true); if (seq !== PR.seq || PJ.view !== "preco" || !PR.d) return;
+    if (!j.ok) { prMsg("Não calculado: " + j.error); return; }
+    PR.res = j; if (/^(Não calculado|.*número inválido)/.test(pjEl("pr-msg")?.textContent || "")) prMsg(""); renderEspelho(); desenhaResultadoPr();
+    document.querySelectorAll("#pr-maq-lista .pc-item").forEach((b, i) => { const id = i ? PR.d.maquinas[i - 1].id : "c", al = PR.d.campos.filter(c => c.nivel === (i ? "maquina" : "contrato")).map(c => `${c.grupo}: ${c.rotulo}`); b.classList.toggle("pc-falta", j.maquinas.some(m => (!i || m.id === id) && (m.resultado.faltam || []).some(f => al.some(a => f.startsWith(a))))); });
+  }, agora ? 0 : 600);
+}
+async function salvarPr() {
+  const { e, maquinas, erro } = lerPreco(); if (erro) { prMsg(erro.texto); pjEl("pr-c-" + erro.id)?.focus(); return; }
+  const b = pjEl("pr-btn-salvar"), aba = PR.aba; b.disabled = true; prMsg("Salvando…");
+  const j = await prPost("cenario_salvar", { cenario_id: PR.d.cenario.id, contrato: e, maquinas }); b.disabled = false;
+  if (!j.ok) { prMsg("Não salvo: " + j.error); return; }
+  PR.mudou = false; await abrirPreco(PR.maq, aba); prMsg(PR.d.maquinas.length > 1 ? "Preço salvo para todas as gruas." : "Preço salvo.");
+}
+// Embaixo do formulário: totais por grua (contrato) ou o orçamento da grua escolhida
+function desenhaResultadoPr() {
+  const box = pjEl("pr-resultado"), r = PR.res; if (!box) return; box.replaceChildren(); box.classList.remove("pr-velho"); if (!r) return;
+  if (PR.aba === "c") {
+    if (!r.completo) return;
+    box.append(eqEl("p", "pj-sub", PR.mudou ? "Por grua (ainda não salvo)" : "Por grua"), prTabela(["", "Mensal", "Eventos"], [...r.maquinas.map(m => [m.nome, m.resultado.blocos[0].total == null ? "pendente" : fmtBRL(m.resultado.blocos[0].total), m.resultado.blocos[1].total == null ? "pendente" : fmtBRL(m.resultado.blocos[1].total)]),
+      { cls: "pr-total", cel: ["Total", r.mensal == null ? "pendente" : fmtBRL(r.mensal), r.eventos == null ? "pendente" : fmtBRL(r.eventos)] }], "pr-num")); return;
+  }
+  const m = r.maquinas.find(x => String(x.id) === String(PR.aba)), at = prMaq(PR.aba)?.atual; if (m) mostrarResultadoPr(m.resultado, !PR.mudou && at && m.resultado.completo ? at : null);
 }
 function mostrarResultadoPr(r, calc, rolar) {
-  const box = pjEl("pr-resultado"); box.replaceChildren(); box.classList.remove("pr-velho"); PR.res = r;
-  document.querySelectorAll("#pr-form .pr-falta").forEach(x => x.classList.remove("pr-falta"));
+  const box = pjEl("pr-resultado"); box.replaceChildren(); box.classList.remove("pr-velho");
   if (!r.completo) {
     box.appendChild(eqEl("p", "pj-sub", "Falta informar:")); const ul = eqEl("ul", "pj-pend"); (r.faltam || []).forEach(t => ul.appendChild(eqEl("li", "pj-informe", t))); box.appendChild(ul);
-    PR.d.campos.forEach(c => { if (!c.auto && (r.faltam || []).includes(`${c.grupo}: ${c.rotulo}`)) prCampo(c.id).classList.add("pr-falta"); });
-    if (rolar) (document.querySelector("#pr-form .pr-falta") || box).scrollIntoView({ block: "center" }); return;
+    if (rolar) box.scrollIntoView({ block: "center" }); return;
   }
   box.appendChild(eqEl("h4", "", calc ? `Preço salvo por ${calc.criado_por} em ${fmtDataHora(calc.criado_em)}` : "Resultado (ainda não salvo)"));
   if (calc) box.appendChild(eqEl("p", "secao-info", `TPU: ${prVersao(calc.versao)}`));
@@ -1603,7 +1770,7 @@ function mostrarResultadoPr(r, calc, rolar) {
     box.appendChild(prTabela(["", ...(qtd ? ["Qtd"] : []), "Un.", "Valor"], ls, qtd ? "pr-val4" : "pr-val3"));
   });
   if (r.formacao) box.append(eqEl("p", "pj-sub", "Formação do preço"), prTabela(r.formacao.colunas, r.formacao.linhas.map(l => l.map((v, i) => (i && v != null ? prNum(v, 2) : v ?? "—"))), "pr-num"));
-  if (PR.acesso?.admin) box.appendChild(prBotao("Ver a conta aberta (mapa e itemizada)", () => abrirMapa(calc ? { id: calc.id } : { maquina_id: PR.maq.id, entrada: lerPreco().e }, "preco"), "", "pr-ver-conta"));
+  if (PR.acesso?.admin) box.appendChild(prBotao("Ver a conta aberta (mapa e itemizada)", () => abrirMapa(calc && !PR.mudou ? { id: calc.id } : { cenario_id: PR.d.cenario.id, maquina_id: Number(PR.aba), contrato: lerPreco().e, maquinas: lerPreco().maquinas }, "preco"), "", "pr-ver-conta"));
   const det = eqEl("details", "pr-comp"); det.appendChild(eqEl("summary", "", "Composição"));
   (r.composicao || []).forEach(c => { det.appendChild(eqEl("p", "pj-sub", `${c.titulo}: ${c.total == null ? "pendente" : fmtBRL(c.total)}`));
     det.appendChild(prTabela(["", "Qtd", "Un.", "Unitário", "Total"], c.linhas.map(l => [l.rotulo, l.qtd == null ? "" : prNum(l.qtd), l.un || "", l.unitario == null ? "" : prNum(l.unitario), fmtBRL(l.total)]), "pr-val5")); });
@@ -1621,7 +1788,7 @@ async function atualizarPr(c) {
   const box = pjEl("pr-resultado"), alto = eqEl("div", "pr-atual"); alto.appendChild(eqEl("p", "pj-sub", `De ${j.de.nome} para ${prVersao(j.versao)}`));
   alto.appendChild(j.diferenca.length ? prDif(j.diferenca) : eqEl("p", "secao-info", "Nenhum valor muda."));
   alto.appendChild(eqEl("p", "secao-info", "Usa a máquina e os dados daquele preço. O preço antigo continua guardado."));
-  alto.appendChild(prBotao("Salvar como preço novo", async ev => { ev.target.disabled = true; const s = await prPost("atualizar", { id: c.id, salvar: true }); if (!s.ok) { ev.target.disabled = false; pjStatus("Não salvo: " + s.error); return; } await abrirPreco(PR.maq); pjStatus("Preço atualizado e salvo."); }));
+  alto.appendChild(prBotao("Salvar como preço novo", async ev => { ev.target.disabled = true; const s = await prPost("atualizar", { id: c.id, salvar: true }); if (!s.ok) { ev.target.disabled = false; pjStatus("Não salvo: " + s.error); return; } await abrirPreco(PR.maq, PR.aba); pjStatus("Preço atualizado e salvo."); }));
   box.prepend(alto);
 }
 

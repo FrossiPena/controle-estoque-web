@@ -282,7 +282,14 @@ O preço padrão/nota das peças no cadastro continua como está.
   `app.carga = 'sim'` e grava uma linha de resumo. Não gravar mais em `cadastro_log` (histórico; `auditoria_geral` junta tudo). Tela: Cadastros → "Quem mudou o quê" (admin).
 - Tabela nova: `comment on table` no formato "Módulo: para que serve", RLS ligada, gatilho `auditar` se for cadastro ou documento, índice em toda FK; depois rodar
   `node migracao/dicionario.mjs` (gera `migracao/DICIONARIO.md`). Prova com a função verdadeira: `alicerce.mjs`, na pasta privada de testes.
-- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 ficha (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0); 6 AS (v8.1.0).
+- **Preço em duas partes (v7.13.0):** modos `cenario`, `cenario_simular` e `cenario_salvar` da função `precos` (todas as gruas do cenário, salva tudo ou nada). Campos têm `nivel` (contrato/maquina), `tipo` `quem`
+  (Real ou Cliente; do cliente = fora do preço), `se`, `de` e `heranca`; tudo vem do banco, a tela só desenha (`renderPreco`, `quemPr`, `porGrua`, `renderEspelho`, conta refeita sozinha por `simularPr`). Conta nova = método
+  novo numa versão nova da TPU, em rascunho até o usuário publicar; preço anterior continua refazendo idêntico pela versão dele. "Impostos pelo cliente" trava a proposta até a conta do valor líquido ser aprovada.
+- **Condições da proposta (v7.13.0, migration `20270105120000_condicoes.sql`, projetos v2.1):** perguntas do escopo que não mexem no preço. `ficha_linhas` = catálogo (carregado por SQL da pasta privada, `condicoes.py`; o id
+  nunca muda) e `projeto_ficha` = respostas por revisão (copiadas na revisão nova, mesmo em branco, e no fork). Regras puras em `_shared/ficha.mjs`: padrão conta como respondido; pergunta condicional (`movel`, `ancorada`,
+  `servico`) some quando não vale. Só Comercial e admin veem. Falta resposta = não vai para a aprovação; ao ir, o padrão aceito vira resposta gravada. Muda só até a Elaboração. Quem aprova vê o que fugiu do padrão.
+- **Metros de trilho** (`config.trilho_m`) são da Engenharia, obrigatórios com base sobre trilho (`faltaTrilho`); o preço, a proposta e a AS leem dali. Máquina sem preço continua não travando a aprovação.
+- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 preço em duas partes e condições (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0); 6 AS (v8.1.0).
 
 ## ISS por município (v7.8.0, migration `20261230120000_iss_municipios.sql`): regra aprovada pelo usuário em 2026-12-22
 - **Com operador é serviço: nota única (máquina + pessoa), ISS sobre tudo, inclusive a locação. RENTAL é sem serviço: sem ISS.** O ISS é do município da obra (LC 218/2025).
@@ -486,6 +493,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   - Máquinas: `abrirMaquina` → `renderEtapas` monta todos os passos e `renderPassos` mostra um por vez (`PJ.passo`, resumo em `subPasso`); conferência com `renderNumeros`, `renderResultadoPj` e as
     vistas Desenho / Carga / Peças / Resumo (`renderVistas`, `carregarDesenhoPj`). `listaTorres` = torres com − / + (`pjMelhorVao`/`pjCabe` acham a posição). Passo **GT da obra**:
     `config.gt_obra` ("AS" = a operação define) e `gt_motivo`, obrigatórios (`faltaGt` em `_shared/grua.mjs`; a lista vem de `estoque.gruas`, sem vendida nem sucata). A GT não muda o preço.
+  - Preço: `abrirPreco` (`PR.ct`, `PR.ms`, `PR.aba`; ver "Preço em duas partes"). Condições: `abrirCondicoes` → `renderCondicoes`, cada resposta salva na hora (`cdSalvar`; estado `CD`).
   - Clientes e obras: `abrirClientesPc` **empresta o formulário de Cadastros** (`#cad-form`, mesmas regras) e `devolverCadastro` o devolve ao abrir Cadastros; `CAD.aoCarregar` redesenha a lista.
     Contatos por `contatos_cliente`/`contato_salvar` com `cliente_id`.
   Estado `PJ` (e `CLI`).
@@ -507,5 +515,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Google simulado por `google-simulado.js`) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `consulta.test.js`, `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `ficha.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

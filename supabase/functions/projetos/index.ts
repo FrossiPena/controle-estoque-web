@@ -1,3 +1,5 @@
+// projetos v2.1 - Condições da proposta (v7.13.0): ficha_abrir e ficha_salvar (só Comercial; regras em _shared/ficha.mjs); pergunta sem resposta segura a
+//                 aprovação. Base sobre trilho pede os metros de trilho.
 // projetos v1.9 - Informa ao banco quem está mudando (app.usuario), para a trilha única de auditoria (v7.11.0).
 // projetos v1.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // projetos v1.7 - Equipamento de telescopagem (acessorio_conjuntos tipo equipamento_telescopagem): a gaiola puxa as outras peças dele. Busca de
@@ -23,12 +25,13 @@ import { createClient } from "@supabase/supabase-js";
 import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
-import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, faltaGt, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
+import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, faltaGt, faltaTrilho, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
+import { EDITAVEL, montarFicha, lerResposta } from "../_shared/ficha.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v2.0";
+const VERSION = "projetos-v2.1";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -278,7 +281,7 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
                                           torreBase: linhasBase[0]?.torre_base || null,
                                           ancorada: !!config.ancorada, asaDispensada: !!aba?.asa_dispensada });
   validacao.erros.unshift(...erros);
-  validacao.informe.push(...faltaQuadro(config));
+  validacao.informe.push(...faltaQuadro(config), ...faltaTrilho(config, baseT));
   const avisosLim = [...avisosLimite(mc), ...lembretesAncoragem(config)];
   if (limite?.situacao === "abaixo") validacao.erros.push(textoAbaixo(limite));
   if (!modelo) validacao.informe.unshift("escolha o modelo da grua");
@@ -354,9 +357,13 @@ async function revisaoEditavel(tx: Tx, revisaoId: number) {
   return r;
 }
 // Copia uma revisão (cenários e máquinas) como rascunho novo; sem origem nasce com o Cenário 1 vazio
-async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, obs: string, origemRev: number | null) {
+async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, obs: string, origemRev: number | null, fichaDe: number | null = origemRev) {
   const [rev] = await tx`insert into estoque.projeto_revisoes (projeto_id, numero, obs, criado_por, copiada_de)
                          values (${projetoId}, ${numero}, ${obs || null}, ${c.usuario}, ${origemRev}) returning *`;
+  if (fichaDe != null) {   // as condições são da proposta, não da máquina: seguem mesmo na revisão em branco
+    await tx`insert into estoque.projeto_ficha (revisao_id, linha_id, resposta, origem, atualizado_por)
+             select ${rev.id}, linha_id, resposta, origem, ${c.usuario} from estoque.projeto_ficha where revisao_id = ${fichaDe}`;
+  }
   if (origemRev == null) {
     await tx`insert into estoque.projeto_cenarios (revisao_id, numero, nome) values (${rev.id}, 1, 'Cenário 1')`;
     return rev;
@@ -371,6 +378,18 @@ async function criarRevisao(tx: Tx, c: Ctx, projetoId: number, numero: number, o
 }
 const ultimaRevisao = async (tx: Tx, projetoId: number) =>
   (await tx`select * from estoque.projeto_revisoes where projeto_id = ${projetoId} order by numero desc limit 1`)[0] || null;
+// Condições: perguntas que valem para as gruas da revisão, com a resposta gravada ou o padrão
+async function fichaDaRevisao(tx: Tx, rev: Record<string, unknown> | null) {
+  if (!rev) return null;
+  const linhas = await tx`select * from estoque.ficha_linhas where ativo order by ordem`;
+  const resp = Object.fromEntries((await tx`select linha_id, resposta, origem from estoque.projeto_ficha where revisao_id = ${rev.id as number}`).map(r => [r.linha_id, r]));
+  const maqs = await tx`select m.resumo from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id where s.revisao_id = ${rev.id as number}`;
+  const alguma = (k: string) => (maqs.length ? maqs.some(m => !!(m.resumo as Record<string, unknown>)?.[k]) : null);
+  // Com ou sem operador se escolhe no preço; sem preço ainda (ou sem o módulo), não se sabe: pergunta
+  const [{ f }] = await tx`select to_regprocedure('preco.servico_da_revisao(bigint)') is not null f`;
+  const servico = f ? (await tx`select preco.servico_da_revisao(${rev.id as number}) s`)[0].s : null;
+  return { linhas, ...montarFicha(linhas, resp, { movel: alguma("movel"), ancorada: alguma("ancorada"), servico }) };
+}
 const nomeObra = (o: Record<string, unknown> | null) => `${o?.nome || "obra"}${o?.cliente ? " · " + o.cliente : ""}`;
 // Confirma a revisão: toda máquina válida; avisa o Comercial e leva a proposta à Elaboração
 async function confirmarRevisao(tx: Tx, c: Ctx, revisaoId: number, semProjetoOk: boolean, semMudanca = false) {
@@ -383,7 +402,8 @@ async function confirmarRevisao(tx: Tx, c: Ctx, revisaoId: number, semProjetoOk:
   const nomeM = (m: Record<string, unknown>) => `${m.cenario_nome || "Cenário " + m.cenario} · ${m.nome || "Grua " + m.numero}`;
   // Pendente ao salvar: recalcula (o cadastro pode ter sido completado depois) e, se continuar, diz o que falta em cada uma
   const invalidas: string[] = [];
-  for (const m of maqs.filter(x => !(x.resumo as Record<string, unknown>)?.valida || !(x.resumo as Record<string, unknown>)?.gt_obra)) {
+  const conferida = (r: Record<string, unknown> | null) => !!r?.valida && !!r.gt_obra && (!r.movel || !!r.trilho_m);
+  for (const m of maqs.filter(x => !conferida(x.resumo as Record<string, unknown>))) {
     const r = await calcular(tx, m.config as Record<string, unknown>);
     if (r.resumo.valida) {
       await tx`update estoque.projeto_maquinas set resumo = ${tx.json(r.resumo as postgres.JSONValue)}, pecas = ${tx.json(r.pecas as postgres.JSONValue)} where id = ${m.id}`;
@@ -451,6 +471,12 @@ const MODOS: Record<string, Modo> = {
     if (acao.id === "aprovacao" || acao.id === "aprovar") {
       const trava = await travaDoPreco(tx, Number(pr.id));
       if (trava) throw new Recusa(`a proposta não segue por causa do preço. ${trava}`);
+      const ult = await ultimaRevisao(tx, Number(pr.id)), ficha = await fichaDaRevisao(tx, ult);
+      if (ficha?.faltam.length) throw new Recusa(`faltam ${ficha.faltam.length} respostas em Condições: ${ficha.faltam.slice(0, 5).map(x => x.rotulo).join("; ")}${ficha.faltam.length > 5 ? "…" : ""}`);
+      // O padrão aceito vira resposta gravada: mudar o padrão depois não muda a proposta
+      for (const i of (ficha?.itens || []).filter(x => x.situacao === "padrao")) {
+        await tx`insert into estoque.projeto_ficha (revisao_id, linha_id, resposta, origem, atualizado_por) values (${ult!.id}, ${i.id}, ${i.valor}, 'padrao', ${c.usuario}) on conflict do nothing`;
+      }
     }
     if (acao.id === "sem_mudanca") { await confirmarSemMudanca(tx, c, Number(pr.id)); return { id: Number(pr.id), novo: null }; }
     const obra = await obraEcliente(tx, Number(pr.obra_id));
@@ -529,8 +555,9 @@ const MODOS: Record<string, Modo> = {
                             and (${pode(c, "comercial")} or acao not in ('acompanhamento', 'acao_concluida')) order by em desc limit 50`;
     const comercial = pode(c, "comercial");
     const crm = comercial ? await dadosCrm(tx, pr, obra) : null;
+    const ficha = comercial ? await fichaDaRevisao(tx, revs[revs.length - 1] || null) : null;
     return {
-      crm, hoje: hojeBR(),
+      crm, hoje: hojeBR(), condicoes: ficha && { faltam: ficha.faltam, fora: ficha.fora },
       projeto: { ...limparProjeto(pr, comercial), id: Number(pr.id), obra_id: Number(pr.obra_id) }, obra,
       revisoes: revs.map(r => ({ ...r, id: Number(r.id),
         cenarios: cens.filter(x => Number(x.revisao_id) === Number(r.id)).map(x => ({ ...x, id: Number(x.id),
@@ -538,6 +565,44 @@ const MODOS: Record<string, Modo> = {
       historico: hist, podeAnotar: podeVer(c) && !ENCERRADAS.includes(pr.etapa), podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
       podeRevisar: pode(c, "engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
     };
+  },
+
+  // Condições da proposta: perguntas do escopo que não mexem no preço. Só o Comercial (são termos comerciais).
+  async ficha_abrir(tx, p, c) {
+    exigir(c, "comercial");
+    const [rev] = await tx`select r.*, p.etapa, p.obra_id from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id
+      where ${p.revisao_id != null ? tx`r.id = ${int(p.revisao_id)}` : tx`p.id = ${int(p.projeto_id)}`} order by r.numero desc limit 1`;
+    if (!rev) throw new Recusa("revisão não existe");
+    const f = (await fichaDaRevisao(tx, rev))!, ult = await ultimaRevisao(tx, Number(rev.projeto_id));
+    // Última proposta do mesmo cliente com respostas: serve de ponto de partida
+    const [ant] = await tx`select r.id, r.numero, p.proposta_numero, o.nome obra from estoque.projetos p join estoque.clientes o on o.id = p.obra_id
+        join lateral (select * from estoque.projeto_revisoes x where x.projeto_id = p.id order by x.numero desc limit 1) r on true
+      where p.id <> ${rev.projeto_id} and coalesce(o.pai_id, o.id) = (select coalesce(pai_id, id) from estoque.clientes where id = ${rev.obra_id})
+        and exists (select 1 from estoque.projeto_ficha f where f.revisao_id = r.id) order by p.id desc limit 1`;
+    const respAnt = ant ? Object.fromEntries((await tx`select linha_id, resposta from estoque.projeto_ficha where revisao_id = ${ant.id}`).map(r => [r.linha_id, r.resposta])) : null;
+    return { itens: f.itens, faltam: f.faltam, fora: f.fora, revisao: Number(rev.numero), podeEditar: EDITAVEL.includes(String(rev.etapa)) && Number(ult!.id) === Number(rev.id),
+             anterior: ant ? { titulo: `${ant.obra}, proposta ${ant.proposta_numero}`, respostas: respAnt } : null };
+  },
+  async ficha_salvar(tx, p, c) {
+    exigir(c, "comercial");
+    const [rev] = await tx`select r.*, p.etapa from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id where r.id = ${int(p.revisao_id)} for update of p`;
+    if (!rev) throw new Recusa("revisão não existe");
+    if (!EDITAVEL.includes(String(rev.etapa))) throw new Recusa(`a proposta está em ${rotuloEtapa(String(rev.etapa))}: as condições só mudam se ela for devolvida`);
+    if (Number((await ultimaRevisao(tx, Number(rev.projeto_id)))!.id) !== Number(rev.id)) throw new Recusa("só a última revisão pode mudar");
+    const pedido = (p.respostas && typeof p.respostas === "object" ? p.respostas : {}) as Record<string, unknown>, ids = Object.keys(pedido);
+    if (!ids.length) throw new Recusa("nada para salvar");
+    const linhas = await tx`select * from estoque.ficha_linhas where ativo and id = any(${ids})`, origem = p.origem === "anterior" ? "anterior" : "digitada";
+    for (const id of ids) {
+      const l = linhas.find(x => x.id === id);
+      if (!l) { if (origem === "anterior") continue; throw new Recusa("pergunta não existe mais: recarregue a tela"); }
+      const { valor, erro } = lerResposta(l, pedido[id]);
+      if (erro) { if (origem === "anterior") continue; throw new Recusa(erro); }
+      if (valor == null) await tx`delete from estoque.projeto_ficha where revisao_id = ${rev.id} and linha_id = ${id}`;
+      else await tx`insert into estoque.projeto_ficha (revisao_id, linha_id, resposta, origem, atualizado_por) values (${rev.id}, ${id}, ${valor}, ${origem}, ${c.usuario})
+                    on conflict (revisao_id, linha_id) do update set resposta = excluded.resposta, origem = excluded.origem, atualizado_por = excluded.atualizado_por, atualizado_em = now()`;
+    }
+    const f = (await fichaDaRevisao(tx, rev))!;
+    return { itens: f.itens, faltam: f.faltam, fora: f.fora };
   },
 
   // Acompanhamento da proposta (Comercial). Só muda o que vier no pedido.
@@ -680,7 +745,7 @@ const MODOS: Record<string, Modo> = {
     const numero = ult ? Number(ult.numero) + 1 : 1;
     // copiar: false = em branco (Cenário 1 vazio); sem o campo copia a última, como o app antigo esperava
     const origem = ult && p.copiar !== false ? ult : null;
-    const rev = await criarRevisao(tx, c, Number(pr.id), numero, txt(p.obs), origem ? Number(origem.id) : null);
+    const rev = await criarRevisao(tx, c, Number(pr.id), numero, txt(p.obs), origem ? Number(origem.id) : null, ult ? Number(ult.id) : null);
     await tx`update estoque.projetos set status = 'em_engenharia', etapa = 'aguardando_engenharia', atualizado_em = now(),
                etapa_em = case when etapa = 'aguardando_engenharia' then etapa_em else now() end where id = ${pr.id}`;
     if (pr.etapa === "elaboracao") {

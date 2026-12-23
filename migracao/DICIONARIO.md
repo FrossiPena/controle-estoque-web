@@ -132,6 +132,24 @@ Ajustes do acompanhamento comercial
 - `atualizado_por` texto
 - `atualizado_em` data e hora, obrigatório
 
+### ficha_linhas
+perguntas das condições da proposta, com o padrão da empresa e onde cada uma aparece
+
+- `id` texto, **chave**
+- `ordem` inteiro, obrigatório
+- `bloco` texto, obrigatório
+- `rotulo` texto, obrigatório
+- `tipo` texto, obrigatório
+- `opcoes` texto[], obrigatório
+- `outro` sim/não, obrigatório
+- `padrao` texto
+- `obrigatoria` sim/não, obrigatório
+- `se` jsonb, obrigatório
+- `nota` texto
+- `na_proposta` texto
+- `na_as` texto
+- `ativo` sim/não, obrigatório
+
 ### iss_cargas
 Data-base da tabela de ISS
 
@@ -199,6 +217,16 @@ Tempo em cada etapa do Kanban
 - `etapa` texto, obrigatório
 - `entrou_em` data e hora, obrigatório
 - `saiu_em` data e hora
+
+### projeto_ficha
+respostas das condições, por revisão da proposta (só o que foi respondido ou aceito na aprovação)
+
+- `revisao_id` inteiro, **chave** → `projeto_revisoes.id`
+- `linha_id` texto, **chave** → `ficha_linhas.id`
+- `resposta` texto, obrigatório
+- `origem` texto, obrigatório
+- `atualizado_por` texto, obrigatório
+- `atualizado_em` data e hora, obrigatório
 
 ### projeto_log
 Histórico da proposta até a v7.10

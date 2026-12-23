@@ -59,7 +59,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     const ev = baseDe(pedido);
     const mc = G.montarComLimite(pedido, { pecas: porCod, base: ev.base, baseFalta: ev.falta }, limites), { config, pilha, erros } = mc;
     const v = G.validarPilha(pilha, { torresAceitas: ["21HC290", "256HC"], telescopagem: !!config.telescopagem, gaiola: config.gaiola ? porCod[config.gaiola] : null, ancorada: !!config.ancorada, semTorreBase: !!config.sem_torre_base });
-    v.erros.unshift(...erros); v.informe.push(...G.faltaQuadro(config)); if (config.modelo) v.informe.push(...G.faltaGt(config, ["GT-09", "GT-13"]));
+    v.erros.unshift(...erros); v.informe.push(...G.faltaQuadro(config), ...G.faltaTrilho(config, ev.base)); if (config.modelo) v.informe.push(...G.faltaGt(config, ["GT-09", "GT-13"]));
     if (!config.modelo) v.informe.unshift("escolha o modelo da grua");
     if (config.lanca_m == null) v.informe.unshift("escolha a lança");
     v.valida = !v.erros.length && !v.informe.length;
@@ -333,7 +333,10 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await naConf("escolha a versão da base");
     assert.deepStrictEqual(await page.$$eval("#pj-base-versao option", l => l.map(o => o.textContent)),
       ["Escolha a versão", "estacionária (útil 4,3 m)", "sobre trilho (útil 4,95 m)"]);
-    await page.selectOption("#pj-base-versao", "estacionária"); await completa(); await vista("resumo");
+    // Sobre trilho pede os metros; estacionária não
+    assert.strictEqual(await page.locator("#pj-trilho").count(), 0); await page.selectOption("#pj-base-versao", "sobre trilho"); await naConf("informe os metros de trilho");
+    await page.fill("#pj-trilho", "24"); await page.press("#pj-trilho", "Tab"); await completa(); await vista("resumo"); assert.match(await texto("#pj-resultado"), /Trilho\s*24 m/);
+    await passo("Base e apoio"); await page.selectOption("#pj-base-versao", "estacionária"); await page.waitForFunction(() => !document.getElementById("pj-trilho")); await altura("22,9 m"); await completa(); await vista("resumo");
     const res = await texto("#pj-resultado");
     assert.match(res, /Altura até o topo da torre\s*20,85 m/);
     assert.strictEqual(await numeros(), "Altura do gancho 22,9 m Torres 1 de 9 Lança 75 m"); await naConf("Torres: 1 de 9 .*dentro do limite"); await passo("Torres e adaptadores");
@@ -378,7 +381,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     await page.selectOption("#pj-torre-base", "C028047337111");
     // Desenho e gráfico na conferência; a curva é escolha da Engenharia; passar o mouse lê a carga
     await vista("desenho");
-    await page.waitForSelector("#pj-desenho .pj-svg svg use");
+    await page.waitForFunction(() => document.querySelector("#pj-desenho .pj-svg svg use") && /altura do gancho 22,9 m/.test(document.getElementById("pj-desenho").innerText));
     assert.match(await texto("#pj-desenho"), /altura do gancho 22,9 m[\s\S]*Sem desenho no catálogo[\s\S]*Carro inferior 256HC/);
     await vista("carga"); assert.match(await texto("#pj-carga"), /escolha a curva de carga/);
     await page.selectOption("#pj-curva", "2");

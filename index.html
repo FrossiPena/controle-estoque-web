@@ -4,11 +4,11 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="app-version" content="v7.12.0" />
+  <meta name="app-version" content="v7.13.0" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Controle de Estoque</title>
-  <link rel="stylesheet" href="style.css?v=7.12.0" />
-  <link rel="stylesheet" href="projetos.css?v=7.12.0" />
+  <link rel="stylesheet" href="style.css?v=7.13.0" />
+  <link rel="stylesheet" href="projetos.css?v=7.13.0" />
   <script src="https://unpkg.com/html5-qrcode"></script>
 </head>
 
@@ -932,6 +932,7 @@
           <button type="button" data-tab="detalhe">Resumo</button>
           <button type="button" data-tab="maquina">Máquinas</button>
           <button type="button" data-tab="preco" hidden>Preço</button>
+          <button type="button" data-tab="condicoes" hidden>Condições</button>
         </nav>
       </header>
       <p id="pj-status" class="secao-info" role="status"></p>
@@ -1007,6 +1008,12 @@
           <p id="pr-sub" class="secao-info"></p>
           <div id="pr-corpo"></div>
         </section></div>
+        <aside class="pc-lado" aria-label="Conferência"><section id="pr-espelho" class="pc-painel"></section><section id="pr-interno" class="pc-painel pc-escuro" hidden></section></aside>
+      </div>
+      <div id="pj-condicoes" class="pc-3" hidden>
+        <nav class="pc-lat" aria-label="Blocos"><div id="cd-blocos" class="pc-lista"></div></nav>
+        <div class="pc-meio"><section id="cd-corpo" class="pc-painel"></section></div>
+        <aside class="pc-lado" aria-label="Conferência"><section id="cd-lado" class="pc-painel"></section></aside>
       </div>
       <div id="pj-clientes" class="pc-3" hidden>
         <nav class="pc-lat pc-lat-larga" aria-label="Clientes">
@@ -1126,8 +1133,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=7.12.0"></script>
-  <script src="projetos.js?v=7.12.0"></script>
+  <script src="app.js?v=7.13.0"></script>
+  <script src="projetos.js?v=7.13.0"></script>
 </body>
 </html>
 

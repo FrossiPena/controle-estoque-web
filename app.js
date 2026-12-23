@@ -1,3 +1,5 @@
+// v7.13.0 - Preço em duas partes (contrato e máquina), com Real ou Cliente e o espelho do que o cliente lê; aba Condições (perguntas do escopo que não mexem no preço);
+//          metros de trilho no configurador. Funções romaneio v3.1, projetos v2.1 e precos v1.2.
 // v7.12.0 - Área de trabalho para PC do Comercial e da Engenharia: quadro com a proposta ao lado, resumo, configurador em passos com a conferência à vista, GT da obra e
 //          clientes e obras numa tela só. Código em projetos.js e projetos.css. Funções romaneio v3.1 e projetos v2.0.
 // v7.11.0 - Alicerce de ERP: cadastro de Gruas (frota: série, ano, situação, empresa, Sapiens), modelo e GT ligados por chave no banco, e "Quem mudou o quê" em
@@ -124,7 +126,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.12.0";
+const APP_VERSION = "v7.13.0";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.

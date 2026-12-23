@@ -1,4 +1,4 @@
-/* projetos_v7.12.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
+/* projetos_v7.13.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
 .pj-abas{ display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pj-aba{ background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; padding: 6px 12px; border-radius: 999px; }
 .pj-aba.ativa{ background: #0c447c; color: #fff; }
@@ -285,3 +285,15 @@ body.pc-modo .app-footer{ color: #4a5872; }
 body.pc-modo .sidebar:not(.open){ box-shadow: none; }
 /* tela pequena: só o aviso. As telas de celular (inventário, romaneio, consulta) não mudam */
 @media (max-width: 899px){ .pc-aviso{ display: block; } .pc-bar, .pc-corpo{ display: none; } }
+
+/* ===== v7.13.0: preço do contrato e da máquina ===== */
+.pc-escuro{ background: #071a3a; color: #fff; } .pc-escuro h4{ color: #fff; } .pc-escuro p{ margin: 4px 0 0; } .pr-tot{ font-weight: 700; } .pc-escuro .pc-aviso-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; }
+.pr-grade{ display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 16px; align-items: end; } .pc .pr-form .pj-etapa{ display: block; }
+.pr-quem{ font-size: 14px; } .pr-quem td{ vertical-align: middle; } .pr-quem td:first-child{ width: 36%; } .pr-quem select{ max-width: 320px; } .pc-seg.pr-aberto{ border-color: #b45309; box-shadow: 0 0 0 1px #b45309; } .pr-quem .pj-campo{ margin: 0; max-width: 240px; }
+.pj-tabela.pr-quem td:nth-child(n), .pj-tabela.pr-quem th:nth-child(n){ text-align: left; }
+.pr-esp{ border-top: 1px solid #d5ddea; padding: 8px 0; } .pr-esp p{ margin: 2px 0 0; } .pr-esp-l{ display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; } .pr-esp-l small{ display: block; color: #4a5872; font-size: 13px; } .pr-esp-l > span:last-child{ white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pr-corpo > .pj-acoes{ padding-left: 0; }
+.cd-tab{ font-size: 14px; } .cd-tab td{ vertical-align: middle; } .cd-tab td:first-child{ width: 44%; } .cd-tab td:last-child{ width: 19%; } .cd-tab small{ display: block; color: #4a5872; font-size: 13px; } .pj-tabela.cd-tab td:nth-child(n), .pj-tabela.cd-tab th:nth-child(n){ text-align: left; }
+.cd-tab select, .cd-tab input{ width: 100%; max-width: 340px; } .cd-tab input + input, .cd-tab select + input{ margin-top: 6px; } .cd-tab [hidden]{ display: none; }
+.cd-sit{ display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 13px; background: #e3f1e6; color: #0d3d1c; } .cd-falta{ background: #ffd27a; color: #2b1c00; } .cd-fora{ background: #dfe8ff; color: #0b2f8a; } .cd-opcional{ background: #eef1f6; color: #37445c; }
+#cd-lado .pc-aviso-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; }

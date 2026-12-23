@@ -7,7 +7,7 @@ const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
-module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis = ["comercial"], maquinas, etapa = "elaboracao", largura = 1366, trava = () => "" }) {
+module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis = ["comercial"], maquinas, etapa = "elaboracao", largura = 1366, trava = () => "", prj = {} }) {
   const sh = n => import(pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared", n)).href);
   const { telasDoUsuario, cadastrosDoUsuario } = await sh("acesso.mjs"), K = await sh("kanban.mjs");
   const servidor = http.createServer((req, res) => {
@@ -21,12 +21,13 @@ module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis
   const PRJ = {
     me, notificacoes_listar: () => ({ notificacoes: [], naoLidas: 0 }),
     projetos_listar: () => ({ etapas: K.ETAPAS, colunasEng: K.COLUNAS_ENG, projetos: [{ ...S.pr, obra: obra.nome, cliente: obra.cliente, irmaos: [], alertas: [], colunaEng: K.colunaEngenharia(S.pr), acoes: K.acoesDoCartao(S.pr, S.papeis) }], obras: [], podePedir: com(), podeEditar: S.papeis.includes("engenharia") }),
-    projeto_abrir: () => ({ crm: null, projeto: S.pr, obra, historico: [], podeEditar: false, podeAnotar: false, podeRevisar: false, etapas: K.ETAPAS, acoes: K.acoesDoCartao(S.pr, S.papeis),
+    projeto_abrir: () => ({ crm: null, condicoes: prj.condicoes?.() ?? null, projeto: S.pr, obra, historico: [], podeEditar: false, podeAnotar: false, podeRevisar: false, etapas: K.ETAPAS, acoes: K.acoesDoCartao(S.pr, S.papeis),
       revisoes: [{ id: 2, numero: 1, status: "confirmada", confirmado_por: "eng", confirmado_em: new Date().toISOString(), criado_em: new Date().toISOString(), cenarios: [{ id: 2, numero: 1, nome: "Cenário 1", maquinas }] }] }),
     cartao_mover: p => {
       const t = ["aprovacao", "aprovar"].includes(p.acao) ? trava() : ""; if (t) return { ok: false, error: "a proposta não segue por causa do preço. " + t };
       const r = K.aplicarAcao(S.pr, p.acao, p.texto || "", S.papeis, p.campos || {}, "2026-12-22"); if (!r.mudancas) return { ok: false, error: r.erro }; Object.assign(S.pr, r.mudancas); return { id: 10 };
     },
+    ...prj,
   };
   await new Promise(r => servidor.listen(0, r));
   const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: largura, height: 844 }, acceptDownloads: true });
@@ -42,7 +43,7 @@ module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis
     manda(!o ? { ok: false, error: "modo " + p.modo } : o.ok === false ? o : { ok: true, ...o });
   });
   await rotaGoogle(ctx);
-  const page = await ctx.newPage(), erros = []; page.on("pageerror", e => erros.push(e.message)); page.on("dialog", d => d.type() === "prompt" ? d.accept(S.resposta || "") : d.accept());
+  const page = await ctx.newPage(), erros = []; page.on("pageerror", e => erros.push(e.message)); page.on("dialog", d => d.type() === "prompt" ? d.accept(S.resposta || "") : S.confirma === false ? d.dismiss() : d.accept());
   await page.goto(`http://localhost:${servidor.address().port}/index.html`);
   const projetos = async () => { await page.evaluate(() => showScreen("projetos")); await page.waitForSelector(".kb-card", { state: "attached" }); };
   return { page, S, erros, projetos, async abrirProjeto() { await projetos(); await page.evaluate(() => abrirProjeto(10)); await page.waitForSelector("#pj-detalhe:not([hidden]) .pj-maq"); }, async fechar() { await b.close(); servidor.close(); } };

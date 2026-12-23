@@ -222,6 +222,7 @@ export function resumoMaquina(config, validacao, base, gancho_m = null, limite =
     gancho_m: validacao.altura_m == null || gancho_m == null ? null : Math.round((validacao.altura_m + Number(gancho_m)) * 1000) / 1000,
     ancorada: !!config.ancorada, base: config.base || "", base_rotulo: base?.rotulo || config.base || "", base_variante: base?.variante || "", tipo_base: base?.tipo || null,
     movel: base ? (base.movel == null ? null : !!base.movel) : null, telescopagem: telesc,
+    ...(base?.movel && Number(config.trilho_m) > 0 ? { trilho_m: Number(config.trilho_m) } : {}),
     valida: validacao.valida, pendencias: validacao.erros.length + validacao.informe.length,
     pendencias_lista: [...validacao.erros, ...validacao.informe],
     ...(limite ? { torres: limite } : {}),
@@ -236,6 +237,9 @@ export function faltaGt(config, gts = null) {
   if (gts && !gts.includes(gt)) return [`a ${gt} não é deste modelo ou não está disponível: escolha outra`];
   return String(config.gt_motivo || "").trim() ? [] : [`diga por que a ${gt} foi escolhida`];
 }
+
+// Base sobre trilho: os metros são da Engenharia; o preço, a proposta e a AS leem daqui
+export const faltaTrilho = (config, base) => (base?.movel && !(Number(config.trilho_m) > 0) ? ["informe os metros de trilho (base sobre trilho)"] : []);
 
 // Grua automontável (71 k, 81 k, 120 k): sem torre por elementos e com base própria. A lança sai da lista do modelo e a altura do gancho é a do catálogo, informada pela
 // Engenharia (não há de onde calcular). Mesmo formato de validação e resumo das outras, para o projeto, o preço e a aprovação não precisarem saber a diferença.
