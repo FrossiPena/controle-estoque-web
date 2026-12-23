@@ -6,6 +6,7 @@ const assert = require("assert");
 const http = require("http"), fs = require("fs"), path = require("path");
 const { pathToFileURL } = require("url");
 const { chromium } = require("playwright");
+const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -116,14 +117,13 @@ const servidor = http.createServer((req, res) => {
   const b = await chromium.launch();
   try {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
-    await ctx.addInitScript(() => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify({ user: "real", pass: "x" })); });
+    await ctx.addInitScript(g => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify(g)); }, GUARDADO("real"));
     await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
-    await ctx.route("https://script.google.com/**", r => r.fulfill({ body: JSON.stringify({ ok: true, version: "mock", gts: [] }), contentType: "application/json" }));
     await ctx.route("https://*.supabase.co/**", r => {
       const req = r.request(), u = new URL(req.url());
       const cab = { "Access-Control-Allow-Origin": "*" };
       if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
-      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok", expires_in: 3600 }) });
+      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(TOKEN()) });
       if (u.pathname === "/functions/v1/romaneio") {
         const p = JSON.parse(req.postData());
         S.chamadas.push(p);
@@ -134,6 +134,7 @@ const servidor = http.createServer((req, res) => {
       r.fulfill({ status: 404, body: "" });
     });
 
+    await rotaGoogle(ctx);
     const page = await ctx.newPage();
     const erros = [];
     page.on("pageerror", e => erros.push(e.message));

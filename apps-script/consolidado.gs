@@ -1,4 +1,7 @@
-// v4.13 - Consolidado WebApp
+// v4.14 - Consolidado WebApp
+// Login único: aceita o intermediário do Supabase (doPost com a chave MESTRE e o nome de quem está logado). O jeito antigo
+//   (user + pass na propriedade USUARIOS) continua até a lista ser apagada.
+// v4.13
 // exata e patrimonio_por_h passam a considerar a aba AJUSTE (peça incluída/substituída num GT).
 // v4.12
 // Usuário "consulta" (genérico, só leitura): compat_inserir e gravar_ajuste são recusados.
@@ -38,7 +41,7 @@
 // Modos: diag, login, gruas, exata, patrimonio_por_h, i_por_h, desc_pt, h_por_l,
 //        gruas_lista, gts_por_grua, lancas_grua, machinecards_por_gt
 
-const SCRIPT_VERSION = "v4.13";
+const SCRIPT_VERSION = "v4.14";
 const USUARIO_CONSULTA = "consulta";                     // login genérico só de leitura
 const MODOS_GRAVACAO = ["compat_inserir", "gravar_ajuste"];
 const TZ = "America/Sao_Paulo";
@@ -58,7 +61,19 @@ function doGet(e) {
     return json({ ok: true, version: SCRIPT_VERSION, mode });
   }
 
-  const usuario = auth_(params.user, params.pass);
+  return atender_(params, auth_(params.user, params.pass));
+}
+
+function doPost(e) {
+  let p = null;
+  try { p = JSON.parse((e && e.postData && e.postData.contents) || "{}"); } catch (err) { /* corpo que não é JSON: recusado abaixo */ }
+  if (!p || typeof p !== "object") return json({ ok:false, version: SCRIPT_VERSION, error:"JSON inválido" });
+  return atender_(p, usuarioDoPost_(p));
+}
+
+// Todos os modos (menos diag). "usuario" já conferido ("" = recusado)
+function atender_(params, usuario) {
+  const mode = String(params.mode || "").trim();
   if (!usuario) return json({ ok:false, auth:false, version: SCRIPT_VERSION, error:"acesso negado" });
   if (usuario === USUARIO_CONSULTA && MODOS_GRAVACAO.includes(mode)) {
     return json({ ok:false, semPermissao:true, version: SCRIPT_VERSION, error:"usuário de consulta não pode gravar" });
@@ -728,6 +743,22 @@ function chaveCodigoC_(v) {
 function json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Intermediário (função "google" do Supabase): manda por POST { mestre, usuario, mode, … }. A chave fica na propriedade MESTRE
+// (Configurações do projeto > Propriedades do script) e no Supabase; quem conferiu o login e o grupo foi o Supabase, e "usuario" é o nome
+// verdadeiro de quem está logado. Sem MESTRE, ou com menos de MESTRE_MIN caracteres, este caminho fica fechado.
+const MESTRE_MIN = 32;
+function usuarioDoMestre_(p) {
+  const chave = String(PropertiesService.getScriptProperties().getProperty("MESTRE") || "").trim();
+  if (chave.length < MESTRE_MIN || String(p.mestre || "") !== chave) return "";
+  const u = String(p.usuario || "").trim().toLowerCase();
+  return /^[a-z0-9._-]{1,60}$/.test(u) ? u : "";
+}
+
+// POST com "mestre" = intermediário; sem ele = jeito antigo (usuário e senha da propriedade USUARIOS), só durante a troca do login
+function usuarioDoPost_(p) {
+  return p.mestre !== undefined ? usuarioDoMestre_(p) : auth_(p.user, p.pass);
 }
 
 // Valida user/pass contra a propriedade USUARIOS ("nome:senha" por linha).

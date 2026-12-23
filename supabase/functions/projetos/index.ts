@@ -1,3 +1,4 @@
+// projetos v1.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // projetos v1.7 - Equipamento de telescopagem (acessorio_conjuntos tipo equipamento_telescopagem): a gaiola puxa as outras peças dele. Busca de
 //                 "Outras peças" separa pela família da torre (motivoOpcional) (v7.5.1). Proposta com preço em rascunho ou pendente
 //                 não vai para a aprovação (v7.6.0, travaDoPreco).
@@ -22,11 +23,11 @@ import { chaveCodigo } from "../_shared/configurador.mjs";
 import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
 import { montarPilha, validarPilha, resumoMaquina, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
-import { telasDoUsuario, ehAdmin } from "../_shared/acesso.mjs";
+import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v1.7";
+const VERSION = "projetos-v1.8";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -879,7 +880,8 @@ Deno.serve(async (req) => {
   const { data, error } = token ? await auth.auth.getUser(token) : { data: null, error: true };
   const user = data?.user;
   if (error || !user) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });
-  const usuario = String(user.email || "").split("@")[0].toLowerCase();
+  const usuario = usuarioDoEmail(user.email);
+  if (!usuario) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });   // conta de fora do domínio do app
   const papeis = usuario === "consulta" ? ["consulta"]
     : (await sql`select papel from estoque.usuario_papeis where usuario = ${usuario}`).map(r => r.papel);
   const c: Ctx = { usuario, papeis };

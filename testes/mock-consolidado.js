@@ -25,6 +25,8 @@ let notas = [];
 // Linha da MachineCards: H código 9, I descrição, K ID, L Código C, M GT
 const mcRow = (h, k, l, m, desc) => { const r = Array(13).fill(""); r[7] = h; r[8] = desc || ""; r[10] = k; r[11] = l; r[12] = m; return r; };
 
+const CHAVE = "chave-de-teste-com-mais-de-32-caracteres";
+
 function criarMock(relacaoJson = process.env.RELACAO_JSON || path.join(__dirname, "fixtures", "relacao-mini.json")) {
   notas = [];
   const mc = [Array(13).fill("cab"),
@@ -50,9 +52,10 @@ function criarMock(relacaoJson = process.env.RELACAO_JSON || path.join(__dirname
   const R = JSON.parse(fs.readFileSync(relacaoJson, "utf8"));
   const relSheets = Object.entries(R).map(([n, r]) => sheet(n, r));
   const rel = { getSheets: () => relSheets };
+  const props = { USUARIOS: "real:x,consulta:y", MESTRE: CHAVE };
   const ctx = {
     ContentService: { createTextOutput: t => ({ setMimeType: () => JSON.parse(t) }), MimeType: { JSON: 1 } },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: () => "real:x,consulta:y" }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null }) },
     SpreadsheetApp: { openById: () => rel, getActiveSpreadsheet: () => ativa, flush() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     Utilities: { formatDate: () => "2026-10-28 15:00:00" },
@@ -61,10 +64,12 @@ function criarMock(relacaoJson = process.env.RELACAO_JSON || path.join(__dirname
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "apps-script", "consolidado.gs"), "utf8"), ctx);
   return {
-    q: (p) => ctx.doGet({ parameter: Object.assign({ user: "real", pass: "x" }, p) }),
+    q: (p) => ctx.doGet({ parameter: Object.assign({ user: "real", pass: "x" }, p) }),              // jeito antigo
+    post: (p) => ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ mestre: CHAVE, usuario: "real" }, p)) } }),   // intermediário
+    props,
     abas, relSheets, notas: () => notas,
     aba: (nome) => relSheets.find(s => s.getName() === nome),
   };
 }
 
-module.exports = { criarMock };
+module.exports = { criarMock, CHAVE };

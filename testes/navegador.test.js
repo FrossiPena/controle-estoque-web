@@ -1,11 +1,12 @@
 // Teste do app no navegador (Playwright), com os Apps Scripts simulados:
 //   node testes/navegador.test.js
-// Sobe um servidor local para index.html/app.js/style.css e intercepta script.google.com.
+// Sobe um servidor local para index.html/app.js/style.css e intercepta a função "google" (intermediário dos Apps Scripts).
 // Fluxo: Cadastro de peça inexistente → ajuste com pergunta "outro desenho?" → Equipamento.
 const assert = require("assert");
 const http = require("http"), fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { criarMock } = require("./mock-consolidado");
+const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json" };
@@ -23,7 +24,7 @@ const servidor = http.createServer((req, res) => {
   const b = await chromium.launch();
   try {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
-    await ctx.addInitScript(() => localStorage.setItem("ce_auth", JSON.stringify({ user: "real", pass: "x" })));
+    await ctx.addInitScript(g => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify(g)); }, GUARDADO());
     const page = await ctx.newPage();
     const erros = [];
     page.on("pageerror", e => erros.push(e.message));
@@ -38,24 +39,22 @@ const servidor = http.createServer((req, res) => {
       chaves: { "V.V.T.226.5100.60.60-02|2": { "5": 1900 }, "V.I.T.324.4000.0.0-01|1": { "6": 1899 }, "146000231|1103": { "5": 1901 } } };
     const PEDIDOS_LINHAS = [];
     await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
-    await ctx.route("https://script.google.com/**", r => {
-      const u = new URL(r.request().url()); const p = Object.fromEntries(u.searchParams);
-      const inventario = { log_mov: { ok: true, appended: true, row: 90, sheet: "Mov", dataHora: "x" }, ultimo_numinv: { ok: true, numInv: "5" }, inv_resumo: INV_RESUMO,
-        linhas_inv: { ok: true, itens: LINHAS.filter(l => String(p.numinvs || "").split(",").includes(l.numInv)), total: 0 } };
-      inventario.linhas_inv.total = inventario.linhas_inv.itens.length;
-      if (p.mode === "linhas_inv") PEDIDOS_LINHAS.push(p.numinvs);
-      const body = u.pathname.includes("AKfycbxClcs2") ? (inventario[p.mode] || { ok: true }) : m.q(p);
-      r.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
-    });
     // Supabase: só o login e o "me" (grupo admin, telas de acesso.mjs); o resto fora do ar (o Google segue funcionando)
     const { telasDoUsuario, cadastrosDoUsuario } = await import(require("url").pathToFileURL(require("path").join(__dirname, "..", "supabase", "functions", "_shared", "acesso.mjs")).href);
     await ctx.route("https://*.supabase.co/**", r => {
       const req = r.request(), u = new URL(req.url()), cab = { "Access-Control-Allow-Origin": "*" };
       if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
-      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok", expires_in: 3600 }) });
+      if (u.pathname === "/auth/v1/token") return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(TOKEN()) });
       if (u.pathname === "/functions/v1/romaneio" && JSON.parse(req.postData()).modo === "me") return r.fulfill({ headers: cab, contentType: "application/json",
         body: JSON.stringify({ ok: true, usuario: "real", papeis: ["admin"], telas: telasDoUsuario(["admin"]), cadastros: cadastrosDoUsuario(["admin"]) }) });
       r.fulfill({ status: 503, headers: cab, body: '{"ok":false}', contentType: "application/json" });
+    });
+    const diretos = await rotaGoogle(ctx, (destino, p) => {
+      const inventario = { log_mov: { ok: true, appended: true, row: 90, sheet: "Mov", dataHora: "x" }, ultimo_numinv: { ok: true, numInv: "5" }, inv_resumo: INV_RESUMO,
+        linhas_inv: { ok: true, itens: LINHAS.filter(l => String(p.numinvs || "").split(",").includes(l.numInv)), total: 0 } };
+      inventario.linhas_inv.total = inventario.linhas_inv.itens.length;
+      if (p.mode === "linhas_inv") PEDIDOS_LINHAS.push(p.numinvs);
+      return destino === "inventario" ? (inventario[p.mode] || { ok: true }) : m.post(p);
     });
     await page.goto(url);
 
@@ -206,7 +205,7 @@ const servidor = http.createServer((req, res) => {
     // G) usuário consulta: menu só Consulta e Equipamento, sem "+ Inserir compatível"
     const pc = await ctx.newPage();
     pc.on("pageerror", e => erros.push(e.message));
-    await pc.addInitScript(() => localStorage.setItem("ce_auth", JSON.stringify({ user: "consulta", pass: "y" })));
+    await pc.addInitScript(g => localStorage.setItem("ce_auth", JSON.stringify(g)), GUARDADO("consulta"));
     await pc.goto(url);
     const visiveis = await pc.$$eval(".nav button", bs => bs.filter(b => !b.hidden).map(b => b.dataset.screen));
     assert.deepStrictEqual(visiveis, ["consulta", "equipamento", "acessorios"]);
@@ -225,6 +224,7 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(await pc.locator(".eq-compat-btn").count(), 0);
     console.log("ok - usuário consulta: só Consulta e Equipamento, sem inserir compatível");
 
+    assert.deepStrictEqual(diretos, [], "o app não fala direto com o Google");
     assert.deepStrictEqual(erros, [], "erros de JavaScript na página");
     console.log("\nnavegador OK");
   } finally {

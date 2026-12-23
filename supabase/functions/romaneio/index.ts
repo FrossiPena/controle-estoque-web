@@ -1,3 +1,4 @@
+// romaneio v2.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // romaneio v2.7 - Cadastros → Clientes e obras: CNO da obra (v7.8.0, ISS por município).
 // romaneio v2.5 - grupos de acesso (v7.0.0): comercial, engenharia, ativo, logistica (+ admin, consulta), matriz em
 //                  _shared/acesso.mjs. "me" devolve telas e cadastros do usuário; expedicao/operacional → logistica,
@@ -40,11 +41,11 @@ import { createClient } from "@supabase/supabase-js";
 import { montarLista, distribuirVeiculos, chaveCodigo } from "../_shared/configurador.mjs";
 import { calcularDashboard, lancaMaxima, chaveInv, categoriasPorCodigo, statusPorCodigo, agruparTipos,
          PAINEIS_TIPOS } from "../_shared/dashboard.mjs";
-import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO } from "../_shared/acesso.mjs";
+import { telasDoUsuario, cadastrosDoUsuario, nivelCadastro, CADASTROS_GRUPO, usuarioDoEmail } from "../_shared/acesso.mjs";
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v2.7";
+const VERSION = "romaneio-v2.8";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -1301,7 +1302,8 @@ Deno.serve(async (req) => {
   const { data, error } = token ? await auth.auth.getUser(token) : { data: null, error: true };
   const user = data?.user;
   if (error || !user) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });
-  const usuario = String(user.email || "").split("@")[0].toLowerCase();
+  const usuario = usuarioDoEmail(user.email);
+  if (!usuario) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });   // conta de fora do domínio do app
   const papeis = usuario === "consulta" ? ["consulta"]
     : (await sql`select papel from estoque.usuario_papeis where usuario = ${usuario}`).map(r => r.papel);
   const c: Ctx = { usuario, papeis };

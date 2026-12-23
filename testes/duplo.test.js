@@ -6,6 +6,7 @@ const assert = require("assert");
 const http = require("http"), fs = require("fs"), path = require("path");
 const { chromium } = require("playwright");
 const { criarMock } = require("./mock-consolidado");
+const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -25,7 +26,7 @@ const servidor = http.createServer((req, res) => {
   const b = await chromium.launch();
 
   // Estado dos simulados (cada caso ajusta)
-  const S = { googleOk: true, supabaseFora: false, tokenVencido: 0, logins: [], espelho: [] };
+  const S = { googleOk: true, espelhoFora: false, tokenVencido: 0, logins: [], espelho: [] };
   const ate = async (cond, msg) => {
     for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 50));
     assert.ok(cond(), msg);
@@ -33,29 +34,16 @@ const servidor = http.createServer((req, res) => {
 
   try {
     const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
-    await ctx.addInitScript(() => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify({ user: "real", pass: "x" })); });
+    await ctx.addInitScript(g => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify(g)); }, GUARDADO());
     await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
-    await ctx.route("https://script.google.com/**", r => {
-      const u = new URL(r.request().url()); const p = Object.fromEntries(u.searchParams);
-      const inventario = {
-        log_mov: S.googleOk ? { ok: true, appended: true, row: 90, sheet: "Movimentacoes", dataHora: "2026-11-03 10:20:30" }
-                            : { ok: false, error: "servidor ocupado, nada foi gravado; tente de novo" },
-        clear_lin: { ok: true, cleared: true, row: Number(p.row) },
-        get_lin: { ok: true, row: Number(p.row), data: {} },
-        ultimo_numinv: { ok: true, numInv: "5" }, inv_resumo: { ok: true, numinvs: [], chaves: {} },
-      };
-      const body = u.pathname.includes("AKfycbxClcs2") ? (inventario[p.mode] || { ok: true }) : m.q(p);
-      r.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
-    });
     await ctx.route("https://*.supabase.co/**", r => {
       const req = r.request(), u = new URL(req.url());
-      if (S.supabaseFora) return r.fulfill({ status: 503, body: "indisponível" });
+      if (S.espelhoFora && u.pathname.endsWith("/espelho")) return r.fulfill({ status: 503, body: "indisponível" });
       if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" } });
       const cab = { "Access-Control-Allow-Origin": "*" };
       if (u.pathname === "/auth/v1/token") {
-        const corpo = JSON.parse(req.postData());
-        S.logins.push(corpo.email);
-        return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ access_token: "tok" + S.logins.length, expires_in: 3600 }) });
+        S.logins.push(u.searchParams.get("grant_type"));
+        return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(TOKEN(S.logins.length)) });
       }
       if (u.pathname === "/functions/v1/romaneio" && JSON.parse(req.postData()).modo === "me") return r.fulfill({ headers: cab, contentType: "application/json",
         body: JSON.stringify({ ok: true, usuario: "real", papeis: ["ativo"], telas: { consulta: "editar", equipamento: "editar", acessorios: "editar",
@@ -67,6 +55,16 @@ const servidor = http.createServer((req, res) => {
         return r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify({ ok: true, detalhe: corpo.modo }) });
       }
       r.fulfill({ status: 404, body: "" });
+    });
+    const diretos = await rotaGoogle(ctx, (destino, p) => {
+      const inventario = {
+        log_mov: S.googleOk ? { ok: true, appended: true, row: 90, sheet: "Movimentacoes", dataHora: "2026-11-03 10:20:30" }
+                            : { ok: false, error: "servidor ocupado, nada foi gravado; tente de novo" },
+        clear_lin: { ok: true, cleared: true, row: Number(p.row) },
+        get_lin: { ok: true, row: Number(p.row), data: {} },
+        ultimo_numinv: { ok: true, numInv: "5" }, inv_resumo: { ok: true, numinvs: [], chaves: {} },
+      };
+      return destino === "inventario" ? (inventario[p.mode] || { ok: true }) : m.post(p);
     });
 
     const page = await ctx.newPage();
@@ -95,7 +93,7 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(e.campo2, "1103");
     assert.strictEqual(e.obs, "obs teste");
     assert.strictEqual(e.token, "Bearer tok1");
-    assert.deepStrictEqual(S.logins, ["real@estoque.realguindastes.com"]);
+    assert.deepStrictEqual(S.logins, ["refresh_token"]);   // um só login para tudo: grupos, Google e espelho
     console.log("ok - registrar espelha a mesma linha, com login no Supabase");
 
     // B) Google recusou: nada vai para o Supabase
@@ -126,15 +124,14 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(S.espelho[3].token, "Bearer tok2");
     console.log("ok - token vencido: novo login e reenvio");
 
-    // E) Supabase fora do ar: o registro no Google segue normal; rodapé conta a falha
-    S.supabaseFora = true;
-    await page.evaluate(() => { SB.token = ""; });
+    // E) Função "espelho" fora do ar: o registro no Google segue normal; rodapé conta a falha
+    S.espelhoFora = true;
     await registrar("146000231", "1103");
     assert.match(await page.textContent("#status-msg"), /Registrado com sucesso/);
     await page.waitForFunction(() => /Supabase: 1 falha/.test(document.getElementById("app-footer").textContent));
     assert.strictEqual(await page.getAttribute("#net-status", "data-estado"), "pronto", "falha no Supabase não pinta o sinal do topo");
-    S.supabaseFora = false;
-    console.log("ok - Supabase fora do ar não atrapalha; rodapé mostra a falha");
+    S.espelhoFora = false;
+    console.log("ok - espelho fora do ar não atrapalha; rodapé mostra a falha");
 
     // F) Ajuste com outro desenho: espelho recebe a linha da AJUSTE e o compatível
     await page.evaluate(() => showScreen("cadastro"));
@@ -163,17 +160,18 @@ const servidor = http.createServer((req, res) => {
     assert.ok(aj.compat.linha > 3);
     console.log("ok - ajuste e compatível espelhados com a linha da AJUSTE");
 
-    // G) Usuário consulta: nunca chama o Supabase
+    // G) Usuário consulta: nunca grava no espelho
     const pc = await ctx.newPage();
     pc.on("pageerror", e2 => erros.push(e2.message));
-    await pc.addInitScript(() => localStorage.setItem("ce_auth", JSON.stringify({ user: "consulta", pass: "y" })));
-    const n = S.espelho.length + S.logins.length;
+    await pc.addInitScript(g => localStorage.setItem("ce_auth", JSON.stringify(g)), GUARDADO("consulta"));
+    const n = S.espelho.length;
     await pc.goto(url);
     await pc.evaluate(() => espelhar("log_mov", { row: 99 }));
     await pc.waitForTimeout(300);
-    assert.strictEqual(S.espelho.length + S.logins.length, n);
+    assert.strictEqual(S.espelho.length, n);
     console.log("ok - usuário consulta não grava no Supabase");
 
+    assert.deepStrictEqual(diretos, [], "o app não fala direto com o Google");
     assert.deepStrictEqual(erros, [], "erros de JavaScript na página");
     console.log("\nalimentação dupla OK");
   } finally {

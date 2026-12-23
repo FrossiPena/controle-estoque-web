@@ -16,7 +16,7 @@ espelho — o app funciona, mas o rodapé acusa falhas). Alternativa: publicar c
 Fazer a carga (4) e publicar **no mesmo dia**: linha registrada entre o download do .xlsx e a publicação não existe no
 Supabase, e foto/deletar dessa linha depois vira falha no `espelho_log`. Para reconciliar (a planilha é a referência
 nesta fase): `truncate` + novo .xlsx num horário tranquilo.
-Senha trocada no `USUARIOS` do Apps Script precisa ser trocada também no Supabase Auth.
+Desde a v7.9.0 o login é só o do Supabase Auth (ver "Login único" no `CLAUDE.md`): senha se troca só lá.
 
 ## 1. Banco (uma vez por projeto)
 SQL Editor → colar e rodar `supabase/migrations/20261103120000_estoque_inicial.sql`.
@@ -30,11 +30,10 @@ Não há segredo para cadastrar: `SUPABASE_DB_URL` e as chaves já vêm no ambie
 Conferir: `https://<projeto>.supabase.co/functions/v1/espelho?modo=diag` → `{"ok":true,"version":"espelho-v1.0",…}`.
 
 ## 3. Usuários
-Authentication → Sign In / Providers: desligar "Allow new users to sign up".
-Authentication → Users → Add user → Create new user, para cada nome do `USUARIOS` dos Apps Scripts:
-- e-mail `nome@estoque.realguindastes.com` (ex.: `fernando@estoque.realguindastes.com`), **mesma senha** do Apps Script,
-  "Auto Confirm User" marcado.
-- O usuário `consulta` não precisa ser criado (ele não grava).
+Authentication → Sign In / Providers: desligar "Allow new users to sign up" (**obrigatório**: ligado, qualquer pessoa cria conta).
+Authentication → Users → Add user → Create new user, para cada pessoa (não precisa mais cadastrar no Google):
+- e-mail `nome@estoque.realguindastes.com` (ex.: `fernando@estoque.realguindastes.com`), "Auto Confirm User" marcado.
+- O usuário `consulta` também precisa de conta (sem grupo: só lê).
 Se o painel recusar o domínio, trocar `SUPABASE_EMAIL_DOMINIO` no `app.js` por outro e criar com ele.
 
 ## 4. Carga inicial (planilhas → CSV)

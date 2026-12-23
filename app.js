@@ -1,3 +1,5 @@
+// v7.9.0 - Login único: o app entra só pelo Supabase e guarda a sessão, nunca a senha. As planilhas e as fotos do Google passam pelo intermediário
+//          (função "google"), que confere o login e o grupo e grava com o nome de quem está logado. Scripts v5.11-inv e v4.14 (chave MESTRE).
 // v7.8.0 - ISS por município: o CNO da obra (sim / não / não sei, guardado na obra) decide o código de serviço e a alíquota da cidade; não sei = a maior, "ISS a confirmar"
 //          na aprovação. Tabela do governo com data-base, corrigível pelo Comercial com fonte e histórico. Função romaneio v2.7 (CNO no cadastro da obra).
 // v7.7.0 - Preço: a conta aberta em duas vistas, Mapa (caixas que abrem, com o sinal de cada operação) e Conta detalhada (itemizada, com origem e peso); o administrador
@@ -116,13 +118,12 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v7.8.0";
+const APP_VERSION = "v7.9.0";
 
-const ENDPOINT_CONSULTA =
-  "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxE5uwmWek7HDPlBh1cD52HPDsIREptl31j-BTt2wXWaoj2KxOYQiVXmHMAP0PiDjeT/exec";
-
-const ENDPOINT_REGISTRO =
-  "https://script.google.com/a/macros/realguindastes.com/s/AKfycbxClcs2PLsAt7RjwMxV-ThLMVevpPesjnyH1rDrse6ORbPNgbP4-xAOSuq5O1xIWZ2j/exec";
+// Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
+// "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.
+const ENDPOINT_CONSULTA = "google:consolidado";
+const ENDPOINT_REGISTRO = "google:inventario";
 
 // Supabase (migração, fase 1): gravações aceitas pelo Apps Script são repetidas na função "espelho".
 // false = desliga o espelho (o app volta a usar só o Google).
@@ -276,28 +277,35 @@ function logDebug(msg) {
 }
 
 /* =========================
-   LOGIN (usuário + senha por pessoa, validados nos Apps Scripts)
+   LOGIN (Supabase Auth: usuário "fernando" = fernando@SUPABASE_EMAIL_DOMINIO)
+   Fica guardado só o nome e o código de renovação da sessão (refresh token), nunca a senha.
 ========================= */
 
 const AUTH_KEY = "ce_auth";
-let AUTH = { user:"", pass:"" };
+let AUTH = { user:"", refresh:"" };
+let AVISO_LOGIN = "";
 
-function carregarAuth() {
+function lerAuthGuardado() {
   try {
     const j = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
-    if (j && j.user && j.pass) AUTH = { user:String(j.user), pass:String(j.pass) };
-  } catch {}
+    return j && j.user ? j : null;
+  } catch { return null; }
+}
+
+function carregarAuth() {
+  const j = lerAuthGuardado();
+  if (j && j.refresh) { AUTH = { user:String(j.user), refresh:String(j.refresh) }; return; }
+  if (j) {   // até a v7.8.0 ficava usuário e senha no aparelho: apaga
+    try { localStorage.removeItem(AUTH_KEY); } catch {}
+    AVISO_LOGIN = "O login mudou: entre com a sua senha do Supabase.";
+  }
 }
 
 function salvarAuth() {
   try { localStorage.setItem(AUTH_KEY, JSON.stringify(AUTH)); } catch {}
 }
 
-function authParams() {
-  return `&user=${encodeURIComponent(AUTH.user)}&pass=${encodeURIComponent(AUTH.pass)}`;
-}
-
-// Login genérico só de leitura: vê Consulta ítem e Equipamento (os Apps Scripts recusam as gravações)
+// Login genérico só de leitura: vê Consulta ítem e Equipamento (o intermediário e os Apps Scripts recusam as gravações)
 function ehUsuarioConsulta() {
   return AUTH.user.trim().toLowerCase() === "consulta";
 }
@@ -353,7 +361,10 @@ function mostrarLogin(msg) {
 }
 
 function sair(msg) {
-  AUTH = { user:"", pass:"" };
+  if (SB.token) {   // encerra só a sessão deste aparelho; se falhar, ela já saiu daqui de qualquer jeito
+    fetch(`${SUPABASE_URL}/auth/v1/logout?scope=local`, { method: "POST", headers: { apikey: SUPABASE_CHAVE, Authorization: `Bearer ${SB.token}` } }).catch(() => {});
+  }
+  AUTH = { user:"", refresh:"" };
   SB.token = ""; PJ.lista = null; PJ.quadro = null; limparPrecos();
   Object.assign(ACESSO, { telas: null, cadastros: {}, papeis: [], carregado: false });
   try { localStorage.removeItem(AUTH_KEY); } catch {}
@@ -467,52 +478,68 @@ async function netFetch(url, opts, tempoMs, semSinal) {
   }
 }
 
-// GET com credenciais; retorna o texto da resposta (o log mostra a URL sem a senha)
-async function apiGet(url, tempoMs) {
-  const { raw } = await netFetch(url + authParams(), undefined, tempoMs);
-  if (respostaNegada(raw)) {
+// Pedido a um dos Apps Scripts pelo intermediário (função "google"). Retorna { resp, raw } como a netFetch.
+// Login vencido: renova e manda de novo (o intermediário recusa antes de repassar, então nada é gravado duas vezes).
+async function googlePost(destino, dados, tempoMs) {
+  const enviar = async () => {
+    try { if (!SB.token || Date.now() > SB.expira) await sbEntrar(); }
+    catch (err) { netInicio(); netFim(false); err.naoEnviado = true; throw err; }   // sinal amarelo: o pedido nem saiu
+    return netFetch(`${SUPABASE_URL}/functions/v1/google`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${SB.token}`, apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({}, dados, { destino }))
+    }, tempoMs);
+  };
+  let r = await enviar();
+  if (respostaNegada(r.raw)) { SB.token = ""; r = await enviar(); }
+  if (respostaNegada(r.raw)) {
     logDebug("Acesso negado pelo servidor. Voltando para o login.");
     sair("Acesso negado. Entre novamente.");
   }
-  return raw;
+  return r;
+}
+
+// "google:<destino>?mode=…&…" → texto da resposta do Apps Script
+async function apiGet(url, tempoMs) {
+  const [, destino, busca] = /^google:(\w+)\?(.*)$/.exec(url) || [];
+  if (!destino) throw new Error("endereço inválido: " + url);
+  const dados = Object.fromEntries(new URLSearchParams(busca));
+  delete dados.t;   // só evitava cache do GET
+  return (await googlePost(destino, dados, tempoMs)).raw;
 }
 
 async function fazerLogin(ev) {
   if (ev) ev.preventDefault();
-  const user = (document.getElementById("login-user")?.value || "").trim();
+  const user = (document.getElementById("login-user")?.value || "").trim().toLowerCase();
   const pass = document.getElementById("login-pass")?.value || "";
-  const st = document.getElementById("login-msg");
+  const st = document.getElementById("login-msg"), btn = document.getElementById("btn-entrar");
+  const dizer = t => { if (st) st.innerText = t; };
 
-  if (!user || !pass) { if (st) st.innerText = "Informe usuário e senha."; return; }
-  if (st) st.innerText = "Verificando...";
-
-  AUTH = { user, pass };
+  if (!user || !pass) return dizer("Informe usuário e senha.");
+  if (btn?.disabled) return;
+  if (btn) btn.disabled = true;
+  dizer("Verificando...");
   try {
-    // Valida nos dois scripts (cada um tem sua própria lista de USUARIOS)
-    const urls = [ENDPOINT_REGISTRO, ENDPOINT_CONSULTA].map(e => `${e}?mode=login&t=${Date.now()}`);
-    const raws = await Promise.all(urls.map(u => netFetch(u + authParams()).then(x => x.raw)));
-    const oks = raws.map(raw => { let j=null; try{ j=JSON.parse(raw); }catch{} return !!(j && j.ok); });
-
-    if (oks[0] && oks[1]) {
-      salvarAuth();
-      atualizarUsuarioUI();
-      document.getElementById("login-pass").value = "";
-      document.getElementById("login-screen").hidden = true;
-      if (st) st.innerText = "";
-      logDebug(`Login OK: ${user}`);
-      if (!ehUsuarioConsulta()) carregarAcesso();   // também faz o login no Supabase
-      else { ACESSO.carregado = true; atualizarUsuarioUI(); }
-    } else {
-      AUTH = { user:"", pass:"" };
-      if (st) st.innerText = (oks[0] || oks[1])
-        ? "Usuário aceito em apenas uma das planilhas. Verifique USUARIOS nos dois Apps Scripts."
-        : "Usuário ou senha inválidos.";
-      logDebug(`Login recusado: ${user} (registro=${oks[0]}, consulta=${oks[1]})`);
-    }
+    const j = await sbPedirToken("password", { email: `${user}@${SUPABASE_EMAIL_DOMINIO}`, password: pass });
+    AUTH = { user, refresh: j.refresh_token };
+    SB.token = j.access_token; SB.expira = j.expira;
+    salvarAuth();
+    document.getElementById("login-pass").value = "";
+    document.getElementById("login-screen").hidden = true;
+    dizer("");
+    logDebug(`Login OK: ${user}`);
+    atualizarUsuarioUI();
+    if (!ehUsuarioConsulta()) carregarAcesso();
+    else { ACESSO.carregado = true; atualizarUsuarioUI(); }
   } catch (err) {
-    AUTH = { user:"", pass:"" };
-    if (st) st.innerText = "Erro de rede ao entrar (ver debug).";
-    logDebug("Erro login: " + err);
+    const cod = (err && err.codigo) || "";
+    dizer(!err.recusado ? "Não consegui falar com o Supabase. Confira a internet e tente de novo."
+      : cod === "email_not_confirmed" ? "Esta conta ainda não foi confirmada no Supabase."
+      : cod === "user_banned" ? "Esta conta está bloqueada no Supabase."
+      : "Usuário ou senha inválidos.");
+    logDebug(`Login recusado: ${user} (${(err && err.message) || err})`);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -522,31 +549,55 @@ carregarAuth();
    SUPABASE: alimentação dupla (fase 1 da migração)
    O Google continua sendo o principal. Depois que o Apps Script confirma uma gravação, o mesmo registro
    vai para a função "espelho" (mesmo número de linha). Falha no Supabase só aparece no Debug e no rodapé.
-   Login: mesmo usuário/senha no Supabase Auth (e-mail usuario@SUPABASE_EMAIL_DOMINIO); token só na memória.
+   Token de acesso só na memória; quando vence, é renovado com o refresh token guardado no login.
 ========================= */
 
 const SB = { token: "", expira: 0, falhas: 0 };
 
-// Dois pedidos ao mesmo tempo (espelho + outra consulta) usam o mesmo login
+// Pede token ao Supabase Auth. Erro com "recusado" = o Supabase respondeu que não (senha errada, sessão encerrada);
+// sem ele = rede ou servidor fora do ar, e ninguém é deslogado por isso.
+async function sbPedirToken(tipo, corpo) {
+  const { resp, raw } = await netFetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${tipo}`, {
+    method: "POST",
+    headers: { apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
+    body: JSON.stringify(corpo)
+  }, ESPELHO_TIMEOUT_MS, true);
+  let j = null; try { j = JSON.parse(raw); } catch {}
+  if (resp.ok && j && j.access_token && j.refresh_token) {
+    return Object.assign(j, { expira: Date.now() + ((Number(j.expires_in) || 3600) - 60) * 1000 });
+  }
+  const erro = new Error("login no Supabase recusado: " + ((j && (j.msg || j.error_description || j.error)) || `HTTP ${resp.status}`));
+  erro.recusado = !!j && resp.status >= 400 && resp.status < 500 && resp.status !== 429;
+  erro.codigo = (j && j.error_code) || "";
+  throw erro;
+}
+
+// Dois pedidos ao mesmo tempo (espelho + outra consulta) usam a mesma renovação
 function sbEntrar() {
-  if (!SB.entrando) SB.entrando = sbEntrarAgora().finally(() => { SB.entrando = null; });
+  if (!SB.entrando) SB.entrando = sbRenovar().finally(() => { SB.entrando = null; });
   return SB.entrando;
 }
 
-async function sbEntrarAgora() {
-  SB.token = "";
-  const email = `${AUTH.user.trim().toLowerCase()}@${SUPABASE_EMAIL_DOMINIO}`;
-  const { resp, raw } = await netFetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-    method: "POST",
-    headers: { apikey: SUPABASE_CHAVE, "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: AUTH.pass })
-  }, ESPELHO_TIMEOUT_MS, true);
-  let j = null; try { j = JSON.parse(raw); } catch {}
-  if (!resp.ok || !j || !j.access_token) {
-    throw new Error("login no Supabase recusado: " + ((j && (j.msg || j.error_description || j.error)) || `HTTP ${resp.status}`));
-  }
-  SB.token = j.access_token;
-  SB.expira = Date.now() + ((Number(j.expires_in) || 3600) - 60) * 1000;
+// O código de renovação vale uma vez. Com duas abas abertas, uma espera a outra (navigator.locks) e usa o código mais novo do aparelho.
+function sbRenovar() {
+  const renovar = async () => {
+    SB.token = "";
+    const g = lerAuthGuardado(), eu = AUTH.user;
+    if (g && g.refresh && g.user === eu) AUTH.refresh = String(g.refresh);
+    if (!AUTH.refresh) throw new Error("sem sessão: entre com usuário e senha");
+    try {
+      const j = await sbPedirToken("refresh_token", { refresh_token: AUTH.refresh });
+      if (AUTH.user !== eu) throw new Error("a pessoa saiu durante a renovação");
+      AUTH.refresh = j.refresh_token;
+      SB.token = j.access_token; SB.expira = j.expira;
+      const agora = lerAuthGuardado();
+      if (!agora || agora.user === eu) salvarAuth();   // outra aba pode ter entrado com outra pessoa
+    } catch (err) {
+      if (err.recusado && AUTH.user === eu) { logDebug("Sessão encerrada: " + err.message); sair("Sua sessão terminou. Entre novamente."); }
+      throw err;
+    }
+  };
+  return navigator.locks ? navigator.locks.request("ce_sessao", renovar) : renovar();
 }
 
 async function espelhoPost(modo, dados) {
@@ -593,8 +644,7 @@ function atualizarRodapeVersao() {
 }
 
 logDebug(`Carregado app.js versão ${APP_VERSION}`);
-logDebug(`ENDPOINT_CONSULTA: ${ENDPOINT_CONSULTA}`);
-logDebug(`ENDPOINT_REGISTRO: ${ENDPOINT_REGISTRO}`);
+logDebug(`Google (planilhas e fotos): pelo intermediário ${SUPABASE_URL}/functions/v1/google`);
 logDebug(`Espelho Supabase: ${ESPELHO_SUPABASE ? SUPABASE_URL : "desligado"}`);
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -667,7 +717,7 @@ window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("login-form")?.addEventListener("submit", fazerLogin);
   document.getElementById("btn-sair")?.addEventListener("click", () => sair());
   atualizarUsuarioUI();
-  if (!AUTH.user || !AUTH.pass) mostrarLogin("");
+  if (!AUTH.user || !AUTH.refresh) mostrarLogin(AVISO_LOGIN);
   else if (!ehUsuarioConsulta()) carregarAcesso();
   else { ACESSO.carregado = true; atualizarUsuarioUI(); }
 
@@ -2887,15 +2937,16 @@ async function registrarMovimentacao() {
       }
       return true;
     } else {
-      const ocupado = j && /ocupado/i.test(String(j.error || ""));
-      if (status) status.innerText = ocupado
-        ? "Servidor ocupado, nada foi gravado. Tente de novo."
+      // Resposta que não diz "não gravei" (Google mudo, erro do servidor no meio do caminho) = a linha pode existir
+      if (status) status.innerText = !j || j.ok !== false || j.incerto ? "Sem confirmação do servidor. Confira em 'Último inventário' antes de registrar de novo."
+        : /ocupado/i.test(j.error || "") ? "Servidor ocupado, nada foi gravado. Tente de novo."
+        : j.google ? `Não registrado: ${j.error}.`
         : "Falha ao registrar (ver debug).";
       logDebug("Registrar: resposta inválida/sem ok.");
     }
   } catch (err) {
     // Sem resposta: a linha pode ter sido gravada mesmo assim
-    if (status) status.innerText = (erroTempoEsgotado(err)
+    if (status) status.innerText = err.naoEnviado ? "Não registrado: sem conexão com o login do Supabase. Tente de novo." : (erroTempoEsgotado(err)
       ? `Tempo esgotado (${REGISTRO_TIMEOUT_MS / 1000}s). `
       : "Erro de rede. ") + "Sem confirmação do servidor. Confira em 'Último inventário' antes de registrar de novo.";
     logDebug("Erro Registrar: " + err);
@@ -3091,32 +3142,21 @@ async function uploadFotoParaLinha(row, slot, file) {
     row: Number(row),
     slot: Number(slot),
     mime: file.type || "image/jpeg",
-    base64,
-    user: AUTH.user,
-    pass: AUTH.pass
+    base64
   };
 
   logDebug(`POST upload_foto: row=${payload.row}, slot=${payload.slot}, mime=${payload.mime}, base64_len=${base64.length}`);
 
-  const { resp, raw } = await netFetch(ENDPOINT_REGISTRO, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify(payload)
-  }, FOTO_TIMEOUT_MS);
+  const { resp, raw } = await googlePost("inventario", payload, FOTO_TIMEOUT_MS);
 
   logDebug("Resposta upload_foto raw: " + raw);
   logDebug(`upload_foto HTTP status: ${resp.status}`);
-
-  if (respostaNegada(raw)) {
-    sair("Acesso negado. Entre novamente.");
-    throw new Error("upload_foto: acesso negado");
-  }
 
   let j = null;
   try { j = JSON.parse(raw); } catch {}
 
   if (!(j && j.ok && j.fotoUrl)) {
-    throw new Error("upload_foto: resposta inválida/sem ok");
+    throw new Error("upload_foto: " + ((j && j.error) || "resposta inválida/sem ok"));
   }
   espelhar("foto_link", { row: j.row, slot: j.slot, fotoUrl: j.fotoUrl }); // a foto fica no Drive: só o link
   return j;

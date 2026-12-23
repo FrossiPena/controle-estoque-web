@@ -5,6 +5,7 @@
 const assert = require("assert");
 const http = require("http"), fs = require("fs"), path = require("path");
 const playwright = require("playwright");
+const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
@@ -40,7 +41,8 @@ async function enviarFotoTeste({ w, h, orientacao }) {
   let enviado = null;
   const fetchOrig = window.fetch;
   window.fetch = async (url, opt) => {
-    if (/supabase\.co/.test(String(url))) return new Response('{"ok":false}', { status: 503 }); // espelho: fora do teste
+    if (/auth\/v1/.test(String(url))) return fetchOrig(url, opt);
+    if (!/functions\/v1\/google$/.test(String(url))) return new Response('{"ok":false}', { status: 503 }); // espelho: fora do teste
     enviado = JSON.parse(opt.body);
     return new Response(JSON.stringify({ ok: true, row: 5, slot: 1, fotoUrl: "x" }));
   };
@@ -61,10 +63,12 @@ async function enviarFotoTeste({ w, h, orientacao }) {
       const b = await playwright[nome].launch();
       try {
         const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
-        await ctx.addInitScript(() => localStorage.setItem("ce_auth", JSON.stringify({ user: "real", pass: "x" })));
+        await ctx.addInitScript(g => localStorage.setItem("ce_auth", JSON.stringify(g)), GUARDADO());
         await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
-        await ctx.route("https://script.google.com/**", r => r.fulfill({ body: '{"ok":true}', contentType: "application/json" }));
-        await ctx.route("https://*.supabase.co/**", r => r.fulfill({ status: 503, body: '{"ok":false}', contentType: "application/json" }));
+        await ctx.route("https://*.supabase.co/**", r => r.fulfill(/auth\/v1\/token/.test(r.request().url())
+          ? { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" }, body: JSON.stringify(TOKEN()), contentType: "application/json" }
+          : { status: 503, body: '{"ok":false}', contentType: "application/json" }));
+        await rotaGoogle(ctx, () => ({ ok: true }));
         const page = await ctx.newPage();
         const erros = [];
         page.on("pageerror", e => erros.push(e.message));

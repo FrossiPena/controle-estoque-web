@@ -30,11 +30,13 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
   nem nomes de pessoas. Formato: `{ "nome da aba": [[linha 1], [linha 2], …] }`, colunas a partir da A.
 - `consolidado.test.js`: modos do script (compatíveis, ajuste com/sem outro desenho, inclusão, `verificar_peca`,
   `machinecards_por_gt`, compatíveis lotados).
-- `navegador.test.js`: sobe um servidor local, intercepta `script.google.com` com o mock e percorre
+- `navegador.test.js`: sobe um servidor local, intercepta a função `google` (`google-simulado.js`, que também acusa contato direto do app com o Google) com o mock e percorre
   Cadastro → ajuste → Equipamento → Consultar Inventário (itens por inventário) → Acessórios (vigas) → Cadastro Acessórios (código da viga).
 - `duplo.test.js`: alimentação dupla. Registrar/deletar/foto/ajuste chegam ao `espelho` com a mesma linha do Google;
   Google recusou → nada vai ao Supabase; token vencido → novo login; Supabase fora do ar → app normal e falha no
-  rodapé; usuário `consulta` não chama o Supabase.
+  rodapé; usuário `consulta` não grava no espelho.
+- `google.test.js`: regras do intermediário (modos liberados, grupo, chave, falhas) e o script do Inventário simulado.
+- `login.test.js`: login único no navegador (senha errada, sessão vencida, duas abas, Supabase fora do ar, sair).
 - `grua.test.js`: configurador de gruas (`_shared/grua.mjs`): encaixe, pilha, altura pela soma das alturas úteis (20,85 m),
   "informe" sem dado, telescopagem/gaiola, opções, resumo, lista de peças e estoque.
 - `kanban.test.js`: passagens do Kanban de propostas (aprovação só do admin, revisão, fork, perdido, pendência).

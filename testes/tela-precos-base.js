@@ -3,6 +3,7 @@
 const http = require("http"), fs = require("fs"), path = require("path");
 const { pathToFileURL } = require("url");
 const { chromium } = require("playwright");
+const { rotaGoogle, GUARDADO, TOKEN } = require("./google-simulado");
 const RAIZ = path.join(__dirname, "..");
 const TIPOS = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
@@ -29,18 +30,18 @@ module.exports = async function abrirApp({ precos, usuario = "ana.teste", papeis
   };
   await new Promise(r => servidor.listen(0, r));
   const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: largura, height: 844 }, acceptDownloads: true });
-  await ctx.addInitScript(u => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify({ user: u, pass: "x" })); }, usuario);
+  await ctx.addInitScript(g => { if (!localStorage.getItem("ce_auth")) localStorage.setItem("ce_auth", JSON.stringify(g)); }, GUARDADO(usuario));
   await ctx.route("https://unpkg.com/**", r => r.fulfill({ body: "", contentType: "text/javascript" }));
-  await ctx.route("https://script.google.com/**", r => r.fulfill({ body: JSON.stringify({ ok: true, version: "mock", gts: [] }), contentType: "application/json" }));
   await ctx.route("https://*.supabase.co/**", async r => {
     const req = r.request(), u = new URL(req.url()), cab = { "Access-Control-Allow-Origin": "*" };
     const manda = o => r.fulfill({ headers: cab, contentType: "application/json", body: JSON.stringify(o) });
     if (req.method() === "OPTIONS") return r.fulfill({ status: 204, headers: { ...cab, "Access-Control-Allow-Headers": "*" } });
-    if (u.pathname === "/auth/v1/token") return manda({ access_token: "tok", expires_in: 3600 });
+    if (u.pathname === "/auth/v1/token") return manda(TOKEN());
     const f = u.pathname.split("/").pop(), p = JSON.parse(req.postData() || "{}"); S.chamadas.push(`${f}.${p.modo}`);
     let o; if (f === "precos") o = await precos(p.modo, p, S.usuario); else o = f === "projetos" ? PRJ[p.modo]?.(p) : p.modo === "me" ? me() : null;
     manda(!o ? { ok: false, error: "modo " + p.modo } : o.ok === false ? o : { ok: true, ...o });
   });
+  await rotaGoogle(ctx);
   const page = await ctx.newPage(), erros = []; page.on("pageerror", e => erros.push(e.message)); page.on("dialog", d => d.type() === "prompt" ? d.accept(S.resposta || "") : d.accept());
   await page.goto(`http://localhost:${servidor.address().port}/index.html`);
   const projetos = async () => { await page.evaluate(() => showScreen("projetos")); await page.waitForSelector(".kb-card", { state: "attached" }); };

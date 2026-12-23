@@ -1,3 +1,4 @@
+// espelho v1.1 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // espelho v1.0 - Fase 1 da migração (alimentação dupla): o app grava no Apps Script e, se deu certo,
 // manda o mesmo registro para cá. Nada é validado de novo (o Google já validou): só grava no schema "estoque".
 // POST JSON { modo, ...dados } com Authorization: Bearer <token do Supabase Auth>. GET ?modo=diag sem login.
@@ -6,8 +7,9 @@
 // não grava, como nos Apps Scripts.
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
+import { usuarioDoEmail } from "../_shared/acesso.mjs";
 
-const VERSION = "espelho-v1.0";
+const VERSION = "espelho-v1.1";
 const USUARIO_CONSULTA = "consulta";
 const MODOS_GRAVACAO = ["log_mov", "foto_link", "clear_lin", "ajuste", "compat"];
 const TZ = "America/Sao_Paulo";
@@ -180,7 +182,8 @@ Deno.serve(async (req) => {
   const { data, error } = token ? await auth.auth.getUser(token) : { data: null, error: true };
   const user = data?.user;
   if (error || !user) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });
-  const usuario = String(user.email || "").split("@")[0].toLowerCase();
+  const usuario = usuarioDoEmail(user.email);
+  if (!usuario) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });   // conta de fora do domínio do app
   const papel = txt(user.app_metadata?.papel) || (usuario === USUARIO_CONSULTA ? "consulta" : "normal");
 
   if (modo === "login") return json(req, { ok: true, version: VERSION, user: usuario, papel });

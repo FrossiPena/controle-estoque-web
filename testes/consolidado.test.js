@@ -1,6 +1,6 @@
 // Testes do script do Consolidado (sem Google): node testes/consolidado.test.js
 const assert = require("assert");
-const { criarMock } = require("./mock-consolidado");
+const { criarMock, CHAVE } = require("./mock-consolidado");
 
 const m = criarMock();
 const MODELO = "280 EC-H 12 Litronic";
@@ -122,6 +122,23 @@ ok("exata e patrimonio_por_h trazem a peça incluída por ajuste (GT-13)", () =>
   const mapa = m0.q({ mode: "patrimonio_por_h", h: "958152101" }).mapa;
   assert.strictEqual(mapa["993"], "GT-13");
   assert.strictEqual(mapa["120"], "GT-26");
+});
+
+ok("intermediário: chave certa entra com o nome da pessoa; errada, curta ou ausente é recusada", () => {
+  const m0 = criarMock();
+  assert.ok(m0.post({ mode: "gruas_lista" }).gruas.includes(MODELO));
+  for (const mestre of ["", "errada", CHAVE + "x", null]) assert.strictEqual(m0.post({ mode: "gruas_lista", mestre }).auth, false, String(mestre));
+  assert.strictEqual(m0.post({ mode: "gruas_lista", usuario: "" }).auth, false);
+  assert.strictEqual(m0.post({ mode: "gruas_lista", usuario: "=ana()" }).auth, false);
+  assert.strictEqual(m0.post({ mode: "gruas_lista", mestre: undefined, user: "real", pass: "errada" }).auth, false);   // sem chave: vale o jeito antigo
+  const g = m0.post(Object.assign({ mode: "gravar_ajuste", gt: "GT-26", usuario: "Maria.Silva" }, base));
+  assert.ok(g.ok && g.gravado, JSON.stringify(g));
+  assert.strictEqual(m0.abas.AJUSTE.rows.at(-1)[1], "maria.silva");
+  assert.ok(m0.post(Object.assign({ mode: "gravar_ajuste", gt: "GT-26", usuario: "consulta" }, base)).semPermissao);
+  m0.props.USUARIOS = null;                                         // lista antiga apagada: só o intermediário entra
+  assert.strictEqual(m0.q({ mode: "gruas_lista" }).auth, false);
+  assert.ok(m0.post({ mode: "gruas_lista" }).ok);
+  m0.props.MESTRE = "curta"; assert.strictEqual(m0.post({ mode: "gruas_lista", mestre: "curta" }).auth, false);
 });
 
 ok("usuário consulta lê, mas não grava compatível nem ajuste", () => {

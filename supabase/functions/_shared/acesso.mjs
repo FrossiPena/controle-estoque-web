@@ -5,6 +5,13 @@
 // Grupos: comercial, engenharia, ativo (controle de ativo / inventário), logistica (romaneios). admin vê e edita tudo;
 // consulta (login genérico) e usuário sem grupo veem só as telas de consulta.
 
+// Nome de quem está logado, só para contas do domínio do app. Sem conferir o domínio, "real@outro.com" passaria por "real".
+export const DOMINIO_LOGIN = "estoque.realguindastes.com";   // igual ao SUPABASE_EMAIL_DOMINIO do app.js
+export function usuarioDoEmail(email) {
+  const partes = String(email || "").trim().toLowerCase().split("@");
+  return partes.length === 2 && partes[1] === DOMINIO_LOGIN && /^[a-z0-9._-]+$/.test(partes[0]) ? partes[0] : "";
+}
+
 export const GRUPOS = ["comercial", "engenharia", "ativo", "logistica"];
 export const PAPEIS = ["admin", ...GRUPOS, "consulta"];
 export const ROTULO_GRUPO = {

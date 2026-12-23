@@ -1,3 +1,5 @@
+// v5.11-inv - Login único: aceita o intermediário do Supabase (POST com a chave MESTRE e o nome de quem está logado) em todos os modos.
+//             O jeito antigo (user + pass na propriedade USUARIOS) continua até a lista ser apagada.
 // v5.10-inv - linhas_inv: todas as linhas dos NumInv pedidos (numinvs=1,2,3), em ordem de linha
 // v5.9-inv - Usuário "consulta" (genérico, só leitura): log_mov, clear_lin e upload_foto são recusados
 // v5.8-inv - Inventário: A..N
@@ -13,7 +15,7 @@
 // inv_resumo: números de inventário (H) existentes + mapa "código9|individual" -> {NumInv: linha mais recente}
 // log_mov: grava sob LockService (fila de até LOCK_ESPERA_MS) para cada registro receber a própria linha
 
-const SCRIPT_VERSION = "v5.10-inv";
+const SCRIPT_VERSION = "v5.11-inv";
 const USUARIO_CONSULTA = "consulta";          // login genérico só de leitura
 const MODOS_GRAVACAO = ["log_mov", "clear_lin"]; // + doPost upload_foto
 const LOCK_ESPERA_MS = 10000; // espera máxima pela vez de gravar; depois responde "servidor ocupado"
@@ -38,7 +40,17 @@ function doGet(e) {
       return json_({ ok:true, version: SCRIPT_VERSION, mode:"diag" });
     }
 
-    const usuario = auth_(p.user, p.pass);
+    return atender_(p, auth_(p.user, p.pass));
+  } catch (err) {
+    return json_({ ok:false, version: SCRIPT_VERSION, error:"Erro no doGet", detail:String(err) });
+  }
+}
+
+// Todos os modos, menos a foto. "usuario" já conferido ("" = recusado)
+function atender_(p, usuario) {
+  const mode = String(p.mode || "").trim();
+
+  try {
     if (!usuario) return json_({ ok:false, auth:false, version: SCRIPT_VERSION, error:"acesso negado" });
     if (usuario === USUARIO_CONSULTA && MODOS_GRAVACAO.includes(mode)) return semPermissao_();
 
@@ -244,15 +256,12 @@ function doPost(e) {
     const payload = JSON.parse(raw || "{}");
     const mode = String(payload.mode || "").trim();
 
-    const usuario = auth_(payload.user, payload.pass);
+    const usuario = usuarioDoPost_(payload);
     if (!usuario) {
       return json_({ ok:false, auth:false, version: SCRIPT_VERSION, error:"acesso negado" });
     }
+    if (mode !== "upload_foto") return atender_(payload, usuario);
     if (usuario === USUARIO_CONSULTA) return semPermissao_();
-
-    if (mode !== "upload_foto") {
-      return json_({ ok:false, version: SCRIPT_VERSION, error:"mode inválido no POST" });
-    }
 
     const row = Number(payload.row || 0);
     let slot = Number(payload.slot || 1);
@@ -405,6 +414,22 @@ function auth_(user, pass) {
     if (nome === u && senha === s) return nome;
   }
   return "";
+}
+
+// Intermediário (função "google" do Supabase): manda por POST { mestre, usuario, mode, … }. A chave fica na propriedade MESTRE
+// (Configurações do projeto > Propriedades do script) e no Supabase; quem conferiu o login e o grupo foi o Supabase, e "usuario" é o nome
+// verdadeiro de quem está logado. Sem MESTRE, ou com menos de MESTRE_MIN caracteres, este caminho fica fechado.
+const MESTRE_MIN = 32;
+function usuarioDoMestre_(p) {
+  const chave = String(PropertiesService.getScriptProperties().getProperty("MESTRE") || "").trim();
+  if (chave.length < MESTRE_MIN || String(p.mestre || "") !== chave) return "";
+  const u = String(p.usuario || "").trim().toLowerCase();
+  return /^[a-z0-9._-]{1,60}$/.test(u) ? u : "";
+}
+
+// POST com "mestre" = intermediário; sem ele = jeito antigo (usuário e senha da propriedade USUARIOS), só durante a troca do login
+function usuarioDoPost_(p) {
+  return p.mestre !== undefined ? usuarioDoMestre_(p) : auth_(p.user, p.pass);
 }
 
 // Compara códigos sem zeros à esquerda (a planilha pode guardar como número)

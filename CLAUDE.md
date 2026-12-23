@@ -29,8 +29,14 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
 - `apps-script/backup.gs`: projeto próprio (não é web app, sem implantação). Gatilho diário 3h copia Inventário,
   Consolidado e RELAÇÃO para a pasta "Backup Controle de Estoque" do Drive, lixeira após 30 dias, e-mail em falha.
   Mudou: só colar no projeto de backup (não há "Nova versão" a publicar).
-- Toda chamada (exceto `diag`) exige `user`/`pass` validados contra a propriedade `USUARIOS`.
-- Usuário `consulta` (login genérico, cadastrado no `USUARIOS` dos dois scripts): só leitura. Os scripts recusam
+- **Login único (v7.9.0, decisão do usuário em 2026-12-22):** o app entra só pelo Supabase e nunca fala direto com os Apps Scripts. A função
+  `google` (`supabase/functions/google`, regras em `_shared/google.mjs`) confere o login, confere o **grupo** nos modos que gravam e repassa por POST com a
+  chave mestre e o **nome verdadeiro** (tirado do login, não do que o app diz). A chave fica no segredo `MESTRE_GOOGLE` do Supabase e na propriedade
+  `MESTRE` dos dois scripts (mínimo de 32 caracteres; quem cria é o usuário). **Nunca pôr a chave no app, no Git ou no endereço.**
+  Usuário novo = conta no Supabase Auth + grupo em Cadastros; nada no Google. Modo novo no script = acrescentar em `DESTINOS` (ler ou gravar), senão é recusado.
+  Conferir: `…/functions/v1/google?modo=diag&google=1` (cada script aceita a chave?). Depois de um pedido sem resposta o app manda conferir antes de repetir (`incerto`).
+- O jeito antigo (`user`/`pass` na propriedade `USUARIOS`) continua nos scripts só durante a troca: apagar a propriedade fecha esse caminho.
+- Usuário `consulta` (login genérico, conta no Supabase sem grupo): só leitura. Os scripts recusam
   (`semPermissao:true`, sem deslogar) `compat_inserir`, `gravar_ajuste` (Consolidado), `log_mov`, `clear_lin` e
   `upload_foto` (Inventário); o app (`ehUsuarioConsulta`) mostra só Consultar ítem, Equipamento e Acessórios, sem "+ Inserir compatível".
   Função nova que grave: incluir o modo em `MODOS_GRAVACAO` do script.
@@ -68,8 +74,10 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
 - Banco: schema `estoque` (não exposto na Data API, RLS sem policies), `supabase/migrations/`. Só a Edge Function
   `supabase/functions/espelho` acessa (conexão direta `SUPABASE_DB_URL`); deploy com Verify JWT desligado.
   Mudou a função: suba `VERSION` e confira `…/functions/v1/espelho?modo=diag`.
-- Login: mesmo usuário/senha no Supabase Auth, e-mail `nome@estoque.realguindastes.com` (`SUPABASE_EMAIL_DOMINIO`);
-  token só na memória (`SB`), novo login quando vence. `consulta` não chama o Supabase.
+- Login: Supabase Auth, e-mail `nome@estoque.realguindastes.com` (`SUPABASE_EMAIL_DOMINIO`). No aparelho (`localStorage.ce_auth`) fica só o nome e o refresh
+  token, nunca a senha; token de acesso na memória (`SB`), renovado por `sbRenovar` (código de uso único: `navigator.locks` entre abas). Só recusa do Supabase
+  desloga; rede fora do ar, não. **Quem é a pessoa: sempre `usuarioDoEmail` (`_shared/acesso.mjs`), que confere o domínio** (nunca só o que vem antes do @), e o
+  cadastro aberto do Supabase ("Allow new users to sign up") fica desligado. `consulta` usa só a função `google` (nem grupos, nem espelho).
 - Carga inicial: `migracao/converter.mjs` (.xlsx baixado → CSV para o Table Editor); saída em `migracao/saida/` (fora do Git).
 - Envio de grua (nasce no Supabase, sem Google): cadastros em `supabase/migrations/20261112120000_envio_cadastros.sql`
   (papéis `usuario_papeis`: grupos admin/comercial/engenharia/ativo/logistica/consulta, ver "Grupos de acesso"; `pecas` = uma linha por código com peso,
@@ -353,7 +361,7 @@ adaptador e CHUMBADOR REINF 256HC. 200/202 com carro ou chumbador 256HC estão n
 Sem `gancho_m`: 1000 EC-H. Torres acima do quadro faltam nas de 500HC em chumbador, no carro 630 e no chumbador 630. A 130 com 140HC-S + 140HC dá 0,27 m a mais no app que na planilha (25,40 × 25,13).
 
 ## Frontend
-- Chamadas ao backend sempre via `apiGet`/`netFetch` (credenciais, "acesso negado" e sinal de comunicação).
+- Chamadas ao Google sempre por `apiGet`/`googlePost` (intermediário), e às funções por `funcPost`: cuidam do login, do "acesso negado" e do sinal de comunicação.
 - Janela (`<dialog>`) com campo obrigatório: o botão Cancelar precisa de `formnovalidate`, senão não fecha.
 - Dados vindos da planilha entram no DOM com `textContent`, não `innerHTML`.
 
@@ -435,7 +443,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   `configurador_calcular` + `estoque_codigos` → `renderResultadoPj`; `salvarMaquinaPj`; diálogo `pj-dlg-ref`); estado `PJ`.
   Sino no topo (`btn-sino`, `atualizarNotificacoes` a cada 2 min sem pintar o sinal, `renderNotificacoes`; estado `NOTIF`).
   Pedido na obra nova: `#cad-pedir`/`#cad-pedido-obs` em `editarCadastro` (clientes).
-- **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`, credenciais em `localStorage.ce_auth`.
+- **debug** (8): `logDebug`, `copiarDebug`. Login: `fazerLogin`/`mostrarLogin`/`sbRenovar`, sessão em `localStorage.ce_auth`.
 Estado da tela Equipamento em `EQ` (caches `lancasPorGrua`, `mcPorGt`…); helpers `eqGetJson`, `eqChaveC`, `eqNorm`, `eqEl`.
 Caixas de inventário (Equipamento, Consultar Inventário, Acessórios; cada tela com sua seleção): `buscarInvResumo`,
 `renderOpcoesInv`, `podarSelecaoInv`, `ordenarNumInv`.
@@ -449,7 +457,7 @@ Modos do `doGet`:
 
 ## Testes (rodar antes de publicar)
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
-`node testes/navegador.test.js` (Playwright, Apps Scripts interceptados) e
-`node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `node testes/duplo.test.js` (alimentação
+`node testes/navegador.test.js` (Playwright, Google simulado por `google-simulado.js`) e
+`node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `node testes/duplo.test.js` (alimentação
 dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `projetos-tela.test.js` e `precos-tela.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

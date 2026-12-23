@@ -1,11 +1,13 @@
+// precos v1.1 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
 // precos v1.0 - Porta do cálculo de preço (v7.6.0). ESTE REPOSITÓRIO É PÚBLICO: aqui não há fórmula, coeficiente, valor nem nome de
 // linha de custo. Tudo isso fica em funções e tabelas de um schema fechado do banco, cujo SQL é guardado fora do Git (ver CLAUDE.md,
 // "Precificação"). Esta função só confere o login no Supabase Auth, repassa o pedido e devolve a resposta; quem pode ver é decidido
 // no banco (permissão própria, login pessoal). POST JSON { modo, ... } com Authorization: Bearer <token>; GET ?modo=diag sem login.
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
+import { usuarioDoEmail } from "../_shared/acesso.mjs";
 
-const VERSION = "precos-v1.0";
+const VERSION = "precos-v1.1";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -53,7 +55,8 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const { data, error } = token ? await auth.auth.getUser(token) : { data: null, error: true };
   if (error || !data?.user) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });
-  const usuario = String(data.user.email || "").split("@")[0].toLowerCase();
+  const usuario = usuarioDoEmail(data.user.email);
+  if (!usuario) return json(req, { ok: false, auth: false, version: VERSION, error: "acesso negado" });   // conta de fora do domínio do app
   if (!/^[a-z0-9_]{1,40}$/.test(modo)) return json(req, { ok: false, version: VERSION, error: "modo inválido ou ausente" });
   try {
     const [{ r }] = await sql`select preco.api(${modo}, ${sql.json(p as postgres.JSONValue)}, ${usuario}) r`;
