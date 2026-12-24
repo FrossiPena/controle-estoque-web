@@ -1,4 +1,4 @@
-/* projetos_v8.0.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
+/* projetos_v8.1.0.css - Comercial e Engenharia (só para PC): quadro, proposta, configurador, preço e TPU */
 .pj-abas{ display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pj-aba{ background: #eef3ff; color: #0c447c; border: 1px solid #b5d4f4; padding: 6px 12px; border-radius: 999px; }
 .pj-aba.ativa{ background: #0c447c; color: #fff; }
@@ -301,3 +301,8 @@ body.pc-modo .sidebar:not(.open){ box-shadow: none; }
 /* ===== v8.0.0: proposta em PDF ===== */
 .pp-cab{ display: flex; justify-content: space-between; align-items: center; gap: 12px; } .pp-folha iframe{ width: 100%; height: calc(100vh - 240px); min-height: 560px; border: 1px solid #c3cede; border-radius: 6px; background: #eef1f6; }
 #pp-lat .pp-cen input{ width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; } .pp-cen{ display: flex; gap: 8px; align-items: center; margin: 4px 0; } #pp-lat .pj-link{ display: block; text-align: left; } #pp-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; } #pp-lado .pc-primario{ width: 100%; }
+/* ===== v8.1.0: AS (autorização de serviço) ===== */
+.as-grade{ grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 18px; align-items: start; } .as-grade .pj-campo input, .as-grade .pj-campo select{ width: 100%; } .as-grade small{ display: block; min-height: 18px; color: #4a5872; font-size: 13px; } .as-grade small.as-nota-falta{ color: #8a3b00; }
+.pc .as-falta{ border-color: #b45309; box-shadow: 0 0 0 1px #b45309; } .as-forn{ border-top: 1px solid var(--pc-linha); padding-top: 12px; margin-top: 18px; } #as-corpo .pp-cab h3{ flex: 1; } #as-corpo .pp-cab{ margin-bottom: 8px; }
+.as-mob{ border-radius: 10px; padding: 14px 16px; color: #fff; } .as-mob strong{ font-size: 17px; } .as-mob p{ margin: 4px 0 0; } .as-bloqueada{ background: #a4161a; } .as-liberada{ background: #0d5c2b; } .pc .pc-corpo .as-mob button{ margin-top: 10px !important; background: transparent !important; color: #fff !important; border: 1px solid #fff !important; }
+#as-lado .pc-aviso-falta .pj-link{ display: block; text-align: left; color: #2b1c00; font-size: 14px; } #as-lado > *{ margin-top: 10px; } #as-lado > .secao-info{ margin-bottom: 0; } #as-mudou p{ overflow-wrap: anywhere; font-size: 14px; }

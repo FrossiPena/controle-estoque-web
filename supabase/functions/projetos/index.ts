@@ -1,3 +1,5 @@
+// projetos v4.0 - AS, autorização de serviço (v8.1.0): as_abrir, as_previa, as_salvar, as_emitir, as_admin (Comercial; liberar e cancelar, só o admin), as_listar e as_pdf (também Engenharia,
+//                 Logística e Controle de ativo). Regras em _shared/as.mjs; perguntas e textos vêm do banco. Só interna e sem preço. O aceite pede a proposta oficial, a opção e o documento.
 // projetos v3.0 - Proposta em PDF (v8.0.0): proposta_previa (rascunho), proposta_emitir (oficial, só depois da aprovação: número por ano, documento guardado e imutável),
 //                 proposta_pdf e proposta_pdf_subiu. Regras em _shared/proposta.mjs; textos e linhas de preço vêm do banco. Exige a permissão de preços.
 // projetos v2.1 - Condições da proposta (v7.13.0): ficha_abrir e ficha_salvar (só Comercial; regras em _shared/ficha.mjs); pergunta sem resposta segura a
@@ -29,12 +31,13 @@ import { montarDesenho, escolherLanca } from "../_shared/desenho.mjs";
 import { graficoCarga, curvasDaLanca, rotuloCurva } from "../_shared/grafico_carga.mjs";
 import { montarPilha, validarPilha, resumoMaquina, montarAutomontavel, faltaGt, faltaTrilho, listaPecas, escolherVariante, montarComLimite, avisosLimite, textoAbaixo, ehReforco, faltaQuadro, lembretesAncoragem, motivoOpcional } from "../_shared/grua.mjs";
 import { telasDoUsuario, ehAdmin, usuarioDoEmail } from "../_shared/acesso.mjs";
-import { EDITAVEL, montarFicha, lerResposta } from "../_shared/ficha.mjs";
+import { EDITAVEL, montarFicha, lerResposta, valeLinha } from "../_shared/ficha.mjs";
+import { ADEFINIR, chaveDe, montarCampos, lerValor, fimDoPrazo, datasForaDeOrdem, quemFornece, diferencas, textoMudanca, situacaoAs, revAs, nomeArquivoAs, dataBR } from "../_shared/as.mjs";
 import { clausulas as clausulasDe, troca, pessoas, agrupar, comExtenso, numeroGt, dataPorExtenso, nomeArquivo } from "../_shared/proposta.mjs";
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v3.0";
+const VERSION = "projetos-v4.0";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -106,7 +109,7 @@ async function notificar(tx: Tx, c: Ctx, grupo: string, tipo: string, titulo: st
 
 // ---------- CRM ----------
 const CAMPOS_CRM = ["contato_id", "responsavel", "proxima_acao", "proxima_acao_em", "validade_em", "valor_total", "espera_ate", "espera_motivo",
-                    "motivo_tipo", "concorrente", "aceite_em", "aceite_por", "avisado_acao_em", "avisado_validade_em"];
+                    "motivo_tipo", "concorrente", "aceite_em", "aceite_por", "aceite_doc", "avisado_acao_em", "avisado_validade_em"];
 const DATAS = ["proxima_acao_em", "validade_em", "espera_ate", "aceite_em"];
 // Datas como texto; sem os dados comerciais para quem não é do Comercial (a espera aparece para todos: tira da frente da Engenharia)
 function limparProjeto(r: Record<string, unknown>, comercial: boolean) {
@@ -372,7 +375,7 @@ async function montarProposta(tx: Tx, pr: Record<string, unknown>, rev: Record<s
   ficha.faltam.forEach((i: Record<string, unknown>) => f(`Condições: ${i.rotulo}`, "condicoes"));
   const maqs = await tx`select m.*, s.numero cen_n, s.nome cen_nome from estoque.projeto_maquinas m join estoque.projeto_cenarios s on s.id = m.cenario_id where s.revisao_id = ${rev.id as number} and s.id = any(${cens}::bigint[]) order by s.numero, m.numero, m.id`;
   if (!maqs.length) f("nenhuma grua nos cenários escolhidos", "maquina");
-  const ordemCen = [...new Set(maqs.map(m => Number(m.cenario_id)))], energia = await tx`select modelo, kva, kva_trilho from estoque.energia_grua`, semCapa = (T.sem_capa || "").split("|").map(normNome);
+  const ordemCen = [...new Set(maqs.map(m => Number(m.cenario_id)))], energia = await tx`select e.modelo, m.modelo_pai, e.kva, e.kva_trilho from estoque.energia_grua e join estoque.modelos m on m.nome = e.modelo`, semCapa = (T.sem_capa || "").split("|").map(normNome);
   const gruas: Record<string, any>[] = [], contextos: { rotulo: string; opcao: string; x: Record<string, unknown> }[] = [];
   const reidi = { "Desconto já dado no preço": "descontado", "Possível, sem desconto no preço": "possivel" }[String(cond.reidi)] || "";
   const locPadrao = ["cobranca_loc_ini", "cobranca_loc_fim"].every(k => ficha.itens.find((i: Record<string, unknown>) => i.id === k)?.situacao === "padrao");
@@ -384,7 +387,8 @@ async function montarProposta(tx: Tx, pr: Record<string, unknown>, rev: Record<s
     const d = await desenhar(tx, cfg, true) as Record<string, any>, lm = numOuNulo(d.curva?.lm);
     if (!r.automontavel) { d.desenho.falta.forEach((k: string) => f(`${rotulo}: desenho, ${k}`, "maquina")); d.grafico.falta.forEach((k: string) => f(`${rotulo}: ${k}`, "maquina")); }
     if (r.gancho_m == null) f(`${rotulo}: altura do gancho`, "maquina");
-    const en = energia.find(e => normNome(e.modelo) === normNome(modelo)), kva = numOuNulo(r.movel ? en?.kva_trilho : en?.kva);
+    const filhos = energia.filter(e => normNome(e.modelo_pai) === normNome(modelo)), iguais = filhos.every(e => e.kva === filhos[0].kva && e.kva_trilho === filhos[0].kva_trilho);   // 85 EC-B: cadastrada por variação
+    const en = energia.find(e => normNome(e.modelo) === normNome(modelo)) || (iguais ? filhos[0] : undefined), kva = numOuNulo(r.movel ? en?.kva_trilho : en?.kva);
     if (kva == null) f(`kVA da ${modelo}${r.movel ? " sobre trilho" : ""}`, "energia:" + modelo);
     for (const [k, n] of [["meses", "prazo"], ["inicio", "início previsto"], ["horarios", "horários, dias da semana e escala"]]) if (p.tem && !p.falta.some((z: string) => /salvo de novo/.test(z)) && !px[k]) f(`${rotulo}: ${n} (tela Preço)`, "preco");
     const torres = (d.pilha as Record<string, any>[]).filter(e => ["torre_base", "torre", "asa"].includes(e.papel)).map(e => (e.papel === "torre_base" ? "torre base" : e.papel === "asa" ? "torre de telescopagem" : `${e.qtd} ${Number(e.qtd) === 1 ? "torre" : "torres"} de ${br(e.heff_m)} m`));
@@ -396,7 +400,7 @@ async function montarProposta(tx: Tx, pr: Record<string, unknown>, rev: Record<s
       ["Ancoragem / telescopagem", anc ? `Previsão de ${dois(anc)} ${anc === 1 ? "ancoragem" : "ancoragens"}${tel ? ` e ${dois(tel)} ${tel === 1 ? "telescopagem" : "telescopagens"}` : ""}` : tel ? `Previsão de ${dois(tel)} ${tel === 1 ? "telescopagem" : "telescopagens"}` : "Não prevista"], ...(r.movel ? [["Trilhos", r.trilho_m ? `${br(r.trilho_m)} metros (módulos de 6 metros)` : "[falta: metros de trilho]"] as [string, string]] : []),
       ["Comprimento da lança", `${br(r.lanca_m)} metros${lm ? `, LM${lm}¹` : ""}`], ...(torres.length ? [["Torres", torres.join(" e ")] as [string, string]] : []), ["Energia elétrica", kva == null ? "[falta: kVA]" : `440 V, ${br(kva)} kVA (gerador automático de ${br(kva * 2)} kVA)`]];
     const tab = (d.grafico.tabela || []) as { raio_m: number; carga_kg: number }[];
-    gruas.push({ nome: nome.toUpperCase(), modelo: `GRUA LIEBHERR ${modelo.toUpperCase()}`, ficha: ficha3, desenho: d.desenho.svg || null, carga: tab.length ? { rotulo: `${lm ? `LM${lm}, ` : ""}${d.curva?.cabos ? `${d.curva.cabos} cabos, ` : ""}lança de ${br(r.lanca_m)} m`, pontos: tab.map(k => [br(k.raio_m), br(k.carga_kg)]) } : null, nota: lm ? T.nota_gancho : "", precos: p.quadro });
+    gruas.push({ id: Number(m.id), nome: nome.toUpperCase(), modelo: `GRUA LIEBHERR ${modelo.toUpperCase()}`, ficha: ficha3, desenho: d.desenho.svg || null, carga: tab.length ? { rotulo: `${lm ? `LM${lm}, ` : ""}${d.curva?.cabos ? `${d.curva.cabos} cabos, ` : ""}lança de ${br(r.lanca_m)} m`, pontos: tab.map(k => [br(k.raio_m), br(k.carga_kg)]) } : null, nota: lm ? T.nota_gancho : "", precos: p.quadro });
   }
   const [obra] = await tx`select o.*, c.nome c_nome, c.razao_social c_razao, c.nome_fantasia c_fantasia, c.cnpj c_cnpj from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id where o.id = ${pr.obra_id as number}`;
   const spe = !!txt(obra?.cnpj), cli = { nome: txt(spe ? obra?.razao_social || obra?.nome : obra?.c_razao || obra?.c_nome), cnpj: txt(spe ? obra?.cnpj : obra?.c_cnpj), curto: txt(obra?.c_fantasia || obra?.c_nome || obra?.nome) };
@@ -425,7 +429,179 @@ async function propostaDaRevisao(tx: Tx, revisaoId: number) {
   const [rev] = await tx`select r.*, p.etapa, p.obra_id, p.contato_id, p.gt_seq, p.gt_ano from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id where r.id = ${revisaoId}`;
   if (!rev) throw new Recusa("revisão não existe"); return rev;
 }
-const subirPdf = async (caminho: string) => { const { data, error } = await storage.from(BUCKET_PROPOSTAS).createSignedUploadUrl(caminho, { upsert: true }); if (error || !data) throw new Recusa("não foi possível preparar o envio do PDF"); return data.signedUrl; };
+const subirPdf = async (caminho: string, balde = BUCKET_PROPOSTAS) => { const { data, error } = await storage.from(balde).createSignedUploadUrl(caminho, { upsert: true }); if (error || !data) throw new Recusa("não foi possível preparar o envio do PDF"); return data.signedUrl; };
+
+const lerPdf = async (balde: string, caminho: string) => {
+  const { data } = await storage.from(balde).download(caminho); if (!data) throw new Recusa("o PDF não chegou: tente de novo");
+  const b = new Uint8Array(await data.arrayBuffer()); if (b.length < 1000 || String.fromCharCode(...b.slice(0, 5)) !== "%PDF-") throw new Recusa("o arquivo recebido não é um PDF"); return b;
+};
+// ---------- AS (autorização de serviço) ----------
+const BUCKET_AS = "autorizacoes";
+const VE_AS = ["comercial", "engenharia", "logistica", "ativo"];
+const logoAs = async (tx: Tx) => ({ logo: (await tx`select texto from estoque.proposta_textos where chave = 'img_logo'`)[0]?.texto || "" });
+// Opções da última proposta oficial de cada projeto: é entre elas que o cliente aceita
+async function opcoesProposta(tx: Tx, ids: number[]) {
+  const ls = ids.length ? await tx`select e.projeto_id, e.id proposta_id, s.id, s.numero, s.nome from (select distinct on (projeto_id) id, projeto_id, revisao_id from estoque.propostas_emitidas
+      where projeto_id = any(${ids}::bigint[]) order by projeto_id, rev_doc desc) e join estoque.projeto_cenarios s on s.revisao_id = e.revisao_id and s.na_proposta
+      where exists (select 1 from estoque.projeto_maquinas m where m.cenario_id = s.id) order by e.projeto_id, s.numero` : [];
+  const o: Record<number, { id: string; rotulo: string; proposta: number }[]> = {};
+  ls.forEach(l => { const k = (o[Number(l.projeto_id)] ||= []); k.push({ id: String(l.id), rotulo: `Opção ${k.length + 1}${l.nome ? `: ${l.nome}` : ""}`, proposta: Number(l.proposta_id) }); });
+  return o;
+}
+// Aceite: a AS nasce (ou passa a apontar para a proposta nova). Contato da proposta e respostas que se repetem da última AS do cliente já entram
+async function abrirAs(tx: Tx, c: Ctx, pr: Record<string, unknown>, propostaId: number, cenarioId: number) {
+  const [ja] = await tx`select id from estoque.autorizacoes where projeto_id = ${pr.id as number}`;
+  if (ja) { await tx`update estoque.autorizacoes set proposta_id = ${propostaId}, cenario_id = ${cenarioId}, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${ja.id}`; return; }
+  const [a] = await tx`insert into estoque.autorizacoes (projeto_id, proposta_id, cenario_id, criado_por, atualizado_por) values (${pr.id as number}, ${propostaId}, ${cenarioId}, ${c.usuario}, ${c.usuario}) returning id`;
+  await tx`insert into estoque.as_respostas (as_id, campo_id, valor, atualizado_por) select ${a.id}, k.id, t.id::text, ${c.usuario} from estoque.as_campos k
+           join estoque.cliente_contatos t on t.id = ${Number(pr.contato_id) || 0} and t.ativo where k.id = 'c_contrato' and k.ativo`;
+  const [ant] = await tx`select a.id from estoque.autorizacoes a join estoque.projetos p on p.id = a.projeto_id join estoque.clientes o on o.id = p.obra_id
+      where a.id <> ${a.id} and coalesce(o.pai_id, o.id) = (select coalesce(pai_id, id) from estoque.clientes where id = ${pr.obra_id as number}) and exists (select 1 from estoque.as_emitidas e where e.as_id = a.id) order by a.id desc limit 1`;
+  if (ant) await tx`insert into estoque.as_respostas (as_id, campo_id, valor, atualizado_por) select ${a.id}, r.campo_id, r.valor, ${c.usuario} from estoque.as_respostas r join estoque.as_campos k on k.id = r.campo_id
+      where r.as_id = ${ant.id} and r.grua is null and k.repete and k.ativo and (k.tipo <> 'contato' or exists (select 1 from estoque.cliente_contatos t join estoque.clientes o on o.id = ${pr.obra_id as number}
+        where t.id::text = r.valor and t.ativo and t.cliente_id in (o.id, o.pai_id))) on conflict do nothing`;
+}
+async function asDoProjeto(tx: Tx, projetoId: number, travar = false) {
+  if (travar) await tx`select id from estoque.projetos where id = ${projetoId} for update`;
+  const [a] = await tx`select a.*, p.etapa, p.obra_id, p.aceite_em, p.aceite_por, p.aceite_doc, e.numero prop_numero, e.revisao_id, e.emitido_em prop_em, e.documento->'gruas' prop_gruas
+    from estoque.autorizacoes a join estoque.projetos p on p.id = a.projeto_id join estoque.propostas_emitidas e on e.id = a.proposta_id where a.projeto_id = ${projetoId}`;
+  if (!a) throw new Recusa("a AS começa quando o cliente aceita a proposta oficial (no quadro: Cliente aceitou)");
+  return a;
+}
+const motivosAs = async (tx: Tx, id: unknown) => ((await tx`select estoque.as_motivos(${id as number}) m`)[0].m || []) as string[];
+type Contato = { id: number; nome: string; cargo: string | null; telefone: string | null; email: string | null; da_obra: boolean };
+const contatoTexto = (k?: Contato) => (k ? [k.nome, k.cargo, k.telefone, k.email].filter(Boolean).join(", ") : "");
+const fmtCnpj = (v: unknown) => txt(v).replace(/\D/g, "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+const diaBR = (v: unknown) => dataBR(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(v as string)));   // instante → dia em Brasília
+
+// Tudo o que a AS mostra: perguntas com a situação, o que falta, avisos, documento pronto para diagramar e os dados que o envio de grua usa
+async function montarAs(tx: Tx, a: Record<string, any>, usuario: string) {
+  const falta: Falta[] = [], avisos: string[] = [], f = (t: string, onde: string) => { if (!falta.some(x => x.t === t)) falta.push({ t, onde }); };
+  const T = Object.fromEntries((await tx`select chave, texto from estoque.as_textos`).map(r => [r.chave, r.texto])) as Record<string, string>;
+  const [{ f: temPreco }] = await tx`select to_regprocedure('preco.as_respostas(bigint,timestamptz)') is not null f`;
+  if (!temPreco || !T.titulo) throw new Recusa("a AS ainda não foi instalada no banco");
+  const emitidas = await tx`select id, numero, rev_doc, mudancas, emitido_por, emitido_em from estoque.as_emitidas where as_id = ${a.id} order by rev_doc`;
+  const [rev] = await tx`select * from estoque.projeto_revisoes where id = ${a.revisao_id}`, ficha = (await fichaDaRevisao(tx, rev))!, linhasFicha = ficha.linhas as Record<string, any>[];
+  const cond = Object.fromEntries(ficha.itens.map((i: Record<string, unknown>) => [i.id, i.valor])) as Record<string, any>;
+  const maqs = await tx`select * from estoque.projeto_maquinas where cenario_id = ${a.cenario_id} order by numero, id`;
+  const doPreco = (await tx`select preco.as_respostas(${a.cenario_id}, ${a.prop_em}) p`)[0].p as Record<string, any>;
+  const [obra] = await tx`select o.*, c.nome c_nome, c.razao_social c_razao, c.nome_fantasia c_fantasia, c.cnpj c_cnpj, c.inscricao_estadual c_ie, c.inscricao_municipal c_im, c.endereco_envio c_end,
+      c.cidade c_cidade, c.uf c_uf, c.cep c_cep, c.nota_remessa c_nota from estoque.clientes o left join estoque.clientes c on c.id = o.pai_id where o.id = ${a.obra_id}`;
+  const contatos = (await tx`select id, nome, cargo, telefone, email, cliente_id = ${a.obra_id} da_obra from estoque.cliente_contatos where ativo and cliente_id in (${obra.id}, ${obra.pai_id}) order by nome`)
+    .map(k => ({ ...k, id: Number(k.id) })) as unknown as Contato[];
+  const empresas = (await tx`select id, nome, cnpj, cidade, uf from estoque.empresas where ativo order by nome, cidade`).map(e => ({ ...e, id: Number(e.id) } as Record<string, any>));
+  const resp = Object.fromEntries((await tx`select campo_id, grua, valor from estoque.as_respostas where as_id = ${a.id}`).map(r => [chaveDe(r.campo_id, r.grua), r.valor])) as Record<string, string>;
+  // Gruas da opção aceita, com o que a Engenharia, o preço e a proposta disseram de cada uma
+  const doEnvio = Object.fromEntries((await tx`select distinct on (as_grua) as_grua, gt from estoque.envios where projeto_id = ${a.projeto_id} and as_grua is not null and tipo = 'remessa' and status <> 'excluido'
+      order by as_grua, id desc`).map(e => [Number(e.as_grua), e.gt]));
+  const gruas = maqs.map(m => {
+    const r = (m.resumo || {}) as Record<string, any>, cfg = (m.config || {}) as Record<string, any>, p = (doPreco[String(m.id)] || {}) as Record<string, any>;
+    const q = ((a.prop_gruas || []) as Record<string, any>[]).find(g => (g.ids || []).map(Number).includes(Number(m.id)));
+    const base = `Grua ${dois(m.numero)}`, extra = txt(m.nome).replace(/^grua\s*\d*\s*[-–:,]?\s*/i, "").trim(), nome = extra ? `${base}, ${extra}` : base, n = Number(m.numero);
+    const delegada = !txt(cfg.gt_obra) || cfg.gt_obra === "AS", dig = txt(resp[chaveDe("gt", n)]), gt = !delegada ? txt(cfg.gt_obra) : dig && dig !== ADEFINIR ? dig : txt(doEnvio[n]);
+    if (!q) f(`${nome}: não está na proposta aceita`, "proposta"); if (!p.x) f(`${nome}: preço salvo com a parte do contrato`, "preco");
+    return { id: Number(m.id), numero: n, nome, base, modelo: txt(r.modelo || cfg.modelo), r, cfg, q, x: (p.x || {}) as Record<string, any>, delegada, gt, projeto: txt(m.projeto_ref) };
+  });
+  if (!gruas.length) f("a opção aceita não tem grua", "proposta");
+  const X0 = gruas[0]?.x || {}, servico = X0.servico !== false, terceira = txt(cond.terceira), listas: Record<string, string[]> = {};
+  (await tx`select lista, valor from estoque.listas where ativo order by lista, ordem, valor`).forEach(l => (listas[l.lista] ||= []).push(l.valor));
+  const campos = await tx`select * from estoque.as_campos where ativo order by ordem`;
+  const itens = montarCampos(campos as any, resp, gruas, { terceira: !!terceira, emitida: emitidas.length > 0, delegada: Object.fromEntries(gruas.map(g => [g.numero, g.delegada])) }, listas) as Record<string, any>[];
+  for (const i of itens) {   // contato apagado do cadastro ou empresa desativada: volta a faltar
+    if ((i.tipo === "contato" && i.valor && !contatos.some(k => String(k.id) === i.valor)) || (i.tipo === "empresa" && i.valor && !empresas.some(e => String(e.id) === i.valor))) Object.assign(i, { valor: null, situacao: i.obrigatoria ? "falta" : "opcional" });
+    if (i.situacao === "falta") f(i.rotulo, "as:" + i.chave);
+  }
+  datasForaDeOrdem(resp, gruas).forEach(t => f(t, "as:montagem|" + (gruas.find(g => t.startsWith(g.nome + ":"))?.numero ?? 1)));
+  const item = (id: string, g?: number) => itens.find(i => i.chave === chaveDe(id, g)), v = (id: string, g?: number) => txt(item(id, g)?.valor);
+  const vazio = (id: string, g?: number) => (item(id, g)?.situacao === "falta" ? "[falta]" : ""), exibe = (id: string, g?: number) => v(id, g) || vazio(id, g), data = (id: string, g?: number) => dataBR(v(id, g)) || vazio(id, g);
+  const ct = (id: string) => contatoTexto(contatos.find(k => String(k.id) === v(id))) || vazio(id), empresa = empresas.find(e => String(e.id) === v("empresa"));
+  // Contratante: a obra com CNPJ próprio (SPE), senão o cliente
+  const daObra = { razao: txt(obra.razao_social || obra.nome), fantasia: txt(obra.nome_fantasia || obra.nome), cnpj: obra.cnpj, ie: obra.inscricao_estadual, im: obra.inscricao_municipal, end: obra.endereco_envio, cidade: obra.cidade, uf: obra.uf, cep: obra.cep };
+  const cli = obra.pai_id == null || txt(obra.cnpj) ? daObra
+    : { razao: txt(obra.c_razao || obra.c_nome), fantasia: txt(obra.c_fantasia || obra.c_nome), cnpj: obra.c_cnpj, ie: obra.c_ie, im: obra.c_im, end: obra.c_end, cidade: obra.c_cidade, uf: obra.c_uf, cep: obra.c_cep };
+  const cidadeUf = (o: Record<string, any>) => [txt(o.cidade), txt(o.uf)].filter(Boolean).join(" - "), lugar = (o: Record<string, any>) => [txt(o.end), cidadeUf(o), txt(o.cep)].filter(Boolean).join(", ");
+  if (!txt(cli.cnpj)) f("CNPJ do cliente", "cliente"); if (!txt(obra.endereco_envio)) f("endereço da obra", "cliente"); if (!txt(obra.cidade) || !txt(obra.uf)) f("cidade e UF da obra", "cliente");
+  if (!txt(cli.ie)) avisos.push("Inscrição estadual do cliente em branco no cadastro: sai em branco na AS."); if (!txt(cli.end)) avisos.push("Endereço do cliente em branco no cadastro: sai em branco na AS.");
+  // Nota de remessa em nome da própria empresa: só nos estados do formulário
+  const nota = txt(obra.nota_remessa || obra.c_nota), digitos = nota.replace(/\D/g, ""), ufs = (T.ufs_remessa || "").split("|").filter(Boolean);
+  const daEmpresa = !!nota && empresas.some(e => (txt(e.cnpj) && digitos.includes(txt(e.cnpj).slice(0, 8))) || normNome(nota).includes(normNome(T.marca) || "\u0000"));
+  if (daEmpresa && !ufs.includes(txt(obra.uf).toUpperCase())) f(`nota de remessa em nome da Real só vale para obra em ${ufs.join(" ou ")}: troque o destinatário no cadastro`, "cliente");
+  const [visita] = await tx`select quando, usuario from estoque.projeto_atividades where projeto_id = ${a.projeto_id} and tipo = 'visita' order by quando desc, id desc limit 1`;
+  const cno = obra.cno === "sim" ? "Código 07.02 (obra com CNO)" : obra.cno === "nao" ? "Código 11.04 (obra sem CNO)" : "A confirmar: não se sabe se a obra tem CNO";
+  // Quem fornece: resposta do preço ou das condições, grua a grua
+  const forn = await tx`select id, ordem, rotulo, origem, chave from estoque.as_fornecimentos where ativo order by ordem`;
+  const respostaDe = (l: Record<string, any>, g: typeof gruas[number]) => {
+    if (l.origem === "regime") return g.x.servico === false ? "C" : "R";
+    if (l.origem === "preco") return g.x.quem?.[l.chave] ?? null;
+    const k = linhasFicha.find(z => z.id === l.chave); return k && valeLinha(k, { movel: !!g.r.movel, ancorada: !!g.r.ancorada, servico: g.x.servico !== false }) ? cond[l.chave] ?? null : null;
+  };
+  const quem = quemFornece(forn as any, gruas.map(g => ({ nome: g.base, x: Object.fromEntries(forn.map(l => [l.id, respostaDe(l, g)])) })));
+  // Igual em todas as gruas sai uma vez; senão, uma por grua
+  const junta = (de: (g: typeof gruas[number]) => string) => { const ls = gruas.map(g => [g.base, de(g)]); return ls.every(l => l[1] === ls[0][1]) ? ls[0]?.[1] || "" : ls.map(l => `${l[0]}: ${l[1] || "–"}`).join(". "); };
+  const meses = (g: typeof gruas[number]) => Number(v("meses", g.numero)) || Number(g.x.meses) || null;
+  const prazo = gruas.map(g => { const m = meses(g), i = v("inicio", g.numero), fim = m ? fimDoPrazo(i, m) : null; return `${g.base}: ${fim ? `${dataBR(i)} a ${dataBR(fim)}` : "[falta: início]"} (${m ?? "?"} meses${v("meses", g.numero) ? ", por aditivo" : ""})`; }).join(". ");
+  const capacidade = (g: typeof gruas[number]) => { const p = (g.q?.carga?.pontos || []) as string[][]; if (!p.length) return ""; const max = p[0][1], ate = p.filter(k => k[1] === max).at(-1)!, fim = p.at(-1)!; return `${max} kg até ${ate[0]} m; ${fim[1]} kg a ${fim[0]} m`; };
+  const pct = (x: unknown) => (Number(x) > 0 ? `${br(x)}%` : "não"), contratado = (x: unknown) => (x ? "Específico da obra (contratado)" : "Não contratado");
+  const adicionais = [servico ? `Operadores: periculosidade ${pct(X0.periculosidade)}, insalubridade ${pct(X0.insalubridade)}` : "", X0.tem_equipe ? `Equipe de montagem: periculosidade ${pct(X0.periculosidade_mont)}, insalubridade ${pct(X0.insalubridade_mont)}` : ""].filter(Boolean).join(". ");
+  const quemT = (k: string) => junta(g => (g.x.quem?.[k] === "R" ? "Real Guindastes" : g.x.quem?.[k] === "C" ? "Contratante" : "Não se aplica"));
+  const motivos = await motivosAs(tx, a.id), projetos = [...new Set(gruas.map(g => g.projeto).filter(Boolean))], ant = txt(X0.antecedencia), mud = txt(cond.mudanca_horario);
+  const linha = (rotulo: string, val: string) => (val ? [[rotulo, val]] : []), docs = (n: string, k: string) => [n, exibe(k), v(k + "_txt") || vazio(k + "_txt")], com = (id: string) => [exibe(id), v(id + "_obs")].filter(Boolean).join(": ");
+  const S = (n: number, blocos: Record<string, any>[], extra = {}) => ({ n, titulo: T["titulo_" + n] || "", blocos, ...extra });
+  const secoes = [
+    S(1, [{ pares: [["Razão social", cli.razao], ["Nome fantasia", cli.fantasia, "CNPJ", fmtCnpj(cli.cnpj) || "[falta]"], ["Inscrição estadual", txt(cli.ie), "Inscrição municipal", txt(cli.im)], ["Endereço", lugar(cli)],
+      ["Proposta comercial", `${a.prop_numero}, aceita em ${dataBR(dia(a.aceite_em))} por ${txt(a.aceite_por)}`], ["Contrato assinado", v("contrato_em") ? `Sim, em ${data("contrato_em")}` : "Não", "Número do contrato", exibe("contrato_num")],
+      ["Prazo do contrato", prazo], ["Reajuste", txt(cond.reajuste), "Atestado de capacidade", T.atestado], ["Gestor do contrato", ct("c_contrato")], ...linha("Observação", v("obs_contrato"))] }]),
+    S(2, [{ pares: [["Obra", txt(obra.nome)], ["CNPJ", fmtCnpj(obra.cnpj) || fmtCnpj(cli.cnpj), "Inscrição estadual", txt(obra.inscricao_estadual)], ["Endereço", lugar(daObra)],
+      ["CNO da obra", txt(obra.cno_numero) || (obra.cno === "nao" ? "Obra sem CNO" : ""), "Destinatário da remessa", nota || "Contratante"], ["Responsável na obra", ct("c_obra")], ...linha("Observação", v("obs_obra"))] },
+      { texto: T.nota_remessa }, { sub: T.sub_terceira, pares: terceira ? [["Empresa", terceira], ["Atuação", exibe("terceira_atuacao")]] : [["Atuação", "Não se aplica"]] }]),
+    S(3, gruas.map(g => ({ grua: { nome: `3.${g.numero}. ${g.nome}`, desenho: g.q?.desenho || null, carga: g.q?.carga?.pontos || [], ficha: [
+      ["Quantidade e TAG", `1 grua, ${g.gt ? `${g.gt}${!g.delegada && txt(g.cfg.gt_motivo) ? ` (escolha da Engenharia: ${txt(g.cfg.gt_motivo)})` : ""}` : "TAG a definir pela operação"}`], ["Marca e modelo", `Liebherr ${g.modelo}`],
+      ...linha("Capacidade nominal", capacidade(g)), ...((g.q?.ficha || []) as string[][]).map(l => [l[0], l[1].replace(/[¹²*]+$/, "")]), ["Equipe de operação", g.x.servico === false ? "Sem operador (Rental)" : `${br(g.x.operadores ?? 0)} ${Number(g.x.operadores) === 1 ? "operador" : "operadores"}`]] } })), { nova_pagina: true }),
+    S(4, [{ pares: [["Serviços contratados", servico ? T.servico_operado : T.servico_rental], ["Contrato SIG", exibe("contrato_sig"), "CNPJ", fmtCnpj(cli.cnpj)],
+      ["Transporte da grua", junta(g => (g.x.quem?.quem_transporte === "R" ? `Real Guindastes${g.x.viagens ? `, ${br(g.x.viagens)} viagens, ida e volta` : ""}` : "Contratante"))], ["Antecedência", /^\d+$/.test(ant) ? `${ant} dias para mobilizar e montar` : ant],
+      ...(servico ? [["Reserva de operador", X0.reserva == null ? "" : `${br(X0.reserva)} no contrato todo`, "Sinaleiros", X0.quem?.quem_sinaleiro === "R" ? br(X0.sinaleiros ?? 0) : "Contratante"]] : [])] },
+      { larguras: ["*", 66, 66, 48, 66, 74, 40], tabela: [["Grua", "Mobilização", "Montagem", "Dias úteis", "Início", "Na proposta", "Meses"], ...gruas.map(g => [g.nome, data("mobilizacao", g.numero), data("montagem", g.numero), g.x.diarias_montagem == null ? "" : br(g.x.diarias_montagem), data("inicio", g.numero), txt(g.x.inicio), String(meses(g) ?? "")])] },
+      ...(gruas.some(g => v("mob_prazo", g.numero) || v("obs_montagem", g.numero)) ? [{ pares: gruas.flatMap(g => [...linha(`${g.base}, prazo da mobilização`, v("mob_prazo", g.numero)), ...linha(`${g.base}, observação`, v("obs_montagem", g.numero))]) }] : [])], { nova_pagina: true }),
+    S(5, [{ pares: [["Jornada", junta(g => txt(g.x.jornada))], ["Horários e escala", txt(X0.horarios)], ["Mudança de horário", mud ? `Avisar com ${mud}${/^\d/.test(mud) ? " de antecedência" : ""}` : ""]] }]),
+    S(6, [{ pares: [["Configuração", rev.confirmado_em ? `Confirmada pela Engenharia (${rev.confirmado_por}) em ${diaBR(rev.confirmado_em)}, revisão R${rev.numero}` : ""], ["Visita técnica", visita ? `Feita em ${dataBR(dia(visita.quando))} por ${visita.usuario}` : "Sem visita registrada no quadro", "Número do relatório", v("relatorio")],
+      ["Projeto", projetos.join("; ")], ["Material de içamento", v("material")], ["Observações", v("obs_tecnica")]] }]),
+    S(7, [{ quem }, { pares: [["Observações", v("obs_fornecimentos")]] }], { nova_pagina: true }),
+    S(9, [{ sub: T.sub_91, pares: [["Responsável", ct("c_rh")], ["Adicionais na folha", adicionais]] }, { sub: T.sub_92, pares: [["Responsável", ct("c_documentos")]] },
+      { larguras: ["*", 92, 250], tabela: [["Documentos", "Enviar", "O que enviar"], docs(T.doc_mensais, "doc_mensais"), docs(T.doc_equipe, "doc_equipe"), docs(T.doc_equipamento, "doc_equipamento")] },
+      { pares: [["Compartilha equipe", com("compartilha_mo"), "Compartilha equipamento", com("compartilha_eq")], ["Treinamento do cliente", txt(cond.treinamento) || "Não informado", "Vistoria", com("vistoria")], ["PGR e PCMSO", contratado(X0.pgr), "LTCAT", contratado(X0.ltcat)], ...linha("Observação", v("doc_obs"))] },
+      { sub: T.sub_93, pares: [["Mecânico fixo", txt(cond.residente), "Prazo de reparo", txt(cond.sla)], ["Criticidade", exibe("criticidade"), "Perfil da atividade", exibe("perfil")], ["Peças sobressalentes", txt(cond.sobressalentes)]] },
+      { sub: T.sub_94, pares: [["Responsável", ct("c_medicao")], ["Transporte da grua", quemT("quem_transporte"), "Guindaste auxiliar", quemT("quem_guindaste_mont")], ["Locação começa em", txt(cond.cobranca_loc_ini), "Locação termina em", txt(cond.cobranca_loc_fim)],
+        ...(servico ? [["Operação começa em", txt(cond.cobranca_op_ini), "Operação termina em", txt(cond.cobranca_op_fim)]] : [])] },
+      { sub: T.sub_95, pares: [["Responsável", ct("c_faturamento")], ["Impostos no preço", X0.impostos === "CLIENTE" ? "Por conta do cliente" : "Inclusos", "ISS da obra", servico ? `${cno}, ${cidadeUf(obra)}` : "Rental: sem ISS"], ["REIDI", txt(cond.reidi)]] },
+      { sub: T.sub_96, pares: [["Aceite do cliente", txt(a.aceite_doc)], ["Documentos de base", txt(cond.base_docs)], ["Dados da nota fiscal", terceira && v("terceira_atuacao") === "Faturamento direto" ? terceira : [cli.razao, fmtCnpj(cli.cnpj), lugar(cli)].filter(Boolean).join(", ")], ["Pedido de compra", v("pedido"), "CNO da obra", txt(obra.cno_numero)]] }], { nova_pagina: true }),
+    S(10, [{ larguras: [42, 62, 90, "*"], tabela: [["Revisão", "Data", "Por", "O que mudou"], ...emitidas.map(e => [dois(e.rev_doc), diaBR(e.emitido_em), e.emitido_por, e.rev_doc ? (e.mudancas as Record<string, string>[]).map(textoMudanca).join("; ") : "Emissão"]), [dois(emitidas.length), dataBR(hojeBR()), usuario, emitidas.length ? "" : "Emissão"]] }], { historico: true }),
+  ];
+  const doc: Record<string, any> = { formato: 1, form: T.form, titulo: T.titulo, uso: T.uso, autor: T.autor, rodape: T.rodape, titulo_bloqueio: T.titulo_bloqueio, numero: v("numero") || "[falta: número]", rev: revAs(emitidas.length),
+    obra: [cli.fantasia, obra.pai_id == null ? "" : txt(obra.nome), cidadeUf(obra)].filter(Boolean).join(" · "), cab: [["Gestor", exibe("gestor")], ["Centro de custo", exibe("centro_custo")], ["Unidade", exibe("unidade")], ["Situação", situacaoAs(false, emitidas.length + 1)], ["Emissão", dataBR(hojeBR())]],
+    bloqueio: motivos.length ? [motivos.join("; ").replace(/^./, k => k.toUpperCase()) + ".", T.bloqueio] : [], liberacao: a.liberado_em ? `Mobilização liberada por ${a.liberado_por} em ${diaBR(a.liberado_em)}: ${a.liberado_motivo}` : "",
+    capa: [["Empresa que fatura", empresa ? `${empresa.nome}, ${cidadeUf(empresa)}, ${fmtCnpj(empresa.cnpj)}` : "[falta]"], ["Pagamento", exibe("pagamento") + (v("recebido_em") ? `, recebido em ${data("recebido_em")}` : ""), "Prazo na proposta", txt(cond.pagamento)]], secoes, imagens: {} };
+  const dados = { obra_id: Number(a.obra_id), cliente_id: Number(obra.pai_id ?? obra.id), cliente: txt(obra.c_nome || obra.nome), obra: txt(obra.nome), endereco: txt(obra.endereco_envio), cidade: txt(obra.cidade), uf: txt(obra.uf),
+    gruas: gruas.map(g => ({ numero: g.numero, nome: g.nome, modelo: g.modelo, lanca_m: g.r.lanca_m ?? null, base: txt(g.cfg.base), base_rotulo: txt(g.r.base_rotulo), telescopada: !!g.r.telescopagem, gt: g.gt || null, delegada: g.delegada, mobilizacao: v("mobilizacao", g.numero) || null })) };
+  const gts: Record<number, any[]> = {}; for (const g of gruas.filter(k => k.delegada)) gts[g.numero] = await gtsDoModelo(tx, g.modelo) as any[];
+  return { itens, falta, avisos, doc, dados, emitidas, motivos, contatos, empresas, cliente: cli.fantasia, obra: obra.pai_id == null ? "" : txt(obra.nome), numero: v("numero"), gts };
+}
+// O que a aba mostra; o documento com as imagens só sai na prévia e na emissão
+async function telaAs(tx: Tx, c: Ctx, projetoId: number) {
+  const a = await asDoProjeto(tx, projetoId), r = await montarAs(tx, a, c.usuario), [ult] = await tx`select documento from estoque.as_emitidas where as_id = ${a.id} order by rev_doc desc limit 1`;
+  const mudancas = ult ? diferencas(ult.documento, r.doc) : [], n = r.emitidas.length, viva = !a.cancelada_em && a.etapa !== "perdido";
+  const emitidas = await tx`select id, numero, rev_doc, arquivo, mudancas, pdf_sha256 is not null tem_pdf, emitido_por, emitido_em from estoque.as_emitidas where as_id = ${a.id} order by rev_doc desc`;
+  return { etapa: a.etapa, proposta: a.prop_numero, aceite: { em: dia(a.aceite_em), por: a.aceite_por, doc: a.aceite_doc }, itens: r.itens, falta: r.falta, avisos: r.avisos, contatos: r.contatos.map(k => ({ id: k.id, rotulo: [k.nome, k.cargo, k.da_obra ? "obra" : null].filter(Boolean).join(", ") })),
+    empresas: r.empresas.map(e => ({ id: e.id, rotulo: `${e.nome}, ${txt(e.cidade)} - ${txt(e.uf)}` })), gts: r.gts, adefinir: ADEFINIR, quem: r.doc.secoes.find((s: Record<string, any>) => s.n === 7).blocos[0].quem, motivos: r.motivos,
+    liberacao: a.liberado_em ? { por: a.liberado_por, em: a.liberado_em, motivo: a.liberado_motivo } : null, cancelada: a.cancelada_em ? { por: a.cancelada_por, em: a.cancelada_em, motivo: a.cancelada_motivo } : null, situacao: situacaoAs(a.cancelada_em, n), mudancas,
+    emitidas: emitidas.map(e => ({ ...e, id: Number(e.id) })), podeEditar: viva && pode(c, "comercial"), admin: ehAdmin(c.papeis),
+    emitir: a.cancelada_em ? "A AS está cancelada." : a.etapa === "perdido" ? "A proposta foi perdida." : !n && a.etapa !== "preparar_as" ? `A proposta está em ${rotuloEtapa(a.etapa)}: a AS sai em Preparar AS.` : r.falta.length ? "Falta responder o que está na lista." : n && !mudancas.length ? "Nada mudou desde a última emissão." : "" };
+}
+// Mudou o bloqueio de uma AS já emitida: a Logística fica sabendo na hora
+async function avisarBloqueio(tx: Tx, c: Ctx, a: Record<string, any>, antes: string[]) {
+  const depois = await motivosAs(tx, a.id); if (!antes.length === !depois.length) return;
+  const [e] = await tx`select numero, dados from estoque.as_emitidas where as_id = ${a.id} order by rev_doc desc limit 1`; if (!e) return;
+  await notificar(tx, c, "logistica", "as_mobilizacao", `Mobilização ${depois.length ? "bloqueada" : "liberada"}: AS ${e.numero}`, `${(e.dados as Record<string, string>).obra} · ${depois.length ? depois.join("; ") : "as carretas podem ser confirmadas"}`, Number(a.projeto_id));
+}
 
 async function revisaoEditavel(tx: Tx, revisaoId: number) {
   const [r] = await tx`select r.*, p.status projeto_status, p.etapa from estoque.projeto_revisoes r join estoque.projetos p on p.id = r.projeto_id
@@ -545,9 +721,18 @@ const MODOS: Record<string, Modo> = {
     if (!podeVer(c)) throw new Recusa("sem permissão para projetos", { semPermissao: true });
     const [pr] = await tx`select * from estoque.projetos where id = ${int(p.id)} for update`;
     if (!pr) throw new Recusa("projeto não existe");
-    const texto = txt(p.texto);
-    const { acao, mudancas, campos, erro, semPermissao } = aplicarAcao(limparProjeto(pr, true), txt(p.acao), texto, c.papeis, p.campos || {}, hojeBR());
+    const texto = txt(p.texto), opcoes = (await opcoesProposta(tx, [Number(pr.id)]))[Number(pr.id)] || [];
+    const { acao, mudancas, campos, erro, semPermissao } = aplicarAcao({ ...limparProjeto(pr, true), opcoes_proposta: opcoes }, txt(p.acao), texto, c.papeis, p.campos || {}, hojeBR());
     if (!acao || !mudancas) throw new Recusa(erro || "ação inválida", semPermissao ? { semPermissao } : {});
+    if (acao.tela === "as") throw new Recusa("a AS é emitida na aba AS da proposta, com tudo preenchido");
+    if (acao.id === "perder" && (await tx`select 1 from estoque.autorizacoes a where a.projeto_id = ${pr.id} and a.cancelada_em is null and exists (select 1 from estoque.as_emitidas e where e.as_id = a.id)`).length) {
+      throw new Recusa("esta proposta já tem AS emitida: peça ao administrador para cancelar a AS antes");
+    }
+    if (pr.etapa === "emitir_as" && pr.origem_id == null) {   // volta a andar: só uma em andamento por obra, fora as em paralelo
+      const [outra] = await tx`select proposta_numero from estoque.projetos where obra_id = ${pr.obra_id} and id <> ${pr.id} and origem_id is null and etapa <> all(${ENCERRADAS}) limit 1`;
+      if (outra) throw new Recusa(`a obra já tem a proposta ${outra.proposta_numero} em andamento: termine aquela antes`);
+    }
+    if (acao.id === "preparar") { const o = opcoes.find(x => x.id === String(campos!.opcao))!; await abrirAs(tx, c, pr, o.proposta, Number(o.id)); }
     if (acao.id === "aprovacao" || acao.id === "aprovar") {
       const trava = await travaDoPreco(tx, Number(pr.id));
       if (trava) throw new Recusa(`a proposta não segue por causa do preço. ${trava}`);
@@ -617,9 +802,10 @@ const MODOS: Record<string, Modo> = {
       return { ...x, irmaos: irmaos(r), emEspera: emEspera({ ...r, espera_ate: dia(r.espera_ate) }, hoje),
                alertas: comercial ? alertasDoCartao(limparProjeto(r, true), hoje, avisoDias) : [] };
     };
+    const opcoes = await opcoesProposta(tx, rows.filter(r => r.etapa === "followup").map(r => Number(r.id)));
     return { etapas: ETAPAS, colunasEng: COLUNAS_ENG, hoje, avisoDias, podeConfigurar: ehAdmin(c.papeis),
              projetos: rows.map(r => ({ ...cartao(r), id: Number(r.id), obra_id: Number(r.obra_id), origem_id: r.origem_id == null ? null : Number(r.origem_id),
-                                        revisoes: r.revisoes == null ? 0 : Number(r.revisoes), colunaEng: colunaEngenharia(r), acoes: acoesDoCartao(r, c.papeis) })),
+                                        revisoes: r.revisoes == null ? 0 : Number(r.revisoes), colunaEng: colunaEngenharia(r), acoes: acoesDoCartao({ ...r, opcoes_proposta: opcoes[Number(r.id)] }, c.papeis) })),
              obras: obras.map(o => ({ ...o, id: Number(o.id) })), podeEditar: pode(c, "engenharia"), podePedir: pode(c, "comercial") };
   },
 
@@ -635,14 +821,16 @@ const MODOS: Record<string, Modo> = {
                             and (${pode(c, "comercial")} or acao not in ('acompanhamento', 'acao_concluida')) order by em desc limit 50`;
     const comercial = pode(c, "comercial");
     const crm = comercial ? await dadosCrm(tx, pr, obra) : null;
-    const ficha = comercial ? await fichaDaRevisao(tx, revs[revs.length - 1] || null) : null;
+    const ficha = comercial ? await fichaDaRevisao(tx, revs[revs.length - 1] || null) : null, opcoes_proposta = (await opcoesProposta(tx, [Number(pr.id)]))[Number(pr.id)];
+    const [as] = comercial ? await tx`select a.cancelada_em, (select count(*)::int from estoque.as_emitidas e where e.as_id = a.id) emitidas from estoque.autorizacoes a where a.projeto_id = ${pr.id}` : [];
     return {
+      as: as ? { situacao: situacaoAs(as.cancelada_em, as.emitidas) } : null,
       crm, hoje: hojeBR(), condicoes: ficha && { faltam: ficha.faltam, fora: ficha.fora },
       projeto: { ...limparProjeto(pr, comercial), id: Number(pr.id), obra_id: Number(pr.obra_id) }, obra,
       revisoes: revs.map(r => ({ ...r, id: Number(r.id),
         cenarios: cens.filter(x => Number(x.revisao_id) === Number(r.id)).map(x => ({ ...x, id: Number(x.id),
           maquinas: maqs.filter(m => Number(m.cenario_id) === Number(x.id)).map(m => ({ ...m, id: Number(m.id) })) })) })),
-      historico: hist, podeAnotar: podeVer(c) && !ENCERRADAS.includes(pr.etapa), podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao(pr, c.papeis),
+      historico: hist, podeAnotar: podeVer(c) && !ENCERRADAS.includes(pr.etapa), podeEditar: pode(c, "engenharia"), etapas: ETAPAS, acoes: acoesDoCartao({ ...pr, opcoes_proposta }, c.papeis),
       podeRevisar: pode(c, "engenharia") && ["aguardando_engenharia", "elaboracao"].includes(pr.etapa),
     };
   },
@@ -725,8 +913,7 @@ const MODOS: Record<string, Modo> = {
   async proposta_pdf_subiu(tx, p, c) {
     await exigirPreco(tx, c);
     const [e] = await tx`select id, caminho, pdf_sha256 from estoque.propostas_emitidas where id = ${int(p.id)} for update`; if (!e) throw new Recusa("proposta não existe"); if (e.pdf_sha256) return { id: Number(e.id) };
-    const { data } = await storage.from(BUCKET_PROPOSTAS).download(e.caminho); if (!data) throw new Recusa("o PDF não chegou: tente de novo");
-    const b = new Uint8Array(await data.arrayBuffer()); if (b.length < 1000 || String.fromCharCode(...b.slice(0, 5)) !== "%PDF-") throw new Recusa("o arquivo recebido não é um PDF");
+    const b = await lerPdf(BUCKET_PROPOSTAS, e.caminho);
     await tx`update estoque.propostas_emitidas set pdf_sha256 = ${await sha256(b)}, pdf_bytes = ${b.length} where id = ${e.id}`; return { id: Number(e.id) };
   },
   async proposta_cenario(tx, p, c) {
@@ -756,6 +943,107 @@ const MODOS: Record<string, Modo> = {
     const [antes] = await tx`select ultimo from estoque.numeracao where tipo = 'proposta' and ano = ${ano} for update`;
     await tx`insert into estoque.numeracao (tipo, ano, ultimo) values ('proposta', ${ano}, ${ultimo}) on conflict (tipo, ano) do update set ultimo = excluded.ultimo`;
     await tx`insert into estoque.auditoria (usuario, origem, tabela, chave, acao, antes, depois) values (${c.usuario}, 'projetos:proposta_numeracao', 'numeracao', ${"proposta|" + ano}, 'mudou', ${tx.json({ ultimo: antes?.ultimo ?? 0 })}, ${tx.json({ ultimo })})`; return { ano, ultimo };
+  },
+
+  // AS: o que se digita, o que falta, o bloqueio e as emitidas
+  async as_abrir(tx, p, c) { exigir(c, "comercial"); return telaAs(tx, c, int(p.projeto_id)); },
+  async as_previa(tx, p, c) {
+    exigir(c, "comercial");
+    const a = await asDoProjeto(tx, int(p.projeto_id)), r = await montarAs(tx, a, c.usuario), [ult] = await tx`select documento from estoque.as_emitidas where as_id = ${a.id} order by rev_doc desc limit 1`;
+    if (ult) diferencas(ult.documento, r.doc, true);
+    r.doc.imagens = await logoAs(tx);
+    return { doc: { ...r.doc, marca_dagua: "RASCUNHO" }, arquivo: "RASCUNHO " + nomeArquivoAs(r.numero || "sem numero", r.emitidas.length, r.cliente, r.obra) };
+  },
+  // Só muda o que vier no pedido; vazio apaga a resposta. Assinatura e recebimento valem na hora para o bloqueio
+  async as_salvar(tx, p, c) {
+    exigir(c, "comercial");
+    const a = await asDoProjeto(tx, int(p.projeto_id), true), pedido = (p.respostas && typeof p.respostas === "object" ? p.respostas : {}) as Record<string, unknown>;
+    if (a.cancelada_em) throw new Recusa("a AS está cancelada");
+    if (a.etapa === "perdido") throw new Recusa("a proposta foi perdida: a AS não muda");
+    if (!Object.keys(pedido).length) throw new Recusa("nada para salvar");
+    const r = await montarAs(tx, a, c.usuario), antes = await motivosAs(tx, a.id);
+    for (const [chave, bruto] of Object.entries(pedido)) {
+      const item = r.itens.find(i => i.chave === chave);
+      if (!item) throw new Recusa("pergunta não vale mais: recarregue a tela");
+      const { valor, erro } = lerValor(item, bruto, { hoje: hojeBR(), contatos: r.contatos.map(k => k.id), empresas: r.empresas.map(e => e.id), gts: (r.gts[item.grua] || []).map(g => txt(g.gt)) } as any) as { valor?: string | null; erro?: string };
+      if (erro) throw new Recusa(erro);
+      if (item.id === "numero" && valor) {
+        const [outra] = await tx`select 1 from estoque.as_respostas where campo_id = 'numero' and as_id <> ${a.id} and upper(regexp_replace(valor, '\\s+', '', 'g')) = upper(regexp_replace(${valor}, '\\s+', '', 'g'))`;
+        if (outra) throw new Recusa(`o número ${valor} já está em outra AS`);
+      }
+      if (valor == null) await tx`delete from estoque.as_respostas where as_id = ${a.id} and campo_id = ${item.id} and grua is not distinct from ${item.grua}`;
+      else await tx`insert into estoque.as_respostas (as_id, campo_id, grua, valor, atualizado_por) values (${a.id}, ${item.id}, ${item.grua}, ${valor}, ${c.usuario})
+                    on conflict (as_id, campo_id, grua) do update set valor = excluded.valor, atualizado_por = excluded.atualizado_por, atualizado_em = now()`;
+    }
+    await avisarBloqueio(tx, c, a, antes);
+    return telaAs(tx, c, Number(a.projeto_id));
+  },
+  // Emite: a primeira leva o cartão a Emitir AS; as seguintes são revisões, com o antes e o depois
+  async as_emitir(tx, p, c) {
+    exigir(c, "comercial");
+    const a = await asDoProjeto(tx, int(p.projeto_id), true), r = await montarAs(tx, a, c.usuario), n = r.emitidas.length;
+    if (a.cancelada_em) throw new Recusa("a AS está cancelada");
+    if (a.etapa === "perdido") throw new Recusa("a proposta foi perdida");
+    if (!n && a.etapa !== "preparar_as") throw new Recusa(`a proposta está em ${rotuloEtapa(a.etapa)}: a AS sai em Preparar AS`);
+    if (r.falta.length) throw new Recusa(`falta para emitir: ${r.falta.slice(0, 5).map(k => k.t).join("; ")}${r.falta.length > 5 ? "…" : ""}`, { falta: r.falta });
+    const [ult] = await tx`select documento from estoque.as_emitidas where as_id = ${a.id} order by rev_doc desc limit 1`, difs = (ult ? diferencas(ult.documento, r.doc, true) : []) as Record<string, string>[];
+    if (ult && !difs.length) throw new Recusa("nada mudou desde a última emissão");
+    if (n) r.doc.secoes.find((s: Record<string, any>) => s.historico).blocos[0].tabela.at(-1)[3] = difs.map(textoMudanca).join("; ");
+    r.doc.imagens = await logoAs(tx);
+    const arquivo = nomeArquivoAs(r.numero, n, r.cliente, r.obra), caminho = `${a.id}/${dois(n)}.pdf`;
+    const [e] = await tx`insert into estoque.as_emitidas (as_id, proposta_id, numero, rev_doc, documento, documento_hash, dados, mudancas, arquivo, caminho, emitido_por)
+      select ${a.id}, ${a.proposta_id}, ${r.numero}, ${n}, d, encode(sha256(convert_to(d::text, 'UTF8')), 'hex'), ${tx.json(r.dados as unknown as postgres.JSONValue)}, ${tx.json(difs as unknown as postgres.JSONValue)}, ${arquivo}, ${caminho}, ${c.usuario}
+      from (select ${tx.json(r.doc as unknown as postgres.JSONValue)}::jsonb d) x returning id, documento`;
+    if (a.etapa === "preparar_as") await tx`update estoque.projetos set etapa = 'emitir_as', etapa_em = now(), atualizado_em = now() where id = ${a.projeto_id}`;
+    await log(tx, c, Number(a.projeto_id), "as_emitida", { numero: r.numero, revisao: n, mudou: difs.length });
+    const titulo = `AS ${r.numero}${n ? ` ${revAs(n)}` : ""}: ${[r.obra, r.cliente].filter(Boolean).join(" · ")}`;
+    const resumo = (n ? `Mudou: ${difs.slice(0, 3).map(textoMudanca).join("; ")}${difs.length > 3 ? ` e mais ${difs.length - 3}` : ""}` : r.dados.gruas.map(g => `${g.nome}: ${g.modelo}, ${g.gt || "GT a definir"}`).join("; ")).slice(0, 400);
+    for (const g of ["logistica", "engenharia", "ativo"]) await notificar(tx, c, g, "as_emitida", titulo, `${resumo}. ${r.motivos.length ? "Mobilização bloqueada: " + r.motivos.join("; ") : "Mobilização liberada"}.`, Number(a.projeto_id));
+    return { id: Number(e.id), numero: r.numero, revisao: n, arquivo, doc: e.documento, url: await subirPdf(caminho, BUCKET_AS) };
+  },
+  // Só o admin: liberar a mobilização com motivo, voltar a bloquear, cancelar a AS com motivo e desfazer o cancelamento
+  async as_admin(tx, p, c) {
+    exigir(c);
+    const a = await asDoProjeto(tx, int(p.projeto_id), true), acao = txt(p.acao), motivo = txt(p.motivo), antes = await motivosAs(tx, a.id);
+    if (["liberar", "cancelar"].includes(acao) && !motivo) throw new Recusa("escreva o motivo");
+    if (acao === "liberar") {
+      if (a.cancelada_em) throw new Recusa("a AS está cancelada");
+      await tx`update estoque.autorizacoes set liberado_em = now(), liberado_por = ${c.usuario}, liberado_motivo = ${motivo}, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${a.id}`;
+    } else if (acao === "bloquear") await tx`update estoque.autorizacoes set liberado_em = null, liberado_por = null, liberado_motivo = null, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${a.id}`;
+    else if (acao === "cancelar") {
+      if (!(await tx`select 1 from estoque.as_emitidas where as_id = ${a.id} limit 1`).length) throw new Recusa("a AS ainda não foi emitida: não há o que cancelar");
+      await tx`update estoque.autorizacoes set cancelada_em = now(), cancelada_por = ${c.usuario}, cancelada_motivo = ${motivo}, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${a.id}`;
+    } else if (acao === "reativar") await tx`update estoque.autorizacoes set cancelada_em = null, cancelada_por = null, cancelada_motivo = null, atualizado_por = ${c.usuario}, atualizado_em = now() where id = ${a.id}`;
+    else throw new Recusa("ação inválida");
+    await log(tx, c, Number(a.projeto_id), "as_" + acao, { obs: motivo || null });
+    await avisarBloqueio(tx, c, a, antes);
+    return telaAs(tx, c, Number(a.projeto_id));
+  },
+  // AS emitidas, a última revisão de cada uma, para quem executa: sem preço e sem o que o Comercial está digitando
+  async as_listar(tx, _p, c) {
+    exigir(c, ...VE_AS);
+    const ls = await tx`select a.projeto_id, e.id, e.numero, e.rev_doc, e.arquivo, e.dados, e.mudancas, e.emitido_por, e.emitido_em, a.cancelada_em, estoque.as_motivos(a.id) motivos, a.liberado_por, a.liberado_motivo,
+        (select coalesce(json_agg(json_build_object('id', v.id, 'grua', v.as_grua, 'gt', v.gt, 'status', v.status) order by v.id), '[]') from estoque.envios v where v.projeto_id = a.projeto_id and v.as_grua is not null and v.status <> 'excluido') envios
+      from estoque.autorizacoes a join lateral (select * from estoque.as_emitidas where as_id = a.id order by rev_doc desc limit 1) e on true order by e.emitido_em desc`;
+    return { autorizacoes: ls.map(({ cancelada_em, ...l }) => ({ ...l, id: Number(l.id), projeto_id: Number(l.projeto_id), situacao: situacaoAs(cancelada_em, Number(l.rev_doc) + 1) })) };
+  },
+  async as_pdf(tx, p, c) {
+    exigir(c, ...VE_AS);
+    const [e] = await tx`select * from estoque.as_emitidas where id = ${int(p.id)}`;
+    if (!e) throw new Recusa("AS não existe");
+    if (!e.pdf_sha256) return { doc: e.documento, arquivo: e.arquivo, id: Number(e.id), url: pode(c, "comercial") ? await subirPdf(e.caminho, BUCKET_AS) : null };   // o PDF não chegou: o mesmo documento, para gerar de novo
+    const { data } = await storage.from(BUCKET_AS).createSignedUrl(e.caminho, 300, { download: e.arquivo });
+    if (!data) throw new Recusa("PDF não encontrado");
+    return { link: data.signedUrl, arquivo: e.arquivo };
+  },
+  async as_pdf_subiu(tx, p, c) {
+    exigir(c, "comercial");
+    const [e] = await tx`select id, caminho, pdf_sha256 from estoque.as_emitidas where id = ${int(p.id)} for update`;
+    if (!e) throw new Recusa("AS não existe");
+    if (e.pdf_sha256) return { id: Number(e.id) };
+    const b = await lerPdf(BUCKET_AS, e.caminho);
+    await tx`update estoque.as_emitidas set pdf_sha256 = ${await sha256(b)}, pdf_bytes = ${b.length} where id = ${e.id}`;
+    return { id: Number(e.id) };
   },
 
   // Acompanhamento da proposta (Comercial). Só muda o que vier no pedido.

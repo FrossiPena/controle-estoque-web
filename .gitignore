@@ -11,3 +11,6 @@ migracao/saida/
 
 # CLI do Supabase
 supabase/.temp/
+
+# Documentos internos (parte técnica e mapa do app): fora do repositório enquanto ele for público
+docs/

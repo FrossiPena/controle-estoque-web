@@ -1,3 +1,5 @@
+// romaneio v3.2 - Envio a partir da AS (v8.1.0): opcoes devolve as AS emitidas; salvar_envio aceita projeto_id + as_grua (cliente, obra e grua conferidos com a AS); confirmar
+//                  recusa a carreta de AS com a mobilização bloqueada (estoque.as_bloqueio). Envio sem AS continua possível.
 // romaneio v3.0 - Alicerce (v7.11.0): GT e modelo pelo cadastro (gruas, modelos); cadastro de gruas; trilha única (auditoria_listar; quem mudou vai em app.usuario).
 // romaneio v2.9 - consulta_item: Consultar ítem num pedido só, pelas cópias das planilhas (_shared/consulta.mjs), com a data da cópia.
 // romaneio v2.8 - Segurança: só vale conta do domínio do app (usuarioDoEmail em _shared/acesso.mjs).
@@ -48,7 +50,7 @@ import { chaveC, dadosInventario, grupoCompativel, modelosDaPeca, montarConsulta
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v3.1";
+const VERSION = "romaneio-v3.2";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -431,6 +433,16 @@ function valorCampo(col: string, v: unknown) {
   return txt(v) === "" ? null : txt(v);
 }
 
+// AS emitidas que podem virar envio (a última revisão de cada uma), sem preço. enviada = a grua já tem remessa
+async function autorizacoes(tx: Tx, projetoId: number | null = null) {
+  const ls = await tx`select a.projeto_id, e.numero, e.rev_doc, e.dados, estoque.as_bloqueio(a.projeto_id) bloqueio,
+      array(select v.as_grua from estoque.envios v where v.projeto_id = a.projeto_id and v.as_grua is not null and v.tipo = 'remessa' and v.status <> 'excluido') enviadas
+    from estoque.autorizacoes a join lateral (select numero, rev_doc, dados from estoque.as_emitidas where as_id = a.id order by rev_doc desc limit 1) e on true
+    where a.cancelada_em is null and (${projetoId}::bigint is null or a.projeto_id = ${projetoId}) order by e.numero`;
+  return ls.map(l => ({ projeto_id: Number(l.projeto_id), numero: l.numero as string, revisao: Number(l.rev_doc), bloqueio: (l.bloqueio || []) as string[], ...(l.dados as Record<string, any>),
+    gruas: ((l.dados as Record<string, any>).gruas as Record<string, any>[]).map(g => ({ ...g, enviada: (l.enviadas as number[]).map(Number).includes(Number(g.numero)) })) } as Record<string, any>));
+}
+
 // ---------- Modos ----------
 type Modo = (tx: Tx, p: Record<string, unknown>, c: Ctx) => Promise<Record<string, unknown>>;
 const MODOS: Record<string, Modo> = {
@@ -456,6 +468,7 @@ const MODOS: Record<string, Modo> = {
                            from estoque.motoristas where ativo order by nome`,
       placas: await tx`select placa, tipo from estoque.placas where ativo order by placa`,
       patios: await patios(tx),
+      autorizacoes: await autorizacoes(tx),
     };
   },
 
@@ -515,7 +528,18 @@ const MODOS: Record<string, Modo> = {
       const [v] = await tx`select modelo from estoque.gruas where gt = upper(${txt(cfg.gt)})`;
       cfg.modelo = txt(v?.modelo);
     }
+    // Remessa de uma AS: a obra e a grua são as dela. GT diferente da escolhida pela Engenharia só com confirmação, que fica no histórico
+    let as: Record<string, any> | null = null, asGrua: Record<string, any> | null = null;
+    if (txt(p.projeto_id)) {
+      if (tipo !== "remessa") throw new Recusa("só a remessa parte da AS");
+      as = (await autorizacoes(tx, int(p.projeto_id)))[0] || null; asGrua = as?.gruas.find((g: Record<string, any>) => Number(g.numero) === Number(p.as_grua)) || null;
+      if (!as || !asGrua) throw new Recusa("a AS não vale mais ou não tem esta grua: recarregue a tela");
+      if (Number(cli?.id) !== as.obra_id) throw new Recusa(`a AS ${as.numero} é da obra ${as.obra}`);
+      if (txt(asGrua.modelo).toLowerCase() !== txt(cfg.modelo).toLowerCase()) throw new Recusa(`a AS ${as.numero} pede ${asGrua.modelo}`);
+      if (asGrua.gt && !asGrua.delegada && normGt(asGrua.gt) !== normGt(cfg.gt) && p.confirmar_gt !== true) throw new Recusa(`a AS ${as.numero} define a ${asGrua.gt}, e o envio está com a ${cfg.gt}`, { pedeGt: true });
+    }
     const [e] = await tx`insert into estoque.envios ${tx({
+      projeto_id: as ? as.projeto_id : null, as_grua: asGrua ? Number(asGrua.numero) : null,
       tipo, origem_cliente_id: origem?.id ?? null, origem: origem?.nome ?? null,
       cliente_id: cli?.id ?? null, cliente, endereco_envio: txt(p.endereco_envio) || null,
       obra: tipo === "retorno" ? "Real Guindastes" : txt(p.obra) || null,
@@ -535,7 +559,7 @@ const MODOS: Record<string, Modo> = {
           { codigo_exibicao: it.codigoExib, descricao: it.descricao, forro: it.forro, filha: it.filha }, "plano");
       }
     }
-    await log(tx, c, "envio criado", e.id, null, { cfg, tipo, origem: origem?.nome, veiculos: n });
+    await log(tx, c, "envio criado", e.id, null, { cfg, tipo, origem: origem?.nome, veiculos: n, ...(as ? { as: as.numero, grua: asGrua!.nome, gt_da_as: asGrua!.gt } : {}) });
     return { id: e.id, romaneios: n };
   },
 
@@ -583,7 +607,9 @@ const MODOS: Record<string, Modo> = {
       itens.forEach(i => (itensPor[i.romaneio_id] = itensPor[i.romaneio_id] || []).push({ ...i, qtd: Number(i.qtd),
         peso_kg: i.peso_kg == null ? null : Number(i.peso_kg), comp_m: i.comp_m == null ? null : Number(i.comp_m) }));
     }
-    return { envio: e, romaneios: romaneios.map(r => ({ ...r, peso_kg: Number(r.peso_kg), comp_m: Number(r.comp_m),
+    const as = e.projeto_id == null ? null : (await tx`select a.projeto_id, x.numero, x.rev_doc, estoque.as_bloqueio(a.projeto_id) bloqueio from estoque.autorizacoes a
+        join lateral (select numero, rev_doc from estoque.as_emitidas where as_id = a.id order by rev_doc desc limit 1) x on true where a.projeto_id = ${e.projeto_id}`)[0] || null;
+    return { as, envio: e, romaneios: romaneios.map(r => ({ ...r, peso_kg: Number(r.peso_kg), comp_m: Number(r.comp_m),
                                                        itens: itensPor[r.id] || undefined })) };
   },
 
@@ -833,6 +859,9 @@ const MODOS: Record<string, Modo> = {
     exigir(c, "logistica");
     const r = await romaneioAberto(tx, int(p.id));
     naoLimbo(r);
+    // AS com a mobilização bloqueada: planeja e confere, mas a carreta não é confirmada
+    const [bl] = await tx`select e.projeto_id, estoque.as_bloqueio(e.projeto_id) motivos from estoque.envios e where e.id = ${r.envio_id} and e.projeto_id is not null and e.tipo = 'remessa'`;
+    if (bl?.motivos.length) throw new Recusa(`mobilização bloqueada pela AS: ${bl.motivos.join("; ")}. Peça ao Comercial para registrar, ou ao administrador para liberar`, { bloqueado: true });
     const lidos = await lidosPorCodigo(tx, r.id);
     const itens = await tx`select codigo, codigo_exibicao, descricao, qtd from estoque.romaneio_itens where romaneio_id = ${r.id}`;
     const faltas = itens.filter(i => (lidos[i.codigo] || 0) < Number(i.qtd))

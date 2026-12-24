@@ -59,4 +59,5 @@ const carregar = () => (pronta ||= new Promise((ok, erro) => {
   const e = document.createElement("script"); e.src = new URL("vendor/pdfmake.min.js", import.meta.url).href; e.onerror = () => { pronta = null; erro(new Error("não foi possível carregar o gerador de PDF")); };
   e.onload = () => { const f = n => new URL(`vendor/carlito-${n}.woff`, import.meta.url).href; window.pdfMake.addFonts({ Carlito: { normal: f(400), bold: f(700), italics: f(400), bolditalics: f(700) } }); ok(window.pdfMake); }; document.head.appendChild(e);
 }));
-export async function gerarPdf(doc) { const lib = await carregar(); return await lib.createPdf(documento(doc)).getBlob(); }
+export async function gerarDe(definicao) { const lib = await carregar(); return await lib.createPdf(definicao).getBlob(); }   // também usado pela AS (as-pdf.js)
+export const gerarPdf = doc => gerarDe(documento(doc));

@@ -43,6 +43,7 @@ npm run test:foto        # redução de foto antes do envio (Chromium e WebKit/S
 - `kanban.test.js`: passagens do Kanban de propostas (aprovação só do admin, revisão, fork, perdido, pendência).
 - `ficha.test.js`: condições da proposta, regras e tela, com perguntas inventadas (o catálogo verdadeiro fica fora do repositório).
 - `proposta.test.js`: proposta em PDF (condição da cláusula, texto por grua ou opção, número, geração do PDF no navegador, emissão), com textos e valores inventados.
+- `as.test.js`: AS (perguntas por condição e por grua, prazo, fornecimentos, o que mudou entre emissões), aba AS, PDF, liberação e cancelamento, e a lista da operação no celular, com dados inventados.
 - `projetos-tela.test.js` (Playwright; funções romaneio e projetos simuladas): telas de PC em 1366 e 1920 (abaixo de 900 px, só o aviso), menu por grupo, obra nova com pedido à
   Engenharia, sino, revisão/cenário/máquina pelo configurador (por cima e por baixo), projeto de engenharia, confirmação,
   Comercial só leitura, nova revisão copia a anterior.

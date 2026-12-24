@@ -1,3 +1,6 @@
+// v8.1.0 - AS (autorização de serviço): nasce no aceite do cliente, montada do que já foi respondido; o Comercial completa na aba AS, emite em PDF (as-pdf.js) e as mudanças
+//          viram revisão, com o antes e o depois. Sem contrato assinado ou com pagamento antecipado em aberto, a carreta não é confirmada. Tela Autorizações (AS) para a operação e
+//          envio de grua a partir dela. Funções projetos v4.0 e romaneio v3.2.
 // v8.0.0 - Proposta em PDF: rascunho a qualquer momento; oficial depois da aprovação, com número por ano, guardada e sem mudança. Aba Proposta, gerador em
 //          proposta-pdf.js (pdfmake em vendor/). Função projetos v3.0.
 // v7.13.2 - Preço: aviso no alto do bloco quando a conta não bate com a de antes, também ao ver um preço salvo.
@@ -130,7 +133,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v8.0.0";
+const APP_VERSION = "v8.1.0";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.
@@ -197,6 +200,7 @@ function showScreen(key) {
     acessorios: { id: "screen-acessorios", name: "Acessórios" },
     ajuste: { id: "screen-ajuste", name: "Ajuste de machine card" },
     envio: { id: "screen-envio", name: "Envio de grua" },
+    autorizacoes: { id: "screen-autorizacoes", name: "Autorizações (AS)" },
     cadastros: { id: "screen-cadastros", name: "Cadastros" },
     projetos: { id: "screen-projetos", name: "Projetos" },
     debug: { id: "screen-debug", name: "Debug" },
@@ -237,6 +241,7 @@ function showScreen(key) {
   if (key !== "cadastros" && envEl("cad-voltar-envio")) envEl("cad-voltar-envio").hidden = true;
   if (key === "cadastros") devolverCadastro();   // o formulário pode estar emprestado à tela de PC (Clientes e obras)
   if (key === "cadastros" && mudou && AUTH.user) abrirCadastros();
+  if (key === "autorizacoes" && AUTH.user) abrirAutorizacoes();
 }
 
 /* =========================
@@ -360,7 +365,7 @@ function atualizarUsuarioUI() {
     g.hidden = !g.querySelector("button:not([hidden])");
   });
   const sino = document.getElementById("btn-sino");
-  if (sino) sino.hidden = !AUTH.user || !(nivelTela("projetos") || ACESSO.papeis.includes("admin"));
+  if (sino) sino.hidden = !AUTH.user || !(nivelTela("projetos") || nivelTela("autorizacoes") || ACESSO.papeis.includes("admin"));
   if (sino?.hidden) { const p = document.getElementById("sino-painel"); if (p) p.hidden = true; }
   if (CURRENT_SCREEN !== "ajuste" && !nivelTela(CURRENT_SCREEN)) showScreen("consulta");
 }
@@ -3545,6 +3550,7 @@ function novoEnvio() {
   envEl("env-nova-obra").hidden = true;
   envEl("env-tipo").value = "remessa";
   envEl("env-so-gt").checked = true;
+  envPreencherAs();
   envPreencherOrigem();
   envTipoMudou();
   envPreencherObras();
@@ -3607,11 +3613,32 @@ const ENV_TIPO = { remessa: "Remessa", retorno: "Retorno", transferencia: "Trans
 function envTipoMudou() {
   const t = envTipo();
   envEl("env-origem-bloco").hidden = t === "remessa";
+  envEl("env-as-bloco").hidden = t !== "remessa";
   envEl("env-config-bloco").hidden = t !== "remessa";
   envEl("env-destino-bloco").hidden = t === "retorno";
   envEl("env-destino-real").hidden = t !== "retorno";
   ENV.previa = null;
   envEl("env-previa").hidden = true;
+}
+// Remessa a partir da AS (v8.1.0): uma opção por grua de cada AS emitida; escolher preenche cliente, obra, GT, modelo, lança, base e telescopagem
+function envPreencherAs() {
+  const sel = envEl("env-as"); sel.replaceChildren(); envOpcao(sel, "", "Sem AS (contrato antigo)");
+  (ENV.opcoes?.autorizacoes || []).forEach(a => a.gruas.forEach(g => envOpcao(sel, `${a.projeto_id}|${g.numero}`, `AS ${a.numero} · ${a.obra} · ${g.nome} · ${g.modelo} · ${g.gt || "GT a definir"}${g.enviada ? " · já tem envio" : ""}`)));
+  envAsMudou();
+}
+function envAsEscolhida() {
+  const [p, n] = envEl("env-as").value.split("|"), as = (ENV.opcoes?.autorizacoes || []).find(a => String(a.projeto_id) === p); return as && envTipo() === "remessa" ? { as, grua: as.gruas.find(g => String(g.numero) === n) } : null;
+}
+function envAsMudou() {
+  const e = envAsEscolhida(), av = envEl("env-as-aviso");
+  if (!e) { av.textContent = "Envio sem AS: confira com o Comercial se o contrato está assinado e se o pagamento foi combinado."; return; }
+  const { as, grua: g } = e;
+  av.textContent = as.bloqueio.length ? `Mobilização bloqueada: ${as.bloqueio.join("; ")}. Dá para planejar e conferir, mas a carreta não é confirmada.` : g.delegada ? "Mobilização liberada. A GT desta grua é a operação que define." : "Mobilização liberada.";
+  envEl("env-cliente").value = as.cliente; envPreencherObras(as.obra_id); if (as.endereco) envEl("env-endereco").value = as.endereco;
+  const poe = (id, v) => { const s = envEl(id), o = [...s.options].find(x => eqNorm(x.value) === eqNorm(v)); s.value = o ? o.value : ""; };
+  poe("env-gt", g.gt || ""); poe("env-modelo", g.modelo); envModeloMudou();
+  const lan = [...envEl("env-lanca").options].find(o => o.value && Number(o.value.replace(/m$/i, "").replace(",", ".")) === Number(g.lanca_m)); if (lan) envEl("env-lanca").value = lan.value;
+  poe("env-base", g.base); envEl("env-telesc").value = g.telescopada ? "sim" : "nao"; envBaseMudou(); ENV.previa = null; envEl("env-previa").hidden = true;
 }
 // Obras (e clientes) cadastrados para a origem: "Obra · Cliente"
 function envPreencherOrigem() {
@@ -3891,9 +3918,11 @@ async function salvarEnvio() {
   envStatus("Salvando o envio…");
   const cli = envClienteEscolhido(), obra = envObraEscolhida();
   const veiculos = ENV.previa.veiculos.filter(v => v.itens.length).map((v, k) => ({ ...v, n: k + 1 }));
-  const j = await romPost("salvar_envio", { cfg: ENV.previa.cfg, tipo, origem_cliente_id: origem ? origem.id : null, cliente,
-    cliente_id: tipo === "retorno" ? null : (obra || cli || {}).id ?? null,
-    endereco_envio: tipo === "retorno" ? "" : envEl("env-endereco").value, obra: obra ? obra.nome : cliente, veiculos });
+  const da = envAsEscolhida(), pedido = { cfg: ENV.previa.cfg, tipo, origem_cliente_id: origem ? origem.id : null, cliente,
+    cliente_id: tipo === "retorno" ? null : (obra || cli || {}).id ?? null, ...(da ? { projeto_id: da.as.projeto_id, as_grua: da.grua.numero } : {}),
+    endereco_envio: tipo === "retorno" ? "" : envEl("env-endereco").value, obra: obra ? obra.nome : cliente, veiculos };
+  let j = await romPost("salvar_envio", pedido);
+  if (!j.ok && j.pedeGt && confirm(`${j.error}. Salvar assim mesmo? Fica registrado no histórico do envio.`)) j = await romPost("salvar_envio", { ...pedido, confirmar_gt: true });
   btn.disabled = false;
   if (!j.ok) { envStatus("Não salvo: " + j.error); return; }
   envStatus(`Envio #${j.id} salvo com ${j.romaneios} romaneio(s).`);
@@ -3915,6 +3944,7 @@ async function abrirEnvioDetalhe(id) {
     (e.altura_m ? ` · altura ${fmtNum(e.altura_m, 2)} m` : "") + (e.base ? ` · ${rotuloBase(e.modelo, e.base)}` : "") +
     (e.lastro_t ? ` · lastro ${fmtNum(e.lastro_t, 2)} t` : "") + ` · ${ENVIO_STATUS[e.status] || e.status}`;
   ENV.envio = j;
+  const as = envEl("env-det-as"); as.hidden = !j.as; as.textContent = j.as ? `AS ${j.as.numero}, rev. ${String(j.as.rev_doc).padStart(2, "0")}. ${j.as.bloqueio.length ? `Mobilização bloqueada: ${j.as.bloqueio.join("; ")}. A carreta não é confirmada até liberar.` : "Mobilização liberada."}` : "";
   envEl("env-excluir").hidden = true;
   envEl("env-btn-excluir-envio").hidden = !envPode("logistica") || e.status === "excluido";
   if (detalhada) { renderEnvioDetalhado(j); }
@@ -4282,6 +4312,21 @@ async function confirmarRomaneio() {
   }
   envStatus("Romaneio conferido. Próximo passo: solicitar a nota fiscal.");
   recarregarRomaneio();
+}
+
+/* ---------- Autorizações (AS) para a operação (v8.1.0) ---------- */
+// Lista das AS emitidas (função projetos, sem preço). O PDF vem do servidor; se ainda não foi guardado, é desenhado aqui com o mesmo documento (asAbrirPdf, em projetos.js)
+async function abrirAutorizacoes() {
+  const st = envEl("aut-status"), box = envEl("aut-lista"); st.textContent = "Carregando…"; const j = await funcPost("projetos", "as_listar", {}); if (CURRENT_SCREEN !== "autorizacoes") return;
+  box.replaceChildren(); if (!j.ok) { st.textContent = "Não carregado: " + j.error; return; } st.textContent = j.autorizacoes.length ? "" : "Nenhuma AS emitida ainda.";
+  j.autorizacoes.forEach(a => {
+    const c = eqEl("div", "env-card aut-card"), d = a.dados, preso = a.motivos.length > 0; c.appendChild(eqEl("div", "eq-item-titulo", `AS ${a.numero} · rev. ${String(a.rev_doc).padStart(2, "0")} · ${d.obra}`));
+    c.appendChild(eqEl("div", "env-sub", [d.cliente, [d.cidade, d.uf].filter(Boolean).join("/"), `${a.situacao}, ${fmtDataHora(a.emitido_em)}`].filter(Boolean).join(" · ")));
+    d.gruas.forEach(g => { const v = a.envios.filter(x => x.grua === g.numero); c.appendChild(eqEl("div", "", `${g.nome}: ${g.modelo}, ${g.gt || v.at(-1)?.gt || "GT a definir"}${g.mobilizacao ? `, mobilização em ${g.mobilizacao.split("-").reverse().join("/")}` : ""}${v.length ? `, envio nº ${v.map(x => x.id).join(", ")}` : ""}`)); });
+    c.appendChild(eqEl("div", preso ? "aut-preso" : "aut-solto", preso ? `Mobilização bloqueada: ${a.motivos.join("; ")}` : a.liberado_por ? `Mobilização liberada por ${a.liberado_por}: ${a.liberado_motivo}` : "Mobilização liberada"));
+    if (a.mudancas.length) c.appendChild(eqEl("div", "env-sub", "Mudou nesta revisão: " + a.mudancas.map(m => `${m.rotulo}, de ${m.antes} para ${m.depois}`).join("; ")));
+    const ac = eqEl("div", "env-acoes"), b = eqEl("button", "", "Abrir PDF"); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; st.textContent = "Buscando o PDF…"; const er = await asAbrirPdf(a.id); b.disabled = false; st.textContent = er ? "PDF não aberto: " + er : ""; }); ac.appendChild(b); c.appendChild(ac); box.appendChild(c);
+  });
 }
 
 /* ---------- Cadastros ---------- */
@@ -4703,6 +4748,7 @@ window.addEventListener("DOMContentLoaded", () => {
   envEl("env-base")?.addEventListener("change", envBaseMudou);
   envEl("env-telesc")?.addEventListener("change", envBaseMudou);
   envEl("env-cliente")?.addEventListener("change", () => envPreencherObras());
+  envEl("env-as")?.addEventListener("change", envAsMudou);
   envEl("env-obra")?.addEventListener("change", envObraMudou);
   envEl("env-btn-add-obra")?.addEventListener("click", () => { envEl("env-nova-obra").hidden = !envEl("env-nova-obra").hidden; });
   envEl("env-btn-salvar-obra")?.addEventListener("click", envAdicionarObra);
@@ -5196,7 +5242,8 @@ function renderNotificacoes() {
       if (!n.lida) { await funcPost("projetos", "notificacoes_ler", { ids: [n.id] }, true); n.lida = true; }
       pjEl("sino-painel").hidden = true; pjEl("btn-sino").setAttribute("aria-expanded", "false");
       atualizarNotificacoes();
-      if (n.projeto_id && nivelTela("projetos")) { showScreen("projetos"); abrirProjeto(n.projeto_id); }
+      if (/^as_/.test(n.tipo) && nivelTela("autorizacoes")) showScreen("autorizacoes");
+      else if (n.projeto_id && nivelTela("projetos")) { showScreen("projetos"); abrirProjeto(n.projeto_id); }
     });
     box.appendChild(b);
   });

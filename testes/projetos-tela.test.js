@@ -228,7 +228,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 
     // A) Comercial: menu do grupo; obra nova com o pedido já marcado → pedido à Engenharia
     await page.waitForFunction(() => document.getElementById("user-perfil").textContent === "Comercial");
-    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "projetos", "cadastros"]);
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "autorizacoes", "dashboard", "estoquelocal", "projetos", "cadastros"]);
     assert.ok(await page.isVisible("#btn-sino"), "Comercial tem o sino");
     await page.evaluate(() => showScreen("cadastros"));
     await page.waitForFunction(() => /Comercial/.test(document.getElementById("cad-status").textContent));
@@ -266,7 +266,7 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 
     // B) Engenharia: aviso no sino, abre o projeto e começa R1
     await entrar("beto", ["engenharia"], "Engenharia");
-    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "projetos", "cadastros"]);
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "autorizacoes", "dashboard", "estoquelocal", "projetos", "cadastros"]);
     await page.waitForFunction(() => document.getElementById("sino-n").textContent === "1");
     await page.click("#btn-sino");
     assert.match(await texto("#sino-lista"), /Dimensionar: Obra Sul/);
@@ -668,10 +668,13 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
     const cartao = '#pj-quadro [data-col="followup"] .kb-card';
     await page.dragAndDrop(cartao, '#pj-quadro [data-col="emitir_as"] .kb-tit');
     assert.match(await col("followup"), /Obra Sul/);
+    // Aceite: só com a proposta oficial emitida; com duas opções, pergunta qual; o documento é obrigatório
+    Object.assign(S.projetos[0], { opcoes_proposta: [{ id: "7", rotulo: "Opção 1" }, { id: "8", rotulo: "Opção 2" }] }); await page.evaluate(() => carregarProjetos()); await page.waitForSelector(cartao);
     await page.dragAndDrop(cartao, '#pj-quadro [data-col="preparar_as"] .kb-tit');
-    await page.fill("#pj-acao-campos-aceite_por", "João Silva"); await page.click("#pj-acao-ok");
+    await page.fill("#pj-acao-campos-aceite_por", "João Silva"); await page.selectOption("#pj-acao-campos-opcao", "8"); await page.click("#pj-acao-ok"); assert.match(await texto("#pj-acao-erro"), /documento de aceite/);
+    await page.fill("#pj-acao-campos-aceite_doc", "\\\\srv\\aceite.pdf"); await page.click("#pj-acao-ok");
     await page.waitForSelector('#pj-quadro [data-col="preparar_as"] .kb-card');
-    assert.deepStrictEqual([S.projetos[0].aceite_em, S.projetos[0].aceite_por], [HOJE, "João Silva"]);
+    assert.deepStrictEqual([S.projetos[0].aceite_em, S.projetos[0].aceite_por, S.projetos[0].aceite_doc], [HOJE, "João Silva", "\\\\srv\\aceite.pdf"]);
     if (process.env.FOTO) await page.screenshot({ path: process.env.FOTO, fullPage: true });
     // Celular: só o aviso; o resto do app continua
     await page.setViewportSize({ width: 390, height: 844 });
@@ -684,9 +687,9 @@ const sh = n => pathToFileURL(path.join(RAIZ, "supabase", "functions", "_shared"
 
     // H) Ativo e sem grupo
     await entrar("caio", ["ativo"], "Controle de ativo");
-    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess", "cadastros"]);
+    assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios", "autorizacoes", "dashboard", "estoquelocal", "inventario", "cadastro", "cadacess", "cadastros"]);
     assert.deepStrictEqual(erros, [], "sem erro de página ao trocar de grupo");
-    assert.ok(await page.isHidden("#btn-sino"));
+    assert.ok(await page.isVisible("#btn-sino"), "o Controle de ativo recebe o aviso da AS");
     await entrar("dora", [], "Sem grupo: só consulta");
     assert.deepStrictEqual(await menu(), ["consulta", "equipamento", "acessorios"]);
     console.log("ok - Controle de ativo: inventário sem Projetos; sem grupo: só consulta");

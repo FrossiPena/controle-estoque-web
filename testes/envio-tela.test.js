@@ -44,7 +44,7 @@ const servidor = http.createServer((req, res) => {
   const lidos = (rid, cod) => S.leituras.filter(l => l.romaneio_id === rid && l.codigo === cod).reduce((t, l) => t + (l.qtd || 1), 0);
   const MODOS = {
     me: () => ({ usuario: S.usuario, papeis: S.papeis, telas: telasDoUsuario(S.papeis), cadastros: cadastrosDoUsuario(S.papeis) }),
-    opcoes: () => ({ modelos_todos: [M, "Grua Y"], empresas: [{ id: 7, nome: "Empresa A", cidade: "Cidade", uf: "MG" }], modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
+    opcoes: () => ({ autorizacoes: S.autorizacoes, modelos_todos: [M, "Grua Y"], empresas: [{ id: 7, nome: "Empresa A", cidade: "Cidade", uf: "MG" }], modelos: [{ nome: M, lancas: ["50m", "45m"] }], gts: [{ gt: "GT-10", modelo: M }],
       bases: [{ modelo: M, base: "CHUMBADOR X" }], torres: [{ modelo: M, base: "CHUMBADOR X", telescopagem: false, altura_m: 20.7 }],
       lastros: [], frota, clientes: [{ id: 1, tipo: "empresa", nome: "S11D", endereco_envio: "Canaã dos Carajás - PA" },
                 { id: 2, tipo: "obra", pai_id: 1, nome: "Mina Norte", endereco_envio: "Estrada da Mina, km 5" }], transportadoras: [{ id: 3, nome: "Cat Log" }, { id: 4, nome: "Transcarga" }], motoristas: [], placas: [] }),
@@ -61,6 +61,7 @@ const servidor = http.createServer((req, res) => {
       return { cfg, tipo: p.tipo, pecasOrigem: daObra ? 2 : undefined, itens: r.itens, avisos: r.avisos, veiculos: d.veiculos, avisosDistribuicao: d.avisos, pecas: medidas, frota };
     },
     salvar_envio: (p) => {
+      if (p.projeto_id && p.cfg.gt !== "GT-10" && !p.confirmar_gt) return { ok: false, error: "a AS 7 define a GT-10, e o envio está com a " + p.cfg.gt, pedeGt: true };
       const id = S.envios.length + 1;
       S.ultimoEnvio = p;
       S.envios.push({ id, tipo: p.tipo, origem: p.origem_cliente_id ? "Mina Norte" : null, cliente: p.cliente, obra: p.tipo === "retorno" ? "Real Guindastes" : p.obra, gt: p.cfg.gt, modelo: p.cfg.modelo, lanca_m: p.cfg.lanca_m, status: "aberto", criado_por: "real", criado_em: new Date().toISOString() });
@@ -71,7 +72,7 @@ const servidor = http.createServer((req, res) => {
     envios: () => ({ envios: S.envios.map(e => ({ ...e, romaneios: S.roms.filter(r => r.envio_id === e.id).length, confirmados: 0,
       por_status: S.roms.filter(r => r.envio_id === e.id).reduce((m, r) => (m[r.status] = (m[r.status] || 0) + 1, m), {}),
       previstas: 0, lidas: S.leituras.length })) }),
-    envio: (p) => ({ envio: S.envios.find(e => e.id === p.id), romaneios: S.roms.filter(r => r.envio_id === p.id).map(r => ({
+    envio: (p) => ({ as: S.asDoEnvio || null, envio: S.envios.find(e => e.id === p.id), romaneios: S.roms.filter(r => r.envio_id === p.id).map(r => ({
       id: r.id, numero: r.numero, veiculo: r.veiculo, status: r.status, previstas: r.itens.reduce((s, i) => s + i.qtd, 0),
       lidas: S.leituras.filter(l => l.romaneio_id === r.id).length, peso_kg: 0, comp_m: 0,
       itens: p.detalhe ? r.itens.filter(i => i.qtd > 0).map(i => ({ ...i, lidos: lidos(r.id, i.codigo) })) : undefined })) }),
@@ -617,6 +618,18 @@ const servidor = http.createServer((req, res) => {
     assert.match(await texto("#env-det-info"), /Retorno: Mina Norte → Real/);
     console.log("ok - Envio de retorno: origem, lista da obra, sem configurador, destino Real");
 
+    // E3) Remessa a partir da AS: preenche tudo, avisa o bloqueio, confirma GT diferente; sem AS, avisa
+    S.autorizacoes = [{ projeto_id: 40, numero: "7", revisao: 0, bloqueio: ["contrato não assinado"], obra_id: 2, cliente: "S11D", obra: "Mina Norte", endereco: "Portaria 2",
+      gruas: [{ numero: 1, nome: "Grua 01", modelo: M, lanca_m: 45, base: "CHUMBADOR X", telescopada: true, gt: "GT-10", delegada: false, enviada: false }, { numero: 2, nome: "Grua 02", modelo: M, lanca_m: 50, base: "", telescopada: false, gt: null, delegada: true, enviada: true }] }];
+    await page.evaluate(() => { showScreen("consulta"); showScreen("envio"); }); await page.waitForFunction(() => ENV.opcoes?.autorizacoes); await page.click("#env-btn-novo");
+    assert.match(await texto("#env-as-aviso"), /Envio sem AS/); assert.match((await page.locator("#env-as option").allInnerTexts()).join("|"), /Sem AS.*AS 7 · Mina Norte · Grua 01 .* GT-10\|AS 7 .*Grua 02 .* GT a definir · já tem envio/);
+    await page.selectOption("#env-as", "40|1"); assert.match(await texto("#env-as-aviso"), /bloqueada: contrato não assinado.*não é confirmada/);
+    assert.deepStrictEqual(await page.evaluate(() => ["env-cliente", "env-obra", "env-endereco", "env-gt", "env-modelo", "env-lanca", "env-base", "env-telesc"].map(i => document.getElementById(i).value)), ["S11D", "2", "Portaria 2", "GT-10", M, "45m", "CHUMBADOR X", "sim"]);
+    await page.click("#env-btn-previa"); await page.waitForSelector("#env-previa:not([hidden])"); await page.evaluate(() => { ENV.previa.cfg.gt = "GT-99"; }); S.asDoEnvio = { numero: "7", rev_doc: 1, bloqueio: ["contrato não assinado"] }; await page.click("#env-btn-salvar"); await page.waitForSelector("#env-detalhe:not([hidden])");
+    assert.deepStrictEqual([S.ultimoEnvio.projeto_id, S.ultimoEnvio.as_grua, S.ultimoEnvio.confirmar_gt], [40, 1, true]); assert.match(await texto("#env-det-as"), /AS 7, rev\. 01\. Mobilização bloqueada: contrato não assinado/);
+    S.asDoEnvio = null; await page.evaluate(() => abrirEnvioDetalhe(1)); await page.waitForFunction(() => document.getElementById("env-det-as").hidden); await page.evaluate(() => { envView("lista"); novoEnvio(); document.getElementById("env-tipo").value = "retorno"; envTipoMudou(); }); assert.ok(await page.isHidden("#env-as-bloco"), "retorno não parte da AS");
+    console.log("ok - Remessa a partir da AS: preenche, avisa o bloqueio e confirma GT diferente");
+
     await page.evaluate(() => { showScreen("consulta"); mostrarResultadoConsulta(); carregarHistoricoPeca("222", "2"); });
     await page.waitForFunction(() => /Esta peça \(ID 2\): Mina Norte/.test(document.getElementById("mov-corpo").textContent));
     const hist = await texto("#mov-corpo");
@@ -679,7 +692,7 @@ const servidor = http.createServer((req, res) => {
     await page.evaluate(() => carregarAcesso());
     await page.waitForFunction(() => document.getElementById("user-perfil").textContent === "Logística");
     assert.deepStrictEqual(await page.$$eval(".nav button:not([hidden])", l => l.map(b => b.dataset.screen)),
-      ["consulta", "equipamento", "acessorios", "dashboard", "estoquelocal", "envio", "cadastros"]);
+      ["consulta", "equipamento", "acessorios", "autorizacoes", "dashboard", "estoquelocal", "envio", "cadastros"]);
     await page.evaluate(() => showScreen("cadastros"));
     await page.waitForFunction(() => /Logística/.test(document.getElementById("cad-status").textContent));
     assert.deepStrictEqual(await page.$$eval("#cad-tabela option:not([disabled])", l => l.map(o => o.value)),

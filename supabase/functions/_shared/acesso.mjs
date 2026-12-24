@@ -32,6 +32,7 @@ export const TELAS = {
   projetos: { editar: ["engenharia"], ver: ["comercial"] },
   cadastros: { editar: ["comercial", "engenharia", "logistica", "ativo"], ver: [] },
   envio: { editar: ["logistica"], ver: [] },
+  autorizacoes: { editar: [], ver: ["comercial", "engenharia", "logistica", "ativo"] },   // AS emitidas (só ver; quem emite é a aba AS, em Projetos)
   debug: { editar: [], ver: [] },
 };
 export const TELAS_CONSULTA = ["consulta", "equipamento", "acessorios"];

@@ -1,4 +1,4 @@
-/* style_v8.0.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
+/* style_v8.1.0.css - Sino de avisos + Projetos/configurador + Menu lateral + 4 telas + seções da Consulta ítem + login */
 
 :root{
   --bg: #1e5eff;          /* azul (fundo do site) */
@@ -780,3 +780,5 @@ input[readonly], textarea[readonly]{ background: #f6f7f9; }
 /* v7.11.0: auditoria (Cadastros) */
 .aud-dif{ margin: 4px 0 0; padding-left: 18px; font-size: 13px; overflow-wrap: anywhere; }
 .aud-dif s{ color: #8a94a6; }
+/* v8.1.0: autorizações (AS) para a operação */
+.aut-card{ cursor: default; } .aut-card > div{ margin-top: 3px; overflow-wrap: anywhere; } .aut-preso{ color: #a4161a; font-weight: 700; } .aut-solto{ color: #0d5c2b; font-weight: 700; }

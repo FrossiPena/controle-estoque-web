@@ -34,9 +34,9 @@ export function clausulas(lista, gruas, falta, nomes) {
 export function pessoas(x, itens) {
   const o = {}; for (const [nome, op, eq] of itens) for (const [p, v] of [["r", "R"], ["c", "C"]]) { const a = x[op] === v, b = x[eq] === v; o[`${p}_${nome}`] = a && b ? "operador e equipe de montagem e manutenção" : a ? "operador" : b ? "equipe de montagem e manutenção" : ""; } return o;
 }
-// Gruas iguais (mesma ficha, carga e preços) saem num quadro só, com a quantidade
+// Gruas iguais (mesma ficha, carga e preços) saem num quadro só, com a quantidade. ids = máquinas do quadro (a AS lê dali o que o cliente aceitou)
 export function agrupar(gruas) {
-  const m = new Map(); for (const g of gruas) { const { nome, desenho: _d, ...resto } = g, k = JSON.stringify(resto); if (m.has(k)) { const a = m.get(k); a.nomes.push(nome); a.quantidade++; } else m.set(k, { ...g, nomes: [nome], quantidade: 1 }); }
-  return [...m.values()].map(({ nomes, ...g }) => ({ ...g, nome: nomes.length > 1 ? nomes.slice(0, -1).join("; ") + " e " + nomes.at(-1) : nomes[0] }));
+  const m = new Map(); for (const g of gruas) { const { nome, id, desenho: _d, ...resto } = g, k = JSON.stringify(resto); if (m.has(k)) { const a = m.get(k); a.nomes.push(nome); a.ids.push(id); a.quantidade++; } else m.set(k, { ...g, nomes: [nome], ids: [id], quantidade: 1 }); }
+  return [...m.values()].map(({ nomes, id: _i, ...g }) => ({ ...g, nome: nomes.length > 1 ? nomes.slice(0, -1).join("; ") + " e " + nomes.at(-1) : nomes[0] }));
 }
 export const nomeArquivo = (numero, cliente, obra, cidade, uf) => `${numero} ${[cliente, obra, [cidade, uf].filter(Boolean).join(" - ")].filter(Boolean).join(" ")}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w .-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140) + ".pdf";

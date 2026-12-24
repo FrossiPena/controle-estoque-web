@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v8.0.0";
+const PROJETOS_VERSION = "v8.1.0";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no
@@ -14,10 +14,10 @@ const fmtM = v => (v == null ? "—" : `${String(Math.round(Number(v) * 1000) / 
 const pjEl = id => document.getElementById(id);
 function pjStatus(m) { const e = pjEl("pj-status"); if (e) e.textContent = m || ""; }
 // ---------- Moldura (v7.12.0): barra do Comercial/Engenharia, topo da proposta com abas e as telas ----------
-const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa", condicoes: "pj-condicoes", proposta: "pj-proposta" };
-const NA_PROPOSTA = ["detalhe", "maquina", "preco", "condicoes", "proposta"];
+const PJ_PAINEIS = { lista: "pj-lista-painel", detalhe: "pj-detalhe", maquina: "pj-maquina", preco: "pj-preco", clientes: "pj-clientes", tpu: "pj-tpu", iss: "pj-iss", mapa: "pj-mapa", condicoes: "pj-condicoes", proposta: "pj-proposta", as: "pj-as" };
+const NA_PROPOSTA = ["detalhe", "maquina", "preco", "condicoes", "proposta", "as"];
 function pjView(v) {
-  PJ.view = v; if (v !== "proposta") ppSolta(); if (v !== "preco" && v !== "mapa") { PR.mudou = false; clearTimeout(PR.timer); }
+  PJ.view = v; if (v !== "proposta") ppSolta(); if (v !== "as") asSolta(); if (v !== "preco" && v !== "mapa") { PR.mudou = false; clearTimeout(PR.timer); }
   Object.entries(PJ_PAINEIS).forEach(([k, id]) => { pjEl(id).hidden = k !== v; });
   pjEl("pj-topo").hidden = !NA_PROPOSTA.includes(v);
   const marca = (b, on) => { b.classList.toggle("ativa", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); };
@@ -51,6 +51,7 @@ function pjTab(t) {
   if (t === "detalhe") { abrirProjeto(PJ.dados.projeto.id, PJ.revId); return; }
   if (t === "condicoes") { abrirCondicoes(); return; }
   if (t === "proposta") { abrirProposta(); return; }
+  if (t === "as") { abrirAs(); return; }
   const { cen, edita } = pjCenario(), m = cen?.maquinas.find(x => x.id === PJ.ultimaMaq) || cen?.maquinas[0];
   if (t === "preco") { if (m) abrirPreco(m); else pjStatus("Nenhuma máquina neste cenário para precificar."); return; }
   if (m) abrirMaquina(m, null, edita); else if (cen && edita) abrirMaquina(null, cen, true);
@@ -80,6 +81,7 @@ function pcBarra() {
   const ver = (d, sim) => { const b = document.querySelector(`.pc-bar [data-ir="${d}"]`); if (b) b.hidden = !sim; };
   ver("indicadores", PJ.lista?.podePedir); ver("clientes", ACESSO.cadastros?.clientes);
   prAcesso().then(a => { ver("tpu", a.admin); ver("iss", a.pode); document.querySelector('#pj-tabs [data-tab="preco"]').hidden = !a.pode; document.querySelector('#pj-tabs [data-tab="proposta"]').hidden = !a.pode || !PJ.dados?.condicoes; });
+  document.querySelector('#pj-tabs [data-tab="as"]').hidden = !PJ.dados?.as;   // nasce no aceite do cliente; só o Comercial recebe
   document.querySelector('#pj-tabs [data-tab="condicoes"]').hidden = !PJ.dados?.condicoes;   // termos comerciais: só o Comercial recebe
 }
 
@@ -249,6 +251,7 @@ function abrirForm({ titulo, sub = "", defs, valores, salvar, feito, depois }) {
 }
 
 async function acaoCartao(p, a) {
+  if (a.tela === "as") { if (podeSair()) { if (PJ.dados?.projeto.id !== p.id) await abrirProjeto(p.id); if (PJ.dados?.projeto.id === p.id) await abrirAs(); } return; }
   // Aprovar: quem vê preço confere antes os valores, os inflatores e a TPU usada
   const extra = pjEl("pj-acao-extra"); extra.replaceChildren();
   if (a.id === "aprovar" && (await prAcesso()).pode) {
@@ -336,6 +339,7 @@ function pjFaltas() {
   }));
   if (!rev.cenarios.some(c => c.maquinas.length)) l.push({ tab: "maquina", t: "Nenhuma máquina configurada nesta revisão." });
   if (PR.proposta?.trava) l.push({ tab: "preco", t: `Preço: ${PR.proposta.trava}`, abre: () => pjTab("preco") });
+  if (PJ.dados.as && PJ.dados.projeto.etapa === "preparar_as") l.push({ tab: "as", t: "AS: complete e emita na aba AS", abre: () => pjTab("as") });
   const cd = PJ.dados.condicoes?.faltam || []; if (cd.length) l.push({ tab: "condicoes", t: `Condições: ${cd.length === 1 ? "falta 1 resposta" : `faltam ${cd.length} respostas`}`, abre: () => pjTab("condicoes") });
   return l;
 }
@@ -470,13 +474,13 @@ function novaAtividade() {
       : projPost("atividade_salvar", { id: p.id, ...d }),
   });
 }
-function editarContato(k, cli) {   // cli = na tela Clientes e obras: { id, depois }
-  const alvo = cli ? { cliente_id: cli.id } : { projeto_id: PJ.dados.projeto.id };
+function editarContato(k, cli) {   // cli = { id, depois } na tela Clientes e obras; { depois } na aba AS
+  const alvo = cli?.id ? { cliente_id: cli.id } : { projeto_id: PJ.dados.projeto.id };
   abrirForm({
     titulo: k ? "Editar contato" : "Novo contato", feito: "Contato salvo.",
     defs: [{ id: "nome", rotulo: "Nome", tipo: "texto", obrigatorio: true }, { id: "cargo", rotulo: "Cargo", tipo: "texto" },
            { id: "telefone", rotulo: "Telefone", tipo: "texto" }, { id: "email", rotulo: "E-mail", tipo: "texto" },
-           ...(k || cli ? [] : [{ id: "so_obra", rotulo: "Contato só desta obra (não do cliente todo)", tipo: "sim" }])],
+           ...(k || cli?.id ? [] : [{ id: "so_obra", rotulo: "Contato só desta obra (não do cliente todo)", tipo: "sim" }])],
     valores: k || {},
     salvar: ({ so_obra, ...d }) => projPost("contato_salvar", { ...alvo, ...(k ? { id: k.id } : { dono: so_obra ? "obra" : "cliente" }), ...d }),
     ...(cli ? { depois: cli.depois } : {}),
@@ -1391,7 +1395,7 @@ function renderClientesPc() {
 const PR = { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, aba: "parametros", proposta: null };
 const prPost = (modo, dados, semSinal) => funcPost("precos", modo, dados, semSinal);
 function limparPrecos() { Object.assign(PR, { acesso: null, d: null, maq: null, extras: [], res: null, tpu: null, proposta: null, ct: null, ms: null, mudou: false }); clearTimeout(PR.timer); ["pr-espelho", "pr-interno", "pr-maq-lista"].forEach(k => pjEl(k)?.replaceChildren()); Object.assign(MP, { pedido: null, d: null, defs: null, antes: null });
-  ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra", "pp-lat", "pp-lado"].forEach(i => pjEl(i)?.replaceChildren()); ppSolta(); PP.d = null; }
+  ["mp-corpo", "pr-iss-corpo", "pr-corpo", "pr-tpu-corpo", "pj-preco-resumo", "pj-acao-extra", "pp-lat", "pp-lado", "as-lat", "as-corpo", "as-lado"].forEach(i => pjEl(i)?.replaceChildren()); ppSolta(); PP.d = null; asSolta(); AU.d = null; }
 // Só pergunta a quem pode ter a permissão (Comercial e admin); a decisão é do banco
 async function prAcesso() {
   if (PR.acesso) return PR.acesso;
@@ -1559,6 +1563,99 @@ function renderProposta() {
   lado.appendChild(eqEl("h4", "", "PDF oficial")); const b = prBotao("Emitir proposta oficial", ppEmitir, "pc-primario", "pp-emitir"); b.disabled = !!d.emitir; lado.append(b, eqEl("p", "secao-info", d.emitir || "Recebe o número, fica guardada e não muda mais."));
   if (d.falta.length) { const cx = eqEl("div", "pc-aviso-falta"); cx.id = "pp-falta"; cx.appendChild(eqEl("strong", "", `Falta para emitir (${d.falta.length})`)); d.falta.forEach(f => cx.appendChild(prBotao(f.t, () => ppVai(f.onde), "pj-link"))); lado.appendChild(cx); }
   if (d.emitidas.length) { lado.appendChild(eqEl("h4", "", "Emitidas")); d.emitidas.forEach(e => { const l = eqEl("div", "pr-hist"); l.append(eqEl("div", "", `${e.numero} · ${fmtDataHora(e.emitido_em)} · ${e.emitido_por}${e.tem_pdf ? "" : " · PDF não guardado"}`), prBotao("Baixar", () => ppBaixarEmitida(e), "pj-link")); lado.appendChild(l); }); }
+}
+
+// ---------- AS, autorização de serviço (v8.1.0) ----------
+// Só o que é da AS se digita, e cada resposta é salva na hora; o resto é espelho e vem pronto do servidor (perguntas, falta, bloqueio, documento). as-pdf.js só diagrama.
+const AU = { d: null, grupo: "", pdf: false, url: null, seq: 0 };
+const asPdf = async doc => { const [m, a] = await Promise.all([ppModulo(), import(new URL(`as-pdf.js?v=${PROJETOS_VERSION.slice(1)}`, document.baseURI).href)]); return m.gerarDe(a.documento(doc)); };
+function asSolta() { if (AU.url) URL.revokeObjectURL(AU.url); AU.url = null; AU.pdf = false; AU.seq++; }
+const asId = chave => "as-" + chave.replace("|", "-");
+async function abrirAs(foco) {
+  const id = PJ.dados.projeto.id; pjStatus("Carregando a AS…"); const j = await projPost("as_abrir", { projeto_id: id }); if (PJ.dados?.projeto.id !== id) return;
+  if (!j.ok) { pjStatus("AS não carregada: " + j.error); return; }
+  pjStatus(""); AU.d = j; if (!j.itens.some(i => i.grupo === AU.grupo)) AU.grupo = j.itens[0]?.grupo || ""; asSolta(); renderAs(foco); pjView("as");
+}
+async function asSalvar(respostas) {
+  const id = PJ.dados.projeto.id, seq = ++AU.seq, j = await projPost("as_salvar", { projeto_id: id, respostas }); if (PJ.dados?.projeto.id !== id || !AU.d) return;
+  if (!j.ok) pjStatus("Não salvo: " + j.error); else { if (seq !== AU.seq) return; pjStatus(""); AU.d = j; }
+  if (CD.apertado) await new Promise(r => addEventListener("pointerup", () => setTimeout(r), { once: true }));   // não troca a tela no meio de um clique
+  const at = document.activeElement, meio = at?.matches("#as-corpo input") ? [at.id, at.value] : null;            // o que se digitava enquanto salvava não se perde
+  renderAs(at?.id); if (meio && pjEl(meio[0])) { const e = pjEl(meio[0]); e.value = meio[1]; }
+}
+async function asAdmin(acao, titulo, sub, pede) {
+  const faz = async motivo => projPost("as_admin", { projeto_id: PJ.dados.projeto.id, acao, motivo }), depois = async j => { AU.d = j; renderAs(); };
+  if (pede) { abrirForm({ titulo, sub, defs: [{ id: "motivo", tipo: "texto", rotulo: "Motivo", obrigatorio: true }], valores: {}, salvar: v => faz(v.motivo), feito: "Feito.", depois }); return; }
+  if (!confirm(`${titulo}?`)) return; const j = await faz(""); if (!j.ok) { pjStatus("Não foi feito: " + j.error); return; } await depois(j); pjStatus("Feito.");
+}
+function asVai(onde) {
+  const [o, x] = onde.split(/:(.*)/); if (o === "cliente") { pjIr("clientes"); return; } if (o !== "as") { pjTab(o); return; }
+  const i = AU.d.itens.find(k => k.chave === x); if (!i) return; AU.grupo = i.grupo; asSolta(); renderAs(asId(x));
+}
+// Rascunho no lugar das perguntas; o PDF vive só na memória
+async function asRascunho() {
+  if (AU.pdf) { asSolta(); renderAs(); return; }
+  AU.pdf = true; const seq = ++AU.seq; renderAs(); pjStatus("Montando o rascunho…"); const j = await projPost("as_previa", { projeto_id: PJ.dados.projeto.id }); if (seq !== AU.seq) return;
+  if (!j.ok) { asSolta(); renderAs(); pjStatus("Rascunho não montado: " + j.error); return; }
+  try { const b = await asPdf(j.doc); if (seq !== AU.seq || !AU.pdf) return; AU.url = URL.createObjectURL(b); pjEl("as-quadro").src = AU.url + "#toolbar=0&navpanes=0&view=FitH"; pjEl("as-baixar").onclick = () => ppBaixar(b, j.arquivo); pjEl("as-baixar").disabled = false; pjStatus(""); }
+  catch (e) { pjStatus("PDF não gerado: " + (e.message || e)); }
+}
+// Guarda o PDF emitido; se a rede falhar, "Baixar" na lista gera o mesmo documento e tenta de novo
+async function asGuardar(j) {
+  const b = await asPdf(j.doc); ppBaixar(b, j.arquivo); if (!j.url) return;
+  const { resp } = await netFetch(j.url, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: b }, 60000); if (!resp.ok) throw new Error(`envio HTTP ${resp.status}`);
+  const k = await projPost("as_pdf_subiu", { id: j.id }); if (!k.ok) throw new Error(k.error);
+}
+async function asEmitir() {
+  const n = AU.d.emitidas.length; if (!confirm(n ? `Emitir a revisão ${String(n).padStart(2, "0")} da AS? A anterior continua guardada.` : "Emitir a AS? Ela fica guardada, não muda mais e avisa Logística, Engenharia e Controle de ativo.")) return;
+  pjEl("as-emitir").disabled = true; pjStatus("Emitindo…"); const id = PJ.dados.projeto.id, j = await projPost("as_emitir", { projeto_id: id }); if (!j.ok) { renderAs(); pjStatus("Não emitida: " + j.error); return; }
+  let falha = ""; try { await asGuardar(j); } catch (e) { falha = ` O PDF ainda não foi guardado (${e.message || e}): toque em "Baixar" na lista das emitidas.`; }
+  await abrirProjeto(id); await abrirAs(); pjStatus(`AS ${j.numero}${j.revisao ? `, revisão ${String(j.revisao).padStart(2, "0")},` : ""} emitida.${falha}`); atualizarNotificacoes();
+}
+// PDF de uma AS emitida: também usado pela tela "Autorizações (AS)" da operação. Devolve o erro ou ""
+async function asAbrirPdf(id) {
+  const j = await projPost("as_pdf", { id }); if (!j.ok) return j.error;
+  if (j.link) { const a = document.createElement("a"); a.href = j.link; a.rel = "noopener"; a.click(); return ""; }
+  try { await asGuardar(j); return ""; } catch (e) { return e.message || String(e); }
+}
+function asCampo(i) {
+  const d = AU.d, l = eqEl("label", "pj-campo"), id = asId(i.chave), nome = i.grua ? i.rotulo.split(": ").slice(1).join(": ") : i.rotulo, lista = { lista: i.opcoes.map(o => [o, o]), contato: d.contatos.map(k => [String(k.id), k.rotulo]), empresa: d.empresas.map(k => [String(k.id), k.rotulo]),
+    gt: [[d.adefinir, d.adefinir], ...(d.gts[i.grua] || []).map(g => [g.gt, g.gt + (g.situacao ? ` (${g.situacao})` : "")])] }[i.tipo];
+  l.htmlFor = id; l.appendChild(eqEl("span", "", nome.charAt(0).toUpperCase() + nome.slice(1) + (i.obrigatoria || !["texto", "numero"].includes(i.tipo) ? "" : " (se houver)"))); const e = document.createElement(lista ? "select" : "input"); e.id = id; e.disabled = !d.podeEditar; if (i.situacao === "falta") e.classList.add("as-falta");
+  if (lista) { envOpcao(e, "", "Escolha"); lista.forEach(([v, t]) => envOpcao(e, v, t)); e.value = i.valor ?? ""; e.addEventListener("change", () => asSalvar({ [i.chave]: e.value })); }
+  else {
+    e.type = i.tipo === "data" ? "date" : "text"; if (i.tipo === "numero") e.inputMode = "numeric"; e.autocomplete = "off"; e.maxLength = 1000; e.value = i.valor ?? "";
+    // data digitada pelo teclado passa por anos pela metade (0002, 0020…): só salva com o ano inteiro
+    e.addEventListener("change", () => { if (i.tipo === "data" && e.value && e.value < "2000") return; if (e.value.trim() !== (i.valor ?? "")) asSalvar({ [i.chave]: e.value }); });
+  }
+  l.append(e, eqEl("small", i.situacao === "falta" ? "as-nota-falta" : "", [i.situacao === "falta" ? "Falta." : "", i.nota].filter(Boolean).join(" "))); return l;
+}
+function renderAs(foco) {
+  const d = AU.d, lat = pjEl("as-lat"), box = pjEl("as-corpo"), lado = pjEl("as-lado"), n = d.emitidas.length; [lat, box, lado].forEach(x => x.replaceChildren());
+  [...new Set(d.itens.map(i => i.grupo))].forEach(g => { const k = d.falta.filter(f => d.itens.some(i => "as:" + i.chave === f.onde && i.grupo === g)).length; lat.appendChild(pcItem(g, k ? (k > 1 ? `faltam ${k}` : "falta 1") : "pronto", g === AU.grupo && !AU.pdf, () => { AU.grupo = g; asSolta(); renderAs(); }, k)); });
+  const cab = eqEl("div", "pp-cab"); cab.append(eqEl("h3", "", AU.pdf ? "Rascunho da AS" : AU.grupo), prBotao(AU.pdf ? "Voltar às respostas" : "Ver rascunho em PDF", asRascunho, "", "as-rascunho")); box.appendChild(cab);
+  if (AU.pdf) { box.classList.add("pp-folha"); const f = document.createElement("iframe"); f.id = "as-quadro"; f.title = "Rascunho da AS em PDF"; const b = prBotao("Baixar rascunho", () => {}, "", "as-baixar"); b.disabled = true; cab.appendChild(b); box.appendChild(f); }
+  else {
+    box.classList.remove("pp-folha"); box.appendChild(eqEl("p", "secao-info", d.podeEditar ? "Só o que é da AS se digita aqui; cada resposta é salva na hora. O resto vem do cadastro, da Engenharia, do Preço, das Condições e da proposta." : "Só leitura."));
+    const its = d.itens.filter(i => i.grupo === AU.grupo), grade = l => { const g = eqEl("div", "pr-grade as-grade"); l.forEach(i => g.appendChild(asCampo(i))); box.appendChild(g); }; if (its.some(i => !i.grua)) grade(its.filter(i => !i.grua));
+    [...new Set(its.filter(i => i.grua).map(i => i.grua))].forEach(g => { const l = its.filter(i => i.grua === g); box.appendChild(eqEl("h4", "", l[0].rotulo.split(": ")[0])); grade(l); });
+    if (d.podeEditar && its.some(i => i.tipo === "contato")) box.appendChild(prBotao("+ Novo contato do cliente", () => editarContato(null, { depois: () => abrirAs() }), "pj-link", "as-novo-contato"));
+    box.append(eqEl("h4", "as-forn", "Quem fornece: vem do Preço e das Condições"), eqEl("p", "secao-info", "Mudou o combinado? Peça revisão da proposta no quadro: a AS acompanha."));
+    [["Real", "R"], ["Contratante", "C"], ["Não se aplica", "N"]].forEach(([t, k]) => { const l = d.quem.filter(q => q[k]).map(q => q.n + (q[k] === "X" ? "" : ` (${q[k]})`)); const p = eqEl("div", "pr-esp"); p.append(eqEl("strong", "", `${t} (${l.length})`), eqEl("p", "", l.length ? l.join("; ") + "." : "Nada.")); box.appendChild(p); });
+  }
+  // Situação da mobilização
+  const bl = d.motivos.length > 0, cx = eqEl("div", "as-mob " + (bl ? "as-bloqueada" : "as-liberada")); cx.id = "as-mob"; cx.appendChild(eqEl("strong", "", d.cancelada ? "AS cancelada" : bl ? "Mobilização bloqueada" : "Mobilização liberada"));
+  if (d.cancelada) cx.appendChild(eqEl("p", "", `${d.cancelada.motivo} (${d.cancelada.por}, ${fmtDataHora(d.cancelada.em)})`)); else if (bl) d.motivos.forEach(m => cx.appendChild(eqEl("p", "", m.charAt(0).toUpperCase() + m.slice(1) + ".")));
+  if (d.liberacao && !d.cancelada) cx.appendChild(eqEl("p", "", `Liberada por ${d.liberacao.por}: ${d.liberacao.motivo}`));
+  if (d.admin && !d.cancelada) cx.appendChild(d.liberacao ? prBotao("Tirar a liberação", () => asAdmin("bloquear", "Tirar a liberação da mobilização"), "", "as-bloquear") : bl ? prBotao("Liberar com motivo", () => asAdmin("liberar", "Liberar a mobilização", "As carretas passam a poder ser confirmadas. O motivo sai na AS e fica no histórico.", true), "", "as-liberar") : document.createTextNode(""));
+  lado.append(cx, eqEl("p", "secao-info", `Situação: ${d.situacao}. Proposta ${d.proposta}, aceita em ${fmtDia(d.aceite.em)} por ${d.aceite.por || "—"}.`));
+  const b = prBotao(n ? `Emitir revisão ${String(n).padStart(2, "0")}` : "Emitir AS", asEmitir, "pc-primario", "as-emitir"); b.disabled = !d.podeEditar || !!d.emitir; lado.append(b, eqEl("p", "secao-info", d.emitir || "Uso interno, sem preço. Fica guardada e não muda mais."));
+  if (d.falta.length) { const f = eqEl("div", "pc-aviso-falta"); f.id = "as-faltas"; f.appendChild(eqEl("strong", "", `Falta para emitir (${d.falta.length})`)); d.falta.forEach(x => f.appendChild(prBotao(x.t, () => asVai(x.onde), "pj-link"))); lado.appendChild(f); }
+  d.avisos.forEach(t => lado.appendChild(eqEl("p", "secao-info", t)));
+  if (d.mudancas.length) { const m = eqEl("div", "pr-esp"); m.id = "as-mudou"; m.appendChild(eqEl("strong", "", `Mudou desde a última emissão (${d.mudancas.length})`)); d.mudancas.forEach(x => m.appendChild(eqEl("p", "", `${x.rotulo}: de ${x.antes} para ${x.depois}`))); lado.appendChild(m); }
+  if (n) { lado.appendChild(eqEl("h4", "", "Emitidas")); d.emitidas.forEach(e => { const l = eqEl("div", "pr-hist"); l.append(eqEl("div", "", `${e.numero} · rev. ${String(e.rev_doc).padStart(2, "0")} · ${fmtDataHora(e.emitido_em)} · ${e.emitido_por}${e.tem_pdf ? "" : " · PDF não guardado"}`), prBotao("Baixar", async () => { pjStatus("Buscando o PDF…"); const er = await asAbrirPdf(e.id); if (!e.tem_pdf && !er) await abrirAs(); pjStatus(er ? "PDF não aberto: " + er : ""); }, "pj-link")); lado.appendChild(l); }); }
+  if (d.admin && n) lado.appendChild(d.cancelada ? prBotao("Desfazer o cancelamento", () => asAdmin("reativar", "Desfazer o cancelamento da AS"), "pj-link", "as-reativar") : prBotao("Cancelar a AS", () => asAdmin("cancelar", "Cancelar a AS", "Nenhuma carreta dela poderá ser confirmada, e ela sai da lista do novo envio.", true), "pj-link", "as-cancelar"));
+  const e = foco && pjEl(foco); if (e) { e.focus({ preventScroll: true }); e.scrollIntoView({ block: "nearest" }); }
 }
 
 // ---------- Tela de preço de uma máquina ----------

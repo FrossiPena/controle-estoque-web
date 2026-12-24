@@ -11,6 +11,11 @@ Textos, comentários e mensagens de commit em português.
 - Antes de gerar planilhas ou outros arquivos (xlsx, exportações, arquivos para colar), perguntar se ele quer.
   Ele costuma ajustar as planilhas do Google manualmente.
 
+## Documentos internos (fora do Git, pasta `docs/`)
+**Ler antes de mexer:** `docs/APP.md` (como técnica, preço, condições, proposta, AS e envio se ligam; quem é dono de cada informação; travas; receitas) e `docs/TECNICA.md` (encaixe, bases, torres, alturas,
+limites, o que falta). As tabelas do segundo saem do banco. Mudou regra, cadastro técnico ou fluxo: atualizar `docs/APP.md` ou `docs/tecnica.modelo.md`, rodar `node docs/gerar.mjs` e `node docs/conferir.mjs`
+(refaz contas e confere se tudo que é citado existe). Ficam fora do Git enquanto o repositório for público (pedido do usuário, 2026-12-24). O detalhe do preço continua só na pasta privada.
+
 ## Versão — atualizar a cada modificação (sem o usuário pedir)
 Em toda mudança no app, suba a versão (ex.: v5.8.2 → v5.8.3; funcionalidade nova → v5.9.0) e mantenha
 os lugares iguais:
@@ -300,8 +305,17 @@ O preço padrão/nota das peças no cadastro continua como está.
     frase diferente se muda lá. Aqui só a regra: `_shared/proposta.mjs` (condição, texto por grua ou opção, extenso, número) e a diagramação genérica em `proposta-pdf.js` (pdfmake e fonte Carlito em `vendor/`, carregados sob demanda).
   - O servidor resolve o documento inteiro (`montarProposta`) e o navegador só desenha. PDF que não chegou ao bucket: baixar de novo gera do documento guardado, idêntico.
   - Energia por modelo em `energia_grua` (estacionária e sobre trilho, com a fonte; gerador = o dobro, recomendação das fichas da Liebherr). Sem dado, a emissão pede o kVA; nunca analogia.
+- **AS, autorização de serviço (v8.1.0, modelo e regras aprovados pelo usuário em 2026-12-24; migration `20270107120000_as.sql`, projetos v4.0, romaneio v3.2):** passagem do Comercial para a operação, **só interna e sem preço nenhum**.
+  1. Nasce no aceite ("Cliente aceitou" pede a proposta oficial emitida, a opção aceita quando há mais de uma e o endereço do documento). 2. Aba "AS": 46 perguntas (o que não existe em outra tela), salvas na hora; o resto é
+  espelho. 3. Emite só com tudo preenchido; guardada em `as_emitidas` (documento + PDF no bucket privado `autorizacoes`), não muda; avisa Logística, Engenharia e Controle de ativo, que leem em "Autorizações (AS)". 4. **Bloqueio:** sem
+  contrato assinado, ou com pagamento antecipado em aberto, planeja o envio mas não confirma carreta (`estoque.as_bloqueio`, conferida em `confirmar`); sai na hora em que o Comercial registra a data, ou com motivo do admin. 5. Mudança
+  depois de emitida = revisão com o antes e o depois (`diferencas`); escopo muda pela proposta ("Pedir revisão" também em Emitir AS). 6. GT que a Engenharia deixou para a operação sai "a definir" e vem do envio. 7. Envio de remessa puxa a
+  AS (`envios.projeto_id` + `as_grua`); envio sem AS continua possível, com aviso. 8. Nota de remessa em nome da empresa só em MG ou ES.
+  - **Número digitado** (usuário: "acho que segue o número do contrato, ainda não sei"): sem numeração automática até ele definir; repetido é recusado. **"Regularização"** ficou fora da lista de situações: ninguém soube dizer o que é.
+  - Regras puras em `_shared/as.mjs`; perguntas, fornecimentos e textos no banco (`as_campos`, `as_fornecimentos`, `as_textos`), carregados pela pasta privada (`as/carga.mjs` → `15_as.sql`). A proposta emitida guarda os ids das máquinas em
+    cada quadro (`gruas[].ids`): a AS lê dali ficha, desenho e carga do que o cliente aceitou, e do preço salvo até a emissão (`preco.as_respostas`, sem valores).
 - **Metros de trilho** (`config.trilho_m`) são da Engenharia, obrigatórios com base sobre trilho (`faltaTrilho`); o preço, a proposta e a AS leem dali. Máquina sem preço continua não travando a aprovação.
-- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 preço em duas partes e condições (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0, feita); 6 AS (v8.1.0).
+- Etapas: 0 organizar os blocos (página "Ficha única da proposta", artefato `a9413ffe-…`, coleções `decisoes` e `novas`); 1 alicerce (v7.11.0); 2 área de trabalho PC (v7.12.0); 3 preço em duas partes e condições (v7.13.0); 4 mapa dos conectores; 5 proposta em PDF (v8.0.0, feita); 6 AS (v8.1.0, feita).
 
 ## ISS por município (v7.8.0, migration `20261230120000_iss_municipios.sql`): regra aprovada pelo usuário em 2026-12-22
 - **Com operador é serviço: nota única (máquina + pessoa), ISS sobre tudo, inclusive a locação. RENTAL é sem serviço: sem ISS.** O ISS é do município da obra (LC 218/2025).
@@ -474,6 +488,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   (`abrirEnvioDetalhe`; "vista detalhada" = `renderEnvioDetalhado`, `envio` com `detalhe:true`, arrastar chama `mover_item`) → `env-romaneio` (`abrirRomaneio`/`recarregarRomaneio`, `lerPecaEnvio` — o QR lido nesta tela vai
   para cá em `processarQRCode` —, mover, fotos `enviarFotoRomaneio`, `salvarDadosRomaneio`, `confirmarRomaneio`); estado `ENV`,
   papéis `envPode`. Peça não encontrada → "Registrar ajuste" (`abrirAjuste`, `AJ.voltar = "envio"`).
+- **autorizacoes** (Consultar → Autorizações (AS)): AS emitidas para Logística, Ativo, Engenharia e Comercial, no celular também; função `projetos`, modos `as_listar` e `as_pdf`.
 - **cadastros** (7): `abrirCadastros`, `carregarCadastro`, `editarCadastro`, `salvarCadastro` (`cad_listar`/`cad_salvar`); estado `CAD`.
   Opção "Composição da máquina": `carregarComposicao`/`renderComposicao`/`salvarComposicao` (lança máxima, qtd e subdivisão); estado `COMP`.
   Opção "Quadros de ancoragem": códigos e quantidade por quadro, por classe de torre (ver cadacess).
@@ -505,6 +520,7 @@ Telas (`index.html`, `<section id="screen-…">`, trocadas por `showScreen(nome)
   - Máquinas: `abrirMaquina` → `renderEtapas` monta todos os passos e `renderPassos` mostra um por vez (`PJ.passo`, resumo em `subPasso`); conferência com `renderNumeros`, `renderResultadoPj` e as
     vistas Desenho / Carga / Peças / Resumo (`renderVistas`, `carregarDesenhoPj`). `listaTorres` = torres com − / + (`pjMelhorVao`/`pjCabe` acham a posição). Passo **GT da obra**:
     `config.gt_obra` ("AS" = a operação define) e `gt_motivo`, obrigatórios (`faltaGt` em `_shared/grua.mjs`; a lista vem de `estoque.gruas`, sem vendida nem sucata). A GT não muda o preço.
+  - AS: `abrirAs` → `renderAs` (estado `AU`), cada resposta por `asSalvar`; PDF por `asPdf` (`as-pdf.js` diagrama, `gerarDe` do `proposta-pdf.js` gera). Lista da operação: `abrirAutorizacoes` (app.js).
   - Proposta: `abrirProposta` → `renderProposta` (estado `PP`, `ppModulo` importa `proposta-pdf.js`); emitir = `ppEmitir` → `ppGuardar`. O `<iframe>` mostra o PDF pelo visor do navegador.
   - Preço: `abrirPreco` (`PR.ct`, `PR.ms`, `PR.aba`; ver "Preço em duas partes"). Condições: `abrirCondicoes` → `renderCondicoes`, cada resposta salva na hora (`cdSalvar`; estado `CD`).
   - Clientes e obras: `abrirClientesPc` **empresta o formulário de Cadastros** (`#cad-form`, mesmas regras) e `devolverCadastro` o devolve ao abrir Cadastros; `CAD.aoCarregar` redesenha a lista.
@@ -528,5 +544,5 @@ Modos do `doGet`:
 Ver `testes/README.md`. `node testes/consolidado.test.js` (script do Consolidado simulado em Node) e
 `node testes/navegador.test.js` (Playwright, Google simulado por `google-simulado.js`) e
 `node testes/foto.test.js` (redução de foto no Chromium e no WebKit/Safari), `google.test.js` (intermediário e script do Inventário), `login.test.js`, `consulta.test.js`, `node testes/duplo.test.js` (alimentação
-dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `ficha.test.js`, `projetos-tela.test.js`, `precos-tela.test.js` e `proposta.test.js`
+dupla) e `node testes/converter.test.js` (conversor das planilhas), `envio.test.js`, `configurador.test.js`, `envio-tela.test.js`, `dashboard.test.js`, `dashboard-tipos.test.js`, `dashboard-tela.test.js`, `livro.test.js`, `curvas.test.js`, `grua.test.js`, `desenho.test.js`, `kanban.test.js`, `ficha.test.js`, `projetos-tela.test.js`, `precos-tela.test.js`, `proposta.test.js` e `as.test.js`
 (telas do envio com a função `romaneio` simulada); `npm test` roda todos. Ao mudar um fluxo, acrescente o caso.

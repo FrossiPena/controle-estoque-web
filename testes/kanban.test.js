@@ -6,7 +6,7 @@ const assert = require("assert");
   const ids = (p, papeis) => k.acoesDoCartao(p, papeis).map(a => a.id);
   // Aplica uma ação e devolve o cartão novo
   const HOJE = "2026-12-21";
-  const CAMPOS = { enviada: { validade_em: "2027-01-05", proxima_acao: "Ligar", proxima_acao_em: "2026-12-28" }, preparar: { aceite_em: HOJE, aceite_por: "Fulano" }, perder: { motivo_tipo: "preco" } };
+  const CAMPOS = { enviada: { validade_em: "2027-01-05", proxima_acao: "Ligar", proxima_acao_em: "2026-12-28" }, preparar: { aceite_em: HOJE, aceite_por: "Fulano", aceite_doc: "\\\\srv\\aceite.pdf" }, perder: { motivo_tipo: "preco" } };
   const faz = (p, acao, papeis, texto = "x", campos = CAMPOS[acao]) => { const r = k.aplicarAcao(p, acao, texto, papeis, campos, HOJE); assert.ok(!r.erro, `${acao}: ${r.erro}`); return { ...p, ...r.mudancas }; };
 
   // Caminho inteiro até Emitir AS (a confirmação da Engenharia leva à Elaboração: função projetos)
@@ -25,11 +25,19 @@ const assert = require("assert");
   assert.match(k.aplicarAcao(p, "enviada", "", COM, { proxima_acao: "Ligar", proxima_acao_em: "2026-12-20" }, HOJE).erro, /20\/12\/2026 já passou/);
   assert.match(k.aplicarAcao(p, "enviada", "", COM, { proxima_acao: "Ligar", proxima_acao_em: "2026-02-30" }, HOJE).erro, /data inválida/);
   p = faz(p, "enviada", COM); assert.deepStrictEqual([p.etapa, p.validade_em, p.proxima_acao_em], ["followup", "2027-01-05", "2026-12-28"]);
-  // Aceite: quem e quando, nunca no futuro; encerra a próxima ação
+  // Aceite: só com a proposta oficial emitida; quem, quando (nunca no futuro) e o documento; com mais de uma opção, qual delas; encerra a próxima ação
+  assert.match(k.aplicarAcao(p, "preparar", "", COM, CAMPOS.preparar, HOJE).erro, /emita o PDF na aba Proposta/);
+  const duas = { ...p, opcoes_proposta: [{ id: "7", rotulo: "Opção 1" }, { id: "8", rotulo: "Opção 2" }] };
+  assert.strictEqual(k.acoesDoCartao(duas, COM).find(a => a.id === "preparar").campos[0].id, "opcao");
+  assert.match(k.aplicarAcao(duas, "preparar", "", COM, CAMPOS.preparar, HOJE).erro, /Opção que o cliente aceitou/);
+  const ac2 = k.aplicarAcao(duas, "preparar", "", COM, { ...CAMPOS.preparar, opcao: "8" }, HOJE); assert.ok(ac2.campos.opcao === "8" && !("opcao" in ac2.mudancas));
+  p = { ...p, opcoes_proposta: [{ id: "7", rotulo: "Opção 1" }] }; assert.strictEqual(k.aplicarAcao(p, "preparar", "", COM, CAMPOS.preparar, HOJE).campos.opcao, "7", "uma opção só: não pergunta");
+  assert.match(k.aplicarAcao(p, "preparar", "", COM, { ...CAMPOS.preparar, aceite_doc: "" }, HOJE).erro, /documento de aceite/);
   assert.match(k.aplicarAcao(p, "preparar", "", COM, { aceite_em: "2026-12-22", aceite_por: "X" }, HOJE).erro, /ainda não chegou/);
   assert.match(k.aplicarAcao(p, "preparar", "", COM, { aceite_em: HOJE }, HOJE).erro, /Quem aceitou/);
   assert.deepStrictEqual([faz(p, "preparar", COM).aceite_por, faz(p, "preparar", COM).proxima_acao_em], ["Fulano", null]);
   assert.strictEqual(faz(faz(p, "preparar", COM), "emitir", COM).etapa, "emitir_as");
+  assert.strictEqual(k.acoesDoCartao(faz(p, "preparar", COM), COM).find(a => a.id === "emitir").tela, "as", "emitir é na aba AS");
 
   // Perdido não chega a Emitir AS; motivo da lista obrigatório ("outro" pede o texto); só o admin reabre, na etapa em que estava
   assert.match(k.aplicarAcao(p, "perder", " ", COM).erro, /Motivo da perda/);
@@ -43,7 +51,8 @@ const assert = require("assert");
   assert.ok(k.aplicarAcao(perdido, "emitir", "", ADM).erro && k.aplicarAcao(perdido, "preparar", "", ADM).erro);
   assert.strictEqual(k.colunaEngenharia(perdido), null);
   assert.strictEqual(faz(perdido, "reabrir", ADM).etapa, "followup");
-  assert.deepStrictEqual(ids({ etapa: "emitir_as" }, ADM), []);
+  assert.deepStrictEqual(ids({ etapa: "emitir_as" }, ADM), ["revisar"]);   // mudou o escopo depois da AS: volta pela proposta
+  assert.strictEqual(faz(faz({ etapa: "emitir_as" }, "revisar", COM), "fork", COM).etapa, "emitir_as");
 
   // Revisão: retorna sempre à Engenharia; no fork a proposta atual volta para onde estava
   const rev = faz(p, "revisar", COM);

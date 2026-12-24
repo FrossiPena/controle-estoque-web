@@ -134,6 +134,71 @@ Quem usa o app: pessoa, login genérico ou rotina de carga
 
 ## Comercial
 
+### as_campos
+o que se digita na AS (autorização de serviço); o resto dela é espelho do cadastro, da Engenharia, do Preço, das Condições e da proposta
+
+- `id` texto, **chave**
+- `ordem` inteiro, obrigatório
+- `grupo` texto, obrigatório
+- `rotulo` texto, obrigatório
+- `tipo` texto, obrigatório
+- `opcoes` texto[], obrigatório
+- `fonte` texto
+- `por_grua` sim/não, obrigatório
+- `obrigatoria` sim/não, obrigatório
+- `quando` texto
+- `se` jsonb, obrigatório
+- `obriga_se` jsonb
+- `nota` texto
+- `repete` sim/não, obrigatório
+- `ativo` sim/não, obrigatório
+
+### as_emitidas
+AS como saíram (documento completo, PDF e o que mudou desde a anterior). Não se altera nem se apaga
+
+- `id` inteiro, **chave**
+- `as_id` inteiro, obrigatório → `autorizacoes.id`
+- `proposta_id` inteiro, obrigatório → `propostas_emitidas.id`
+- `numero` texto, obrigatório
+- `rev_doc` inteiro, obrigatório
+- `documento` jsonb, obrigatório
+- `documento_hash` texto, obrigatório
+- `dados` jsonb, obrigatório
+- `mudancas` jsonb, obrigatório
+- `arquivo` texto, obrigatório
+- `caminho` texto, obrigatório
+- `pdf_sha256` texto
+- `pdf_bytes` inteiro
+- `emitido_por` texto, obrigatório
+- `emitido_em` data e hora, obrigatório
+
+### as_fornecimentos
+linhas da AS que dizem quem fornece cada item (Real, contratante ou não se aplica), e de qual resposta do Preço ou das Condições cada uma vem
+
+- `id` texto, **chave**
+- `ordem` inteiro, obrigatório
+- `rotulo` texto, obrigatório
+- `origem` texto, obrigatório
+- `chave` texto, obrigatório
+- `ativo` sim/não, obrigatório
+
+### as_respostas
+respostas digitadas na AS, do contrato e de cada grua. Vale a atual; o que já saiu fica guardado na AS emitida
+
+- `id` inteiro, **chave**
+- `as_id` inteiro, obrigatório → `autorizacoes.id`
+- `campo_id` texto, obrigatório → `as_campos.id`
+- `grua` inteiro
+- `valor` texto, obrigatório
+- `atualizado_por` texto, obrigatório
+- `atualizado_em` data e hora, obrigatório
+
+### as_textos
+textos fixos da AS (títulos, avisos, rodapé) e a revisão do formulário
+
+- `chave` texto, **chave**
+- `texto` texto, obrigatório
+
 ### assinantes
 quem assina a proposta pela empresa, com o telefone
 
@@ -142,6 +207,24 @@ quem assina a proposta pela empresa, com o telefone
 - `telefone` texto
 - `email` texto
 - `ativo` sim/não, obrigatório
+- `atualizado_por` texto
+- `atualizado_em` data e hora, obrigatório
+
+### autorizacoes
+AS (autorização de serviço) de cada proposta aceita: qual proposta e qual opção o cliente aceitou, liberação da mobilização e cancelamento
+
+- `id` inteiro, **chave**
+- `projeto_id` inteiro, obrigatório → `projetos.id`
+- `proposta_id` inteiro, obrigatório → `propostas_emitidas.id`
+- `cenario_id` inteiro, obrigatório → `projeto_cenarios.id`
+- `liberado_em` data e hora
+- `liberado_por` texto
+- `liberado_motivo` texto
+- `cancelada_em` data e hora
+- `cancelada_por` texto
+- `cancelada_motivo` texto
+- `criado_por` texto, obrigatório
+- `criado_em` data e hora, obrigatório
 - `atualizado_por` texto
 - `atualizado_em` data e hora, obrigatório
 
@@ -325,6 +408,7 @@ Proposta de uma obra: etapa, situação e dados de acompanhamento
 - `avisado_validade_em` date
 - `gt_seq` inteiro
 - `gt_ano` inteiro
+- `aceite_doc` texto
 
 ### proposta_clausulas
 cláusulas da proposta e quando cada uma aparece (condição sobre as respostas)
@@ -635,6 +719,7 @@ Envio, retorno ou transferência de uma grua
 - `origem_cliente_id` inteiro → `clientes.id`
 - `origem` texto
 - `projeto_id` inteiro → `projetos.id`
+- `as_grua` inteiro
 
 ### motoristas
 Motoristas
