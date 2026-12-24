@@ -1,6 +1,6 @@
 // Projetos, configurador, preço, TPU e ISS (Comercial e Engenharia, só para PC). Separado do app.js na v7.12.0; usa os auxiliares dele (eqEl, envOpcao, funcPost…).
 // A versão tem de ser a mesma do app.js: o rodapé avisa se divergir.
-const PROJETOS_VERSION = "v8.1.0";
+const PROJETOS_VERSION = "v8.1.1";
 
 /* =========================
    PROJETOS (v7.0.0): Comercial pede o dimensionamento da obra; a Engenharia monta revisões → cenários → máquinas no

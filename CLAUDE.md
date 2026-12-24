@@ -91,6 +91,7 @@ O rodapé mostra a versão; se `index.html` e `app.js` divergirem, ele avisa par
   `aplicar_carga_envio()` (só atualiza; não apaga o que foi editado no app) + `inconsistencias.csv`. Ver `migracao/README.md`.
   Configurador (funções puras, Deno e Node): `supabase/functions/_shared/configurador.mjs` — `montarLista` (RELAÇÃO pela
   lança = fixo da grua; regras só para torre/base/lastro, carro inferior OU chumbador; lastro escolhido pelo usuário;
+  **contrapeso só pela tabela por lança do usuário** (`config_regras`, `_shared/contrapeso.mjs`; decisão de 2026-12-24, v8.1.1), nunca pela RELAÇÃO; lança sem contrapeso avisa;
   ajustes do GT valem na conferência por QR, não na lista) e `distribuirVeiculos` (ordem de montagem, prancha exclusiva,
   filha com o pai sem ocupar comprimento, forro por baixo, limites de comprimento/peso; nunca trava, avisa).
   Operação: migration `20261112130000_envio_operacao` (envios, romaneios, romaneio_itens, romaneio_leituras — peça única

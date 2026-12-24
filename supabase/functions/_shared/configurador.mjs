@@ -4,11 +4,11 @@
 //
 // Lista de peças (montarLista):
 //   1. RELAÇÃO (relacao_itens do modelo): linhas com quantidade na coluna da lança escolhida e GT vazio ou igual
-//      ao GT. É o fixo da grua (lança, tirantes, contralança, contrapeso, cabine, plataformas, ponta…), igual à
-//      tela Equipamento.
+//      ao GT. É o fixo da grua (lança, tirantes, contralança, cabine, plataformas, ponta…), igual à
+//      tela Equipamento. Menos o contrapeso, que vem da tabela do usuário (_shared/contrapeso.mjs).
 //   2. Regras (config_regras), só para o que varia: torre (altura + base + telescopagem), base (carro inferior OU
 //      chumbador: só as regras da base escolhida) e lastro (toneladas escolhidas). Cabine só se não veio da RELAÇÃO.
-//      Regras de lança e contrapeso da Base de Dados não entram (a RELAÇÃO já tem); delas só se aproveita o "pai".
+//      Regras de lança da Base de Dados não entram (a RELAÇÃO já tem); delas só se aproveita o "pai".
 //   Peça que já veio da RELAÇÃO não é somada de novo por uma regra (aviso).
 //   Ajustes do GT (substituição/inclusão) não mudam a lista: valem na conferência por QR (peça aceita).
 //
@@ -18,6 +18,8 @@
 // sem lugar → abre o veículo padrão, ou o menor que caiba se a peça for maior que ele. Por último o forro
 // (lastro, contrapeso, "vai embaixo"): por baixo, nos veículos já abertos, limitado pelo comprimento do piso e
 // pelo peso; o que sobrar abre veículo novo. Nada para a execução: o que não cabe vira aviso.
+
+import { ehContrapeso, contrapesoDaLanca } from "./contrapeso.mjs";
 
 const EPS = 1e-6;
 const norm = v => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -53,7 +55,7 @@ export function opcoesConfig(modelo, regras) {
 // dados: { relacaoItens: [{codigo, descricao, grupo, linha, gt, qtd:{"75m":1}}], regras: [...config_regras],
 //          pecas: { [codigo]: {descricao, peso_kg, comp_m, veiculo_exigido, vai_embaixo} } }
 // → { itens: [{codigo, codigoExib, descricao, grupo, origem, qtd, ordem, pai}], avisos: [texto] }
-export function montarLista(cfg, { relacaoItens = [], regras = [], pecas = {} }) {
+export function montarLista(cfg, { relacaoItens = [], regras = [], pecas = {}, avisoContrapeso = null }) {
   const avisos = [];
   const itens = new Map();   // codigo → item
   const doModelo = regras.filter(r => norm(r.modelo) === norm(cfg.modelo));
@@ -62,9 +64,11 @@ export function montarLista(cfg, { relacaoItens = [], regras = [], pecas = {} })
   const paiDe = new Map();
   doModelo.forEach(r => { if (r.pai && !paiDe.has(r.codigo)) paiDe.set(r.codigo, chaveCodigo(r.pai)); });
 
-  // 1. RELAÇÃO pela lança
+  // 1. RELAÇÃO pela lança (do contrapeso, só a descrição e a ordem de carga)
+  const linhaCp = new Map();
   relacaoItens.forEach(it => {
     if (it.gt && norm(it.gt) !== norm(cfg.gt)) return;
+    if (ehContrapeso(it.grupo)) { linhaCp.set(chaveCodigo(it.codigo), it); return; }
     const col = Object.keys(it.qtd || {}).find(k => igual(numLanca(k), cfg.lanca_m));
     const q = col ? Number(it.qtd[col]) : 0;
     if (!(q > 0)) return;
@@ -76,6 +80,13 @@ export function montarLista(cfg, { relacaoItens = [], regras = [], pecas = {} })
                         origem: "relacao", qtd: q, ordem: Number(it.linha) || 0, pai: paiDe.get(codigo) || null });
   });
   if (!itens.size) avisos.push(`Nenhuma peça da RELAÇÃO para ${cfg.modelo} com lança de ${cfg.lanca_m} m`);
+  const cp = contrapesoDaLanca(doModelo, cfg.lanca_m, avisoContrapeso);
+  avisos.push(...cp.avisos);
+  cp.itens.forEach(c => {
+    const it = linhaCp.get(c.codigo) || {}, p = pecas[c.codigo] || {};
+    itens.set(c.codigo, { codigo: c.codigo, codigoExib: p.codigo_exibicao || it.codigo || c.codigo, descricao: p.descricao || it.descricao || "", grupo: "CONTRA-PESO",
+                          origem: "contrapeso", qtd: c.qtd, ordem: Number(it.linha) || 0, pai: paiDe.get(c.codigo) || null });
+  });
 
   // 2. Regras do que varia
   const vale = r => {
@@ -85,7 +96,7 @@ export function montarLista(cfg, { relacaoItens = [], regras = [], pecas = {} })
     if (r.componente === "base") return norm(r.base) === norm(cfg.base);
     if (r.componente === "lastro") return igual(r.lastro_t, cfg.lastro_t) && (!r.base || norm(r.base) === norm(cfg.base));
     if (r.componente === "cabine") return true;
-    return false;   // lança e contrapeso: vêm da RELAÇÃO
+    return false;   // lança: vem da RELAÇÃO; contrapeso: já entrou acima
   };
   const porComponente = {};
   doModelo.filter(vale).sort((a, b) => (a.ordem || 0) - (b.ordem || 0)).forEach(r => {

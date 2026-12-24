@@ -7,6 +7,7 @@
 // Altura até o topo da torre = soma das alturas úteis (heff_m) × quantidade. Sem dado não há chute: o resultado fica
 // bloqueado com "informe …". Encaixar não quer dizer configuração aprovada (o catálogo não tem dado estrutural).
 import { chaveCodigo, numLanca } from "./configurador.mjs";
+import { ehContrapeso, contrapesoDaLanca } from "./contrapeso.mjs";
 import { categoriaDoGrupo } from "./dashboard.mjs";
 
 const fam = v => String(v ?? "").toUpperCase().replace(/\s+/g, "");
@@ -262,9 +263,9 @@ export function grupoEscolhido(grupo) {
   return /GAIOLA|ANCORAGEM|TELESCOP/.test(semAcento(grupo));
 }
 
-// Lista de peças: parte fixa da RELAÇÃO na lança + pilha + base (config_regras base/lastro) + gaiola + opcionais.
+// Lista de peças: parte fixa da RELAÇÃO na lança + contrapeso (tabela do usuário, _shared/contrapeso.mjs) + pilha + base (config_regras base/lastro) + gaiola + opcionais.
 // relacaoItens: [{codigo, descricao, grupo, linha, gt, qtd: {"75m": 1}}] · regras: config_regras do modelo
-export function listaPecas(config, { relacaoItens = [], regras = [], pecas = {}, pilha = [] }) {
+export function listaPecas(config, { relacaoItens = [], regras = [], pecas = {}, pilha = [], avisoContrapeso = null }) {
   const avisos = [];
   const itens = new Map();
   const somar = (codigo, qtd, origem, extra = {}) => {
@@ -280,12 +281,17 @@ export function listaPecas(config, { relacaoItens = [], regras = [], pecas = {},
   let fixas = 0;
   relacaoItens.forEach(it => {
     if (it.gt) return;   // peça de uma unidade (GT) só: o projeto não escolhe GT
-    if (grupoEscolhido(it.grupo)) return;
+    if (grupoEscolhido(it.grupo) || ehContrapeso(it.grupo)) return;
     const col = Object.keys(it.qtd || {}).find(k => lanca != null && Math.abs(numLanca(k) - lanca) < 0.01);
     const q = col ? Number(it.qtd[col]) : 0;
     if (q > 0) { somar(it.codigo, q, "grua", { descricao: it.descricao, grupo: it.grupo }); fixas++; }
   });
   if (config.modelo && lanca != null && !fixas) avisos.push(`Nenhuma peça da RELAÇÃO para ${config.modelo} com lança de ${lanca} m`);
+  if (config.modelo && lanca != null) {
+    const cp = contrapesoDaLanca(regras, lanca, avisoContrapeso);
+    avisos.push(...cp.avisos);
+    cp.itens.forEach(c => somar(c.codigo, c.qtd, "grua", { grupo: "CONTRA-PESO" }));
+  }
   pilha.filter(e => e.papel !== "base" && e.codigo).forEach(e =>
     somar(e.codigo, e.qtd, e.papel === "asa" ? "telescopagem" : "torre", { grupo: e.papel === "torre_base" ? "TORRE BASE" : "TORRE" }));
   const norm = v => semAcento(v).replace(/\s+/g, " ").trim();

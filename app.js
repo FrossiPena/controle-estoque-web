@@ -1,3 +1,5 @@
+// v8.1.1 - Contrapeso da lista de peças (configurador e envio) pela tabela por lança da Base de Dados Grua, e não mais pela RELAÇÃO; lança sem contrapeso avisa.
+//          Funções projetos v4.1 e romaneio v3.3.
 // v8.1.0 - AS (autorização de serviço): nasce no aceite do cliente, montada do que já foi respondido; o Comercial completa na aba AS, emite em PDF (as-pdf.js) e as mudanças
 //          viram revisão, com o antes e o depois. Sem contrato assinado ou com pagamento antecipado em aberto, a carreta não é confirmada. Tela Autorizações (AS) para a operação e
 //          envio de grua a partir dela. Funções projetos v4.0 e romaneio v3.2.
@@ -133,7 +135,7 @@
 //        - Registrar (novo item): se quiser foto -> sempre slot=1 (não pergunta)
 //        - Observações (obs-input) grava na coluna M (OBS) via log_mov
 
-const APP_VERSION = "v8.1.0";
+const APP_VERSION = "v8.1.1";
 
 // Google (planilhas do inventário e fotos): o app nunca fala direto com os Apps Scripts. apiGet/googlePost mandam o pedido à função
 // "google" do Supabase, que confere o login e o grupo e repassa. "google:<destino>" só diz qual dos dois scripts.

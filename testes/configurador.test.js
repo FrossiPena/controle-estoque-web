@@ -25,7 +25,7 @@ const { pathToFileURL } = require("url");
   const regras = [
     regra("lanca", "C051001812111", 2, { lanca_m: 50, pai: "C051.001-621.111" }),   // só o pai é aproveitado
     regra("lanca", "C051023611111", 1, { lanca_m: 50 }),                               // lança da Base de Dados: ignorada
-    regra("contrapeso", "C028006718320", 7, { lanca_m: 50 }),                          // contrapeso: vem da RELAÇÃO
+    regra("contrapeso", "C028006718320", 7, { lanca_m: 50 }),                          // contrapeso: vale esta tabela, não a RELAÇÃO
     regra("torre", "C028047337111", 1, { altura_m: 20.7, base: "CHUMBADOR X", telescopagem: false, ordem: 2 }),
     regra("torre", "C028047332111", 4, { altura_m: 20.7, base: "CHUMBADOR X", telescopagem: false, ordem: 3 }),
     regra("torre", "C028047332111", 5, { altura_m: 24.8, base: "CHUMBADOR X", telescopagem: false, ordem: 4 }),
@@ -74,7 +74,8 @@ const { pathToFileURL } = require("url");
   const q = (lista, c) => (lista.find(i => i.codigo === c) || {}).qtd;
   assert.strictEqual(q(li, "C051001621111"), 2, "lança 2: quantidade da coluna 50m");
   assert.strictEqual(q(li, "C051023611111"), 1, "regra de lança da Base de Dados não soma");
-  assert.strictEqual(q(li, "C028006718320"), 3, "contrapeso só da RELAÇÃO");
+  assert.strictEqual(q(li, "C028006718320"), 7, "contrapeso pela tabela do usuário, não pela RELAÇÃO");
+  assert.strictEqual((li.itens || li).find(i => i.codigo === "C028006718320").grupo, "CONTRA-PESO");
   assert.strictEqual(q(li, "C064002965111"), undefined, "linha de outro GT fica fora");
   assert.strictEqual(q(li, "C051045411000"), 1, "cabine da RELAÇÃO; regra de cabine não duplica");
   assert.strictEqual(q(li, "C028047337111"), 1); assert.strictEqual(q(li, "C028047332111"), 4, "torre pela altura e base");

@@ -112,6 +112,15 @@ const assert = require("assert");
   assert.ok(l.avisos.includes("CLASTRO: sem cadastro de produto"));
   assert.ok(g.listaPecas({ modelo: "M", lanca_m: 99 }, { relacaoItens }).avisos.some(a => /Nenhuma peça da RELAÇÃO/.test(a)));
 
+  // Contrapeso: vale a tabela por lança (config_regras), nunca a RELAÇÃO; sem tabela para a lança, avisa em vez de sair calado
+  const rCp = [...relacaoItens, { codigo: "CPESOA", descricao: "CONTRA-PESO A", grupo: "CONTRA-PESO", qtd: { "75m": 9 } }], tCp = (codigo, quantidade, lanca_m = 75) => ({ componente: "contrapeso", codigo, quantidade, lanca_m });
+  const cp = (regras, lanca = 75, aviso) => { const r = g.listaPecas({ modelo: "M", lanca_m: lanca }, { relacaoItens: rCp, regras, avisoContrapeso: aviso }); return { q: Object.fromEntries(r.itens.filter(i => i.codigo.startsWith("CPESO")).map(i => [i.codigo, i.qtd])), av: r.avisos.filter(a => /ontrapeso/.test(a)) }; };
+  assert.deepStrictEqual(cp([tCp("CPESOA", 7), tCp("CPESOB", 1), tCp("CPESOA", 5, 70)]), { q: { CPESOA: 7, CPESOB: 1 }, av: [] });
+  assert.deepStrictEqual(cp([tCp("CPESOA", 7, 70)]), { q: {}, av: ["Sem contrapeso cadastrado para a lança de 75 m: conferir no manual da grua"] });
+  assert.deepStrictEqual(cp([tCp("CPESOA", 7)], 75, "conferir contrapeso no manual").av, ["conferir contrapeso no manual"]);
+  assert.deepStrictEqual(cp([tCp("CPESOA", 7), tCp("CPESOA", 7)]), { q: { CPESOA: 7 }, av: [] });   // duas unidades com a mesma tabela (85 EC-B): conta uma vez
+  assert.strictEqual(cp([tCp("CPESOA", 7), tCp("CPESOA", 6)]).av.length, 1);                      // tabelas diferentes: avisa, não soma
+
   // Estoque: sem saldo no livro não confere; com saldo mostra a falta
   const est = g.conferirEstoque(l.itens, { CLANCA: { disponivel: 1 }, CBASE1: { disponivel: 9 } }, false);
   assert.deepStrictEqual(est.filter(i => ["CLANCA", "CBASE1", "CRADIO"].includes(i.codigo)).map(i => [i.codigo, i.disponivel, i.falta]),

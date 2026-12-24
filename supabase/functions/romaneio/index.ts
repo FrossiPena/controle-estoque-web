@@ -50,7 +50,7 @@ import { chaveC, dadosInventario, grupoCompativel, modelosDaPeca, montarConsulta
 import { idOuNulo, normGt, conferirOrigem, lancamentosRomaneio, estornos, resumoLocais, itensDoSaldo,
          linhaDoTempo } from "../_shared/livro.mjs";
 
-const VERSION = "romaneio-v3.2";
+const VERSION = "romaneio-v3.3";
 // Acessórios em conjunto (estoque.acessorio_conjuntos): tipo novo = entra aqui e no check da tabela
 const NOMES_CONJUNTO: Record<string, string> = { quadro_ancoragem: "Quadro de ancoragem" };
 const normTorre = (v: unknown) => txt(v).toUpperCase().replace(/\s+/g, "");
@@ -134,12 +134,14 @@ async function dadosConfigurador(tx: Tx, modelo: string) {
                                        from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
     .map(r => ({ codigo: r.codigo_lbr, descricao: r.descricao, grupo: r.grupo, linha: r.linha_planilha, gt: r.gt, qtd: r.qtd }))
     : [];
-  const regras = (await tx`select modelo, componente, lanca_m, altura_m, base, telescopagem, lastro_t, codigo,
-                                  quantidade, pai, ordem from estoque.config_regras`)
-    .filter(r => normNome(r.modelo) === normNome(modelo))
-    .map(r => ({ ...r, lanca_m: r.lanca_m == null ? null : Number(r.lanca_m), altura_m: r.altura_m == null ? null : Number(r.altura_m),
+  // Contrapeso: a 85 EC-B tem a tabela por GT (modelo_pai aponta para a aba dela)
+  const regras = (await tx`select r.modelo, m.modelo_pai, r.componente, r.lanca_m, r.altura_m, r.base, r.telescopagem, r.lastro_t, r.codigo,
+                                  r.quantidade, r.pai, r.ordem from estoque.config_regras r join estoque.modelos m on m.nome = r.modelo`)
+    .filter(r => normNome(r.modelo) === normNome(modelo) || (r.componente === "contrapeso" && r.modelo_pai && normNome(r.modelo_pai) === normNome(modelo)))
+    .map(r => ({ ...r, modelo, lanca_m: r.lanca_m == null ? null : Number(r.lanca_m), altura_m: r.altura_m == null ? null : Number(r.altura_m),
                  lastro_t: r.lastro_t == null ? null : Number(r.lastro_t), quantidade: Number(r.quantidade) }));
-  return { aba, relacaoItens, regras };
+  const avisoContrapeso = (await tx`select contrapeso_aviso from estoque.modelos where lower(nome) = lower(${modelo})`)[0]?.contrapeso_aviso ?? null;
+  return { aba, relacaoItens, regras, avisoContrapeso };
 }
 
 async function pecasPorCodigo(tx: Tx, codigos: string[]) {

@@ -111,6 +111,7 @@ Modelo de grua. Cadastro único: toda tabela que fala de modelo aponta para cá
 - `obs` texto
 - `automontavel` sim/não, obrigatório
 - `lancas` texto[]
+- `contrapeso_aviso` texto
 
 ### usuario_papeis
 Grupos de cada usuário

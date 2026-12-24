@@ -37,7 +37,7 @@ import { clausulas as clausulasDe, troca, pessoas, agrupar, comExtenso, numeroGt
 import { ETAPAS, COLUNAS_ENG, ENCERRADAS, GANHAS, MOTIVOS_PERDA, TIPOS_ATIVIDADE, colunaEngenharia, acoesDoCartao, aplicarAcao, rotuloEtapa,
          lerCampos, alertasDoCartao, emEspera } from "../_shared/kanban.mjs";
 
-const VERSION = "projetos-v4.0";
+const VERSION = "projetos-v4.1";
 const ORIGENS = [/^https:\/\/frossipena\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 1 });
@@ -239,10 +239,12 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
   const relacaoItens = aba ? (await tx`select codigo_lbr, descricao, grupo, linha_planilha, gt, qtd
                                        from estoque.relacao_itens where aba = ${aba.aba} order by linha_planilha`)
     .map(r => ({ codigo: r.codigo_lbr, descricao: r.descricao, grupo: r.grupo, linha: r.linha_planilha, gt: r.gt, qtd: r.qtd })) : [];
-  const regras = (await tx`select modelo, componente, base, lastro_t, codigo, quantidade from estoque.config_regras
-                           where componente in ('base', 'lastro')`)
-    .filter(r => normNome(r.modelo) === normNome(modelo))
-    .map(r => ({ ...r, lastro_t: numOuNulo(r.lastro_t), quantidade: Number(r.quantidade) }));
+  // Contrapeso: a 85 EC-B tem a tabela por GT (modelo_pai aponta para a aba dela)
+  const regras = (await tx`select r.modelo, m.modelo_pai, r.componente, r.base, r.lastro_t, r.lanca_m, r.codigo, r.quantidade
+                           from estoque.config_regras r join estoque.modelos m on m.nome = r.modelo where r.componente in ('base', 'lastro', 'contrapeso')`)
+    .filter(r => normNome(r.modelo) === normNome(modelo) || (r.componente === "contrapeso" && r.modelo_pai && normNome(r.modelo_pai) === normNome(modelo)))
+    .map(r => ({ ...r, lastro_t: numOuNulo(r.lastro_t), lanca_m: numOuNulo(r.lanca_m), quantidade: Number(r.quantidade) }));
+  const avisoContrapeso = modelo ? ((await tx`select contrapeso_aviso from estoque.modelos where lower(nome) = lower(${modelo})`)[0]?.contrapeso_aviso ?? null) : null;
   const linhasBase = config.base ? await tx`select t.*, (select b.rotulo from estoque.bases b where lower(b.base) = lower(t.nome) and (lower(b.modelo) = lower(t.modelo) or b.rotulo is not null)
       order by lower(b.modelo) = lower(t.modelo) desc limit 1) rotulo
     from estoque.base_tipos t where lower(t.modelo) = lower(${modelo}) and lower(t.nome) = lower(${txt(config.base)}) order by t.variante` : [];
@@ -302,7 +304,7 @@ async function calcular(tx: Tx, pedido: Record<string, unknown>) {
     const m = motivoOpcional({ codigo: k }, conjuntos, familias);
     if (/^não serve/.test(m)) avisosQuadro.push(`${pecas[chaveCodigo(k)]?.codigo_exibicao || k}: ${m}`);
   }
-  const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha });
+  const lista = listaPecas({ ...config, opcionais: opc }, { relacaoItens, regras, pecas, pilha, avisoContrapeso });
   return { pilha, validacao, resumo, pecas: lista.itens, avisos: [...avisosLim, ...(base?.aviso_lista ? [txt(base.aviso_lista)] : []), ...avisosQuadro, ...lista.avisos] };
 }
 

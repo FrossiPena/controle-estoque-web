@@ -339,7 +339,7 @@ const servidor = http.createServer((req, res) => {
     assert.strictEqual(S.movidos, 1);
     assert.strictEqual(S.roms[0].itens.find(i => i.codigo === "C028047332111").qtd, 1);
     assert.strictEqual(S.roms[1].itens.find(i => i.codigo === "C028047332111").qtd, 1);
-    await page.waitForFunction(() => /1\/1 × |0\/1 × /.test(document.querySelectorAll("#env-romaneios .env-veiculo:not(.env-limbo)")[1].innerText));
+    await page.waitForFunction(() => /1\/1 × |0\/1 × /.test(document.querySelectorAll("#env-romaneios .env-veiculo:not(.env-limbo)")[1]?.innerText || ""));
     await page.uncheck("#env-detalhada");
     await page.waitForSelector("#env-romaneios .env-card");
     console.log("ok - envio salvo: vista detalhada com arrastar (mover_item) e volta ao resumo");
